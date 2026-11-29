@@ -5666,7 +5666,9 @@ class TelethonModeratorPipeline:
                         self._last_unreleased_notice = "Film hali botga yuklanmagan (Tez kunda / 'Tayyor bo'lganda yuboring' holatida)"
                         logger.warning(f"[@{bot}] {self._last_unreleased_notice}")
                         return None
-            logger.warning(f"[@{bot}] Film kartasi yoki sifat tugmalari topilmadi.")
+            _btns = [b.text for m in recent_msgs if m.buttons for row in m.buttons for b in row][:8]
+            self._last_donor_reply = f"tugmalar: {_btns}" if _btns else self._last_donor_reply
+            logger.warning(f"[@{bot}] Film kartasi yoki sifat tugmalari topilmadi. {_btns}")
             return None
 
         self._last_card_msg = card_msg
