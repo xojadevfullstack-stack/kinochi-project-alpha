@@ -509,7 +509,8 @@ def _clean_poster_display_title(title: str) -> str:
     """Strip parenthetical foreign aliases/years like '(Solo Leveling)' before rendering poster typography."""
     cleaned = _sanitize_font_text(title)
     without_parens = re.sub(r"\s*\([^)]*\)\s*", " ", cleaned)
-    final_clean = " ".join(without_parens.strip().split())
+    without_slash = re.split(r"\s*/\s*", without_parens)[0]
+    final_clean = " ".join(without_slash.strip().split())
     return final_clean or " ".join(cleaned.strip().split())
 
 
