@@ -2422,6 +2422,10 @@ class TelethonModeratorPipeline:
                 return False
 
             err_msg = f"[@{target_bot}] dan video olinmadi"
+            _reply = (getattr(self, "_last_donor_reply", "") or "").strip().replace("\n", " ")[:140]
+            if _reply:
+                err_msg = f"{err_msg} | javob: {_reply}"
+            self._last_donor_reply = ""
             logger.warning(f"❌ '{item.title}' bo'yicha @{target_bot} dan video olinmadi.")
             item.status = "failed"
             item.error_message = err_msg
@@ -5518,6 +5522,7 @@ class TelethonModeratorPipeline:
         def has_uzmovie_reply(msgs):
             return any(m.file or m.buttons or "topilmadi" in (m.text or "").lower() for m in msgs)
         recent = await poll_new_messages(self.client, bot, sent.id, timeout=6.0, condition=has_uzmovie_reply)
+        self._last_donor_reply = " / ".join((m.text or "")[:80] for m in recent) or "javob kelmadi"
         for m in recent:
             if m.file:
                 logger.info(f"✅ [@{bot}] dan video muvaffaqiyatli qabul qilindi (Kod #{clean_code})!")
@@ -5573,6 +5578,7 @@ class TelethonModeratorPipeline:
 
         # 0.35s tezkor poller orqali kutamiz (3.5s qotib turish yo'q)
         recent_msgs = await poll_new_messages(self.client, bot, sent.id, timeout=8.0)
+        self._last_donor_reply = " / ".join((m.text or "")[:80] for m in recent_msgs) or "javob kelmadi"
 
         if not recent_msgs:
             logger.warning(f"[@{bot}] dan javob kelmadi: '{clean_query}'")
