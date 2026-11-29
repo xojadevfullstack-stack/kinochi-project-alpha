@@ -54,7 +54,7 @@ def get_catalog_worker_state() -> dict[str, Any]:
         "has_catalog_session": bool(cat_sess),
         "session_collision": bool(cat_sess and smm_sess and cat_sess == smm_sess),
         "has_api_creds": os.getenv("TELEGRAM_API_ID", "").strip().isdigit() and bool(os.getenv("TELEGRAM_API_HASH", "").strip()),
-        "daily_limit": max(1, int(os.getenv("RENDER_CATALOG_DAILY_LIMIT", "4"))),
+        "daily_limit": max(1, int(os.getenv("RENDER_CATALOG_DAILY_LIMIT", "50"))),
         **dict(_WORKER_STATE),
     }
 
@@ -197,7 +197,7 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
     if not os.getenv("TELEGRAM_API_ID", "").strip().isdigit() or not os.getenv("TELEGRAM_API_HASH", "").strip():
         return {"processed": 0, "skipped": "missing_api_creds"}
 
-    daily_limit = max(1, int(os.getenv("RENDER_CATALOG_DAILY_LIMIT", "4")))
+    daily_limit = max(1, int(os.getenv("RENDER_CATALOG_DAILY_LIMIT", "50")))
     published_today = await _count_today_forward_published(session_factory=session_factory)
     if published_today >= daily_limit:
         return {"processed": 0, "skipped": "daily_limit", "published_today": published_today, "daily_limit": daily_limit}
