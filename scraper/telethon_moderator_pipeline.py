@@ -1452,6 +1452,7 @@ class TelethonModeratorPipeline:
 
         # 5. Har bir mavsum va qismlarni ketma-ket yuklash (M2: S1:E1 o'tmasa serial rad etiladi)
         uploaded_count = 0
+        last_ep_error: str | None = None
         storage_chat = STORAGE_CHANNEL_ID
 
         for s_num, s_r_idx, s_c_idx, s_b_name in season_entries:
@@ -1621,9 +1622,10 @@ class TelethonModeratorPipeline:
                     ep_pass_queue.append(ep_k)
             # Ikkinchi zaxira urinish (agar biror oraliq qism, masalan 9-qism, bot kechikishi tufayli tushib qolsa, sikl oxirida qayta olinadi)
             ep_pass_queue.extend(list(ep_pass_queue))
+            permanently_skipped_eps: set[int] = set()
 
             for ep_num in ep_pass_queue:
-                if ep_num in existing_eps:
+                if ep_num in existing_eps or ep_num in permanently_skipped_eps:
                     continue
 
                 # Anti-flood: Har bir qism oldidan kamida 3.5 soniya tanaffus
@@ -1946,9 +1948,11 @@ class TelethonModeratorPipeline:
                                 defects=f_defects,
                             )
                             await session.commit()
+                        d_codes = ",".join(d.get("code", "unknown") for d in f_defects)
+                        last_ep_error = f"final_check_failed:{d_codes}"
+                        permanently_skipped_eps.add(ep_num)
                         if series_id is None and s_num == 1 and ep_num == 1:
-                            d_codes = ",".join(d.get("code", "unknown") for d in f_defects)
-                            QueueManager().update_status(item.id, "rejected", error_message=f"s1_e1_final_check_failed:{d_codes}")
+                            await QueueManager().update_status_async(item.id, "rejected", error_message=f"s1_e1_final_check_failed:{d_codes}")
                             return False
                         continue
 
@@ -2025,9 +2029,61 @@ class TelethonModeratorPipeline:
                                 f"⚠️ <b>Sabab:</b> {v_err}\n"
                                 f"🚫 Ushbu qism bazaga kiritilmadi va rad etildi."
                             )
+                        last_ep_error = f"vision_mismatch:{v_err}"
+                        permanently_skipped_eps.add(ep_num)
                         if series_id is None and s_num == 1 and ep_num == 1:
-                            QueueManager().update_status(item.id, "rejected", error_message=f"vision_mismatch:{v_err}")
+                            await QueueManager().update_status_async(item.id, "rejected", error_message=f"vision_mismatch:{v_err}")
                             return False
+                        continue
+
+                    # 1.7 Topicga yuklashdan OLDIN DB/multi-title dublikat tekshiruvi (Telegramga takroriy video yubormaslik uchun!)
+                    existing_orphan_ep_id = None
+                    skip_before_topic_upload = False
+                    async with async_session_factory() as pre_session:
+                        from sqlalchemy import select as sa_select
+                        from app.core.admission_gate import check_file_belongs_to_multiple_titles
+                        from app.infrastructure.db.models import EpisodeTranslationModel
+
+                        multi_defect = await check_file_belongs_to_multiple_titles(
+                            session=pre_session,
+                            telegram_file_id=ep_bot_file_id,
+                            storage_channel_message_id=storage_msg.id,
+                        )
+                        if multi_defect:
+                            await record_rejection(
+                                session=pre_session,
+                                media_type="episode",
+                                source=src_name,
+                                source_key=f"{unified_source_key}:S{s_num}E{ep_num}",
+                                title=f"{title} (S{s_num}:E{ep_num})",
+                                payload=fin_payload,
+                                defects=[multi_defect],
+                            )
+                            await pre_session.commit()
+                            last_ep_error = "file_belongs_to_multiple_titles"
+                            permanently_skipped_eps.add(ep_num)
+                            if series_id is None and s_num == 1 and ep_num == 1:
+                                await QueueManager().update_status_async(item.id, "rejected", error_message="file_belongs_to_multiple_titles")
+                                return False
+                            skip_before_topic_upload = True
+                        elif season_id is not None:
+                            pre_dup_stmt = sa_select(EpisodeModel.id).where(
+                                EpisodeModel.season_id == season_id,
+                                EpisodeModel.episode_number == ep_num,
+                            ).limit(1)
+                            pre_dup_id = (await pre_session.execute(pre_dup_stmt)).scalar_one_or_none()
+                            if pre_dup_id:
+                                tr_stmt = sa_select(EpisodeTranslationModel.id).where(
+                                    EpisodeTranslationModel.episode_id == pre_dup_id
+                                ).limit(1)
+                                if (await pre_session.execute(tr_stmt)).scalar_one_or_none():
+                                    logger.info(f"⏭ Pre-topic DB tekshiruv: Season ID={season_id}, Ep={ep_num} tarjimasi bilan allaqachon mavjud. Topicga yuklanmadi.")
+                                    existing_eps.add(ep_num)
+                                    permanently_skipped_eps.add(ep_num)
+                                    skip_before_topic_upload = True
+                                else:
+                                    existing_orphan_ep_id = pre_dup_id
+                    if skip_before_topic_upload:
                         continue
 
                     # 2. Topic ochish (agar yangi serial bo'lsa, S1:E1 final_check dan o'tgandan KEYIN!) va Topicga yuborish
@@ -2101,30 +2157,6 @@ class TelethonModeratorPipeline:
                     ep_entity = None
                     try:
                         async with async_session_factory() as session:
-                            from app.core.admission_gate import check_file_belongs_to_multiple_titles
-                            multi_defect = await check_file_belongs_to_multiple_titles(
-                                session=session,
-                                telegram_file_id=ep_bot_file_id,
-                                storage_channel_message_id=storage_msg.id,
-                            )
-                            if multi_defect:
-                                await record_rejection(
-                                    session=session,
-                                    media_type="episode",
-                                    source=src_name,
-                                    source_key=f"{unified_source_key}:S{s_num}E{ep_num}",
-                                    title=f"{title} (S{s_num}:E{ep_num})",
-                                    payload=fin_payload,
-                                    defects=[multi_defect],
-                                )
-                                await session.commit()
-                                if series_id is None and s_num == 1 and ep_num == 1:
-                                    if created_new_topic_now:
-                                        await self._delete_topic_safe(target_chat, thread_id)
-                                    QueueManager().update_status(item.id, "rejected", error_message="file_belongs_to_multiple_titles")
-                                    return False
-                                continue
-
                             series_repo = SeriesRepository(session)
                             series_service = SeriesService(repository=series_repo, telegram_api=telegram_client)
 
@@ -2179,23 +2211,35 @@ class TelethonModeratorPipeline:
                                     season_id = matched_season.id
 
                             # 4d: Qism DB'ga yozilishidan oldin (season_id, episode_number) mavjudligi tekshirilsin
-                            from sqlalchemy import select as sa_select
-                            dup_ep_stmt = sa_select(EpisodeModel.id).where(
-                                EpisodeModel.season_id == season_id,
-                                EpisodeModel.episode_number == ep_num
-                            ).limit(1)
-                            dup_ep_res = await session.execute(dup_ep_stmt)
-                            if dup_ep_res.scalar_one_or_none():
-                                logger.info(f"⏭ DB tekshiruv: Season ID={season_id}, Ep={ep_num} allaqachon mavjud. O'tkazib yuborildi.")
-                                existing_eps.add(ep_num)
-                                continue
+                            if existing_orphan_ep_id:
+                                ep_entity = await session.get(EpisodeModel, existing_orphan_ep_id)
+                            else:
+                                from sqlalchemy import select as sa_select
+                                from app.infrastructure.db.models import EpisodeTranslationModel
 
-                            ep_entity = await series_service.create_episode(EpisodeCreate(
-                                season_id=season_id,
-                                episode_number=ep_num,
-                                title=f"{ep_num}-qism",
-                                duration=max(1, int(ep_duration // 60)) if ep_duration and ep_duration >= 60 else ep_duration
-                            ))
+                                dup_ep_stmt = sa_select(EpisodeModel.id).where(
+                                    EpisodeModel.season_id == season_id,
+                                    EpisodeModel.episode_number == ep_num
+                                ).limit(1)
+                                dup_ep_id = (await session.execute(dup_ep_stmt)).scalar_one_or_none()
+                                if dup_ep_id:
+                                    tr_stmt = sa_select(EpisodeTranslationModel.id).where(
+                                        EpisodeTranslationModel.episode_id == dup_ep_id
+                                    ).limit(1)
+                                    if (await session.execute(tr_stmt)).scalar_one_or_none():
+                                        logger.info(f"⏭ DB tekshiruv: Season ID={season_id}, Ep={ep_num} allaqachon mavjud. O'tkazib yuborildi.")
+                                        existing_eps.add(ep_num)
+                                        permanently_skipped_eps.add(ep_num)
+                                        continue
+                                    ep_entity = await session.get(EpisodeModel, dup_ep_id)
+
+                            if not ep_entity:
+                                ep_entity = await series_service.create_episode(EpisodeCreate(
+                                    season_id=season_id,
+                                    episode_number=ep_num,
+                                    title=f"{ep_num}-qism",
+                                    duration=max(1, int(ep_duration // 60)) if ep_duration and ep_duration >= 60 else ep_duration
+                                ))
                             ep_id = ep_entity.id
 
                             await series_repo.add_episode_translation(
@@ -2228,10 +2272,12 @@ class TelethonModeratorPipeline:
                                 logger.warning(f"Error broadcasting episode notification: {sub_err}")
                     except Exception as db_ep_err:
                         logger.error(f"❌ S{s_num}:E{ep_num} atomik DB tranzaksiyada xatolik: {db_ep_err}")
+                        last_ep_error = f"db_transaction_failed:{db_ep_err}"
+                        permanently_skipped_eps.add(ep_num)
                         if series_id is None and s_num == 1 and ep_num == 1:
                             if created_new_topic_now:
                                 await self._delete_topic_safe(target_chat, thread_id)
-                            QueueManager().update_status(item.id, "failed", error_message=f"db_transaction_failed:{db_ep_err}")
+                            await QueueManager().update_status_async(item.id, "failed", error_message=last_ep_error)
                             return False
                         continue
 
@@ -2338,15 +2384,25 @@ class TelethonModeratorPipeline:
                     pass
 
         if uploaded_count > 0:
-            QueueManager().update_status(
+            await QueueManager().update_status_async(
                 item.id,
                 "published",
                 topic_chat_id=target_chat_int,
                 topic_id=int(thread_id) if thread_id else None,
                 media_id=int(series_id) if series_id else None,
             )
-        elif series_id is not None and existing_series_id is not None:
-            QueueManager().update_status(item.id, "already_exists", error_message="Barcha qismlar allaqachon mavjud")
+        elif series_id is not None and not last_ep_error:
+            await QueueManager().update_status_async(
+                item.id,
+                "already_exists",
+                error_message="Barcha qismlar allaqachon mavjud",
+            )
+        else:
+            await QueueManager().update_status_async(
+                item.id,
+                "failed",
+                error_message=last_ep_error or "no_episodes_uploaded",
+            )
 
         logger.info(f"\n🎉 Serial yakunlandi: {title} | {uploaded_count} ta yangi qism yuklandi.")
         print(f"  🎉 Serial yakunlandi: {title} | {uploaded_count} ta yangi qism yuklandi.", flush=True)
