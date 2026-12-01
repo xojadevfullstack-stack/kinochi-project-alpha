@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -153,11 +154,11 @@ def build_cinematic_filter_complex(
             "crop=1080:1920,boxblur=20:5,eq=brightness=-0.28[bg];"
             "[fg_src]scale=1080:-2:force_original_aspect_ratio=decrease[fg0];"
         )
-    h_fs, r_fs, c_fs, b_fs = (36, 26, 35, 23) if low_ram else (54, 38, 52, 34)
+    h_fs, r_fs, c_fs, b_fs = (34, 24, 35, 23) if low_ram else (50, 36, 52, 34)
     y_h, y_r, box_spec, y_c, y_b = (
-        (146, 214, "x=80:y=912:w=560:h=78", 934, 1010)
+        (68, 114, "x=80:y=912:w=560:h=78", 934, 1010)
         if low_ram
-        else (220, 320, "x=120:y=1370:w=840:h=116", 1402, 1515)
+        else (102, 172, "x=120:y=1370:w=840:h=116", 1402, 1515)
     )
 
     rating_filter = ""
@@ -172,12 +173,15 @@ def build_cinematic_filter_complex(
         blur_watermark, blur_bottom_ad, blur_boxes=blur_boxes, max_zones=2 if low_ram else 4
     )
     shield_crop = "crop=iw*0.94:ih*0.94:iw*0.03:ih*0.03," if copyright_shield else ""
+    fg_scale = "720:-2:flags=lanczos" if low_ram else "1080:-2:flags=lanczos"
+    y_shift = 46 if low_ram else 70
+    zoom_crop = f"crop=min(iw\\,ih*1.22):ih:(iw-ow)/2:0,scale={fg_scale},"
     fg_eq = "eq=contrast=1.08:saturation=1.15:brightness=0.02" if copyright_shield else "eq=contrast=1.06:saturation=1.12"
     vf = (
         f"{decode_and_bg}"
         f"{blur_chain}"
-        f"[{fg_label}]{shield_crop}{fg_eq}[fg_pop];"
-        f"[bg][fg_pop]overlay=(W-w)/2:(H-h)/2"
+        f"[{fg_label}]{shield_crop}{zoom_crop}{fg_eq}[fg_pop];"
+        f"[bg][fg_pop]overlay=(W-w)/2:(H-h)/2-{y_shift}"
         f",drawtext={font_opt}text='{safe_header}':fontsize={h_fs}:"
         f"fontcolor=white:x=(w-text_w)/2:y={y_h}:line_spacing=12:shadowcolor=black@0.85:shadowx=3:shadowy=3"
         f"{rating_filter}"
@@ -261,6 +265,52 @@ def build_clip_cover_image(
         return None
 
 
+def _ass_ts_scene(sec: float) -> str:
+    sec = max(0.0, float(sec))
+    return f"{int(sec // 3600)}:{int((sec % 3600) // 60):02d}:{sec % 60:05.2f}"
+
+
+def build_scene_uz_ass(
+    context_hook: str,
+    dialog_phrases: List[Tuple[float, float, str]],
+    clip_dur: float,
+    out_ass: str,
+    cover_offset: float = 0.12,
+) -> str:
+    """Write ASS overlay with clean top story context (no red box) and Uzbek spoken dialogue captions."""
+    header = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: ContextHook,Montserrat,42,&H00FFFFFF,&H00FFFFFF,&H00080A10,&H80000000,1,0,0,0,100,100,0.3,0,1,3.2,2.2,8,70,70,255,1\n"
+        "Style: SceneSub,Montserrat,46,&H00FFFFFF,&H001409E5,&H00080A10,&H80000000,1,0,0,0,100,100,0.4,0,1,3.5,2.2,2,70,70,585,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+    lines = [header]
+    clean_ctx = re.sub(r"\s+", " ", (context_hook or "").strip())
+    if clean_ctx:
+        wrapped = r"\N".join(textwrap.wrap(clean_ctx, width=32)[:2])
+        st_ctx = _ass_ts_scene(max(0.0, cover_offset))
+        en_ctx = _ass_ts_scene(max(cover_offset + 0.5, clip_dur))
+        lines.append(f"Dialogue: 1,{st_ctx},{en_ctx},ContextHook,,0,0,0,,{wrapped}\n")
+
+    for sp_st, sp_en, raw_txt in dialog_phrases or []:
+        txt = re.sub(r"\s+", " ", (raw_txt or "").strip())
+        if not txt:
+            continue
+        st = max(cover_offset, float(sp_st) - 0.05)
+        en = min(clip_dur, max(st + 0.35, float(sp_en)))
+        if st >= clip_dur:
+            continue
+        wrapped_sub = r"\N".join(textwrap.wrap(txt.upper(), width=28)[:2])
+        lines.append(f"Dialogue: 0,{_ass_ts_scene(st)},{_ass_ts_scene(en)},SceneSub,,0,0,0,,{wrapped_sub}\n")
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_ass)), exist_ok=True)
+    with open(out_ass, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+    return out_ass
+
+
 def render_vertical_clip(
     input_path: str,
     output_path: str,
@@ -279,8 +329,9 @@ def render_vertical_clip(
     low_ram: bool = False,
     blur_boxes: Optional[List[Dict[str, Any]]] = None,
     cover_image_path: Optional[str] = None,
-    cover_duration_sec: float = 0.35,
+    cover_duration_sec: float = 0.12,
     hook_text: Optional[str] = None,
+    ass_path: Optional[str] = None,
 ) -> str:
     """Cut segment from input_path and render 9:16 vertical MP4 to output_path."""
     ffmpeg = resolve_ffmpeg_bin()
@@ -293,6 +344,11 @@ def render_vertical_clip(
         low_ram=low_ram, blur_boxes=blur_boxes,
         hook_text=hook_text, cover_duration_sec=cover_duration_sec, duration_sec=duration_sec,
     )
+    if ass_path and os.path.exists(ass_path) and vf.endswith("[vout]"):
+        ass_esc = ass_path.replace("\\", "/").replace(":", "\\:")
+        fonts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend", "app", "assets", "fonts")
+        fonts_opt = f":fontsdir='{fonts_dir.replace(chr(92), '/').replace(':', chr(92) + ':')}'" if os.path.isdir(fonts_dir) else ""
+        vf = vf[: -len("[vout]")] + f"[vpre_sub];[vpre_sub]ass='{ass_esc}'{fonts_opt}[vout]"
     extra_inputs: List[str] = []
     if cover_image_path and os.path.exists(cover_image_path) and cover_duration_sec > 0 and vf.endswith("[vout]"):
         w, h = (720, 1280) if low_ram else (1080, 1920)

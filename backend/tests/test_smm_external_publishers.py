@@ -459,3 +459,33 @@ async def test_youtube_shorts_publisher_uses_intriguing_hook_title_and_hashtags(
     assert len(title) <= 100
     assert "#tarjimakinolar" in init_json["snippet"]["description"]
 
+
+@pytest.mark.asyncio
+async def test_youtube_shorts_publisher_uses_curiosity_fallback_and_comment_prompt(tmp_path):
+    vid = tmp_path / "short_fallback.mp4"
+    vid.write_bytes(b"yt-bytes")
+    r_tok = MagicMock(status_code=200)
+    r_tok.json.return_value = {"access_token": "yt_access"}
+    r_init = MagicMock(status_code=200, headers={"location": "https://upload.youtube.com/session/3"})
+    r_put = MagicMock(status_code=200)
+    r_put.json.return_value = {"id": "yt_short_fb1"}
+
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.post = AsyncMock(side_effect=[r_tok, r_init])
+    client.put = AsyncMock(return_value=r_put)
+
+    pub = YouTubeShortsPublisher(client_id="cid", client_secret="csec", refresh_token="rtok")
+    with patch("scraper.smm_publishers.youtube_tiktok_pub.httpx.AsyncClient", return_value=client):
+        res = await pub.publish(str(vid), caption="Kino kodi: #1055", movie_code="1055")
+
+    assert res.success is True
+    init_json = client.post.call_args_list[1].kwargs["json"]
+    title = init_json["snippet"]["title"]
+    desc = init_json["snippet"]["description"].lower()
+    assert "oxirigacha kuting" in title.lower()
+    assert "#1055" in title
+    assert "#shorts" in title.lower()
+    assert "izoh" in desc
+
+

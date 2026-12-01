@@ -93,7 +93,8 @@ async def generate_rubric_script_uz(
         f"- Sarlavha: {title}\n- Yil: {year or ''}\n- IMDb: {imdb_rating or ''}\n- Janr: {genres or ''}\n"
         f"- Tavsif: {(description or '')[:550]}\n"
         "Qoidalar: aslo 18+/zo'ravonlik/qimor/pirat so'zlar ishlatma; jami ovoz 52 soniyadan oshmasin.\n"
-        "JSON formati: {\"headline\":\"5 so'zgacha sarlavha\",\"segments\":[\"4 ta qisqa tabiiy o'zbekcha jumla\"]}"
+        "MUHIM: \"headline\" maydoni aslo film nomini takrorlamasin — qiziqish uyg'otadigan 3-5 so'zli o'zbekcha ilgak bo'lsin.\n"
+        "JSON formati: {\"headline\":\"3-5 so'zli qiziqtiruvchi sarlavha\",\"segments\":[\"4 ta qisqa tabiiy o'zbekcha jumla\"]}"
     )
     async with httpx.AsyncClient(timeout=30.0) as client:
         for model in _SCRIPT_MODELS:
@@ -106,9 +107,16 @@ async def generate_rubric_script_uz(
                 m = re.search(r"(\{[\s\S]*\})", raw)
                 try:
                     obj = json.loads(m.group(1) if m else raw)
+                    if isinstance(obj, list):
+                        obj = obj[0] if obj and isinstance(obj[0], dict) else {}
+                    if not isinstance(obj, dict):
+                        continue
                     segs = [str(s).strip() for s in (obj.get("segments") or []) if str(s).strip()]
                     if segs:
-                        return {"headline": str(obj.get("headline") or title)[:70], "segments": segs[:5]}
+                        headline = str(obj.get("headline") or "").strip()
+                        if not headline or headline.lower() == str(title or "").strip().lower():
+                            headline = segs[0].split(".")[0].strip()
+                        return {"headline": headline[:70], "segments": segs[:5]}
                 except Exception:
                     continue
     raise RuntimeError("Gemini rubric script yaratilmadi")

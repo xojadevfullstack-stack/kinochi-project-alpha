@@ -509,3 +509,43 @@ def test_build_cinematic_filter_complex_keeps_clean_header_with_color_and_audio_
     )
     assert os.path.exists(res_path) and os.path.getsize(res_path) > 5000
 
+
+def test_build_cinematic_filter_complex_zooms_foreground_and_renders_uzbek_ass(tmp_path):
+    from scraper.smm_clipper import build_scene_uz_ass
+
+    vf, _ = build_cinematic_filter_complex(movie_code="1213", imdb_rating=9.5, low_ram=False)
+    assert "crop=min(iw\\,ih*1.22):ih" in vf
+
+    ass_file = str(tmp_path / "scene_subs.ass")
+    build_scene_uz_ass(
+        context_hook="Kimyo o'qituvchisi cho'lda qo'lga tushdi!",
+        dialog_phrases=[(0.2, 1.8, "Meni tirik qoldiring, hammasini o'rgataman.")],
+        clip_dur=2.0,
+        out_ass=ass_file,
+    )
+    raw_ass = open(ass_file, encoding="utf-8").read()
+    assert "ContextHook" in raw_ass
+    assert "CHO'LDA" in raw_ass.upper() or "Kimyo o'qituvchisi" in raw_ass
+    assert "MENI TIRIK QOLDIRING" in raw_ass.upper()
+
+    ffmpeg = resolve_ffmpeg_bin()
+    src = tmp_path / "ass_src.mp4"
+    out = tmp_path / "ass_out.mp4"
+    subprocess.run(
+        [
+            ffmpeg, "-y",
+            "-f", "lavfi", "-i", "testsrc2=duration=2:size=1280x720:rate=24",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+            str(src),
+        ],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    res_path = render_vertical_clip(
+        input_path=str(src), output_path=str(out), movie_code="1213",
+        start_sec=0.0, duration_sec=1.8, low_ram=True, blur_watermark=False,
+        ass_path=ass_file,
+    )
+    assert os.path.exists(res_path) and os.path.getsize(res_path) > 5000
+
+

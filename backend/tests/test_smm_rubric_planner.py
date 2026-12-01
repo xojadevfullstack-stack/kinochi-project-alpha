@@ -89,3 +89,21 @@ async def test_pick_rubric_media_selects_eligible_movie_by_rubric(db_session):
 
     gem = await pick_rubric_media(db_session, "bilasizmi")
     assert gem is not None and gem["movie_code"] == "1012"
+
+
+def test_select_daily_slot_mode_runs_two_rubrics_and_one_scene_daily():
+    from scraper.smm_rubric_planner import select_daily_slot_mode
+
+    for wd in range(7):
+        dt_11 = datetime(2026, 11, 23 + wd, 11, 5, tzinfo=TASHKENT_TZ)
+        dt_16 = datetime(2026, 11, 23 + wd, 16, 5, tzinfo=TASHKENT_TZ)
+        dt_21 = datetime(2026, 11, 23 + wd, 21, 5, tzinfo=TASHKENT_TZ)
+        m1 = select_daily_slot_mode(dt_11, completed_today=[])
+        m2 = select_daily_slot_mode(dt_16, completed_today=[m1])
+        m3 = select_daily_slot_mode(dt_21, completed_today=[m1, m2])
+        assert m1 in RUBRIC_MODES
+        assert m2 == "scene"
+        assert m3 in RUBRIC_MODES and m3 != m1
+        # Once 2 rubrics already ran today, extra slot falls back to scene
+        assert select_daily_slot_mode(dt_21, completed_today=[m1, m3]) == "scene"
+

@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 _GEMINI_SCENE_MODELS = ("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 
 
-def sanitize_hook_text(raw_hook: str, movie_title: str = "", max_chars: int = 44) -> str:
+def sanitize_hook_text(raw_hook: str, movie_title: str = "", max_chars: int = 56) -> str:
     """Clean emojis/hashtags, enforce word length, and block movie-title spoilers in hooks."""
     raw_low = (raw_hook or "").lower()
     title_words = [w.lower() for w in re.findall(r"[A-Za-z0-9\u0400-\u04ff']+", movie_title or "") if len(w) >= 4]
@@ -144,10 +144,10 @@ async def _ask_gemini_scene_timecode(
     ep_tag = f" Season {season_number} Episode {episode_number}" if season_number and episode_number else ""
     prompt = (
         f"Analyze the timestamped subtitle digest of '{title}'{ep_tag} (span: {int(srt_end_sec)}s).\n"
-        "Pick peak_sec at the EXACT peak climax/action/plot-twist moment (NOT slow buildup beforehand) for a 25-30s Reel/Short, "
+        "Pick peak_sec at a CONTINUOUS SPOKEN DIALOGUE climax/confrontation/plot-twist moment (ZERO long silent gaps, NOT silent walking/tape/prep) so seconds 0-20 have gripping dialogue AND intense action for a high-retention Reel/Short, "
         "plus a strong backup_peak_sec earlier (25%-75% of span) in case the finale overlaps credits.\n"
         "Avoid first 120s intro recaps and NEVER pick timestamps in the final 6% (end credits) of the span.\n"
-        "Also write a punchy 3-6 word Uzbek intrigue hook (`hook_uz`) and YouTube Shorts hook title (`yt_title_uz`) WITHOUT revealing the movie title or ending.\n"
+        "Also write a punchy 4-8 word Uzbek context hook (`hook_uz`) that immediately explains what is happening in the scene (e.g. 'Kimyo o\\'qituvchisi cho\\'lda qo\\'lga tushdi!') and a YouTube Shorts hook title (`yt_title_uz`), WITHOUT revealing the movie title or ending.\n"
         'Return STRICT JSON ONLY: {"start_sec": int, "peak_sec": int, "backup_peak_sec": int, "visual_cue": "short visual description", "reason_uz": "1 short Uzbek sentence", "hook_uz": "3-6 word Uzbek hook", "yt_title_uz": "short Uzbek YT title"}\n\n'
         f"SUBTITLE DIGEST:\n{digest}"
     )

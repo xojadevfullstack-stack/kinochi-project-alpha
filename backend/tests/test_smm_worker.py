@@ -821,5 +821,124 @@ async def test_run_smm_worker_tick_prioritizes_rubrics_and_publishes_due_schedul
     assert res == {"generated": 1, "published": 1}
 
 
+@pytest.mark.asyncio
+async def test_auto_pick_catalog_movie_alternates_with_top_series_episodes(db_session):
+    from datetime import timedelta
+    from sqlalchemy import delete
+    from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
+    from app.infrastructure.db.models.translation import EpisodeTranslationModel
+    from scraper.smm_worker import auto_pick_catalog_movie
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(EpisodeTranslationModel))
+    await db_session.execute(delete(EpisodeModel))
+    await db_session.execute(delete(SeasonModel))
+    await db_session.execute(delete(SeriesModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+
+    movie = MovieModel(title="Yangi Film", code="MOV99", short_code="9501", release_year=2024, imdb_rating=7.9, genres="Triller", publish_status="published")
+    series = SeriesModel(title="Taxtlar o'yini", release_year=2011, imdb_rating=9.2, publish_status="published")
+    db_session.add_all([movie, series])
+    await db_session.flush()
+    db_session.add(MovieTranslationModel(movie_id=movie.id, language="O'zbekcha", storage_channel_message_id=701))
+    season = SeasonModel(series_id=series.id, season_number=1)
+    db_session.add(season)
+    await db_session.flush()
+    ep1 = EpisodeModel(season_id=season.id, episode_number=1, code="E9502", short_code="9502", display_code="S1-CH1")
+    db_session.add(ep1)
+    await db_session.flush()
+    db_session.add(EpisodeTranslationModel(episode_id=ep1.id, language="O'zbekcha", storage_channel_message_id=702))
+    # Prior scene job was a movie -> next daytime scene slot should alternate to top series episode
+    db_session.add(SmmClipJobModel(movie_code="9000", title="Old Movie", media_type="movie", clip_mode="scene", status="completed"))
+    await db_session.commit()
+
+    daytime = datetime(2026, 11, 24, 16, 5, tzinfo=timezone(timedelta(hours=5)))
+    picked = await auto_pick_catalog_movie(db_session, now_local=daytime)
+    assert picked is not None
+    assert picked.media_type == "episode"
+    assert picked.movie_code == "9502"
+    assert "S01E01" in picked.title
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(EpisodeTranslationModel))
+    await db_session.execute(delete(EpisodeModel))
+    await db_session.execute(delete(SeasonModel))
+    await db_session.execute(delete(SeriesModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+    await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_run_smm_worker_tick_generates_prime_rubric_even_when_scene_buffered(db_session):
+    from datetime import timedelta
+    from sqlalchemy import delete
+    from scraper.smm_worker import run_smm_worker_tick as run_tick
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+
+    movie = MovieModel(
+        title="Prime Tavsiya Film",
+        code="PRM1",
+        short_code="9601",
+        release_year=2025,
+        imdb_rating=8.3,
+        tmdb_id=9900601,
+        genres="Triller",
+        publish_status="published",
+    )
+    db_session.add(movie)
+    await db_session.flush()
+    db_session.add(MovieTranslationModel(movie_id=movie.id, language="O'zbekcha", storage_channel_message_id=801))
+    await db_session.merge(
+        SmmSettingsModel(
+            id=1,
+            mode="FULL_AUTO",
+            daily_limit=3,
+            schedule_hours=["11:00", "16:00", "21:00"],
+            auto_pick_from_catalog=True,
+            enabled_platforms=["telegram"],
+            telegram_channel_id="-100123",
+        )
+    )
+    buffered_scene = SmmClipJobModel(movie_code="9600", title="Buffered Scene", clip_mode="scene", status="scheduled")
+    db_session.add(buffered_scene)
+    await db_session.commit()
+
+    tashkent = timezone(timedelta(hours=5))
+    mon_prime = datetime(2026, 11, 23, 21, 2, tzinfo=tashkent)
+
+    gen_modes = []
+    pub_modes = []
+
+    async def _fake_gen(db, job, cfg, tg_client, storage_chat_id):
+        gen_modes.append(job.clip_mode)
+        job.status = "scheduled"
+        return job
+
+    async def _fake_pub(db, job, cfg, **kwargs):
+        pub_modes.append(job.clip_mode)
+        job.status = "completed"
+        return job
+
+    with (
+        patch("scraper.smm_worker.process_generating_job", side_effect=_fake_gen),
+        patch("scraper.smm_worker.process_publish_job", side_effect=_fake_pub),
+    ):
+        res = await run_tick(db_session, tg_client=MagicMock(), storage_chat_id=-100999, now_local=mon_prime)
+
+    assert gen_modes == ["tavsiya"]
+    assert pub_modes == ["tavsiya"]
+    assert res == {"generated": 1, "published": 1}
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+    await db_session.commit()
+
+
 
 

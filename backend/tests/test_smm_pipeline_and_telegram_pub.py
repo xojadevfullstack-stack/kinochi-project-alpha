@@ -502,4 +502,71 @@ async def test_fetch_poster_bytes_reads_full_tg_proxy_url_directly_from_telegram
     mock_http.assert_not_called()
 
 
+def test_build_movie_caption_rotates_curiosity_gap_and_series_part_ctas():
+    ep_cap = build_movie_caption(
+        movie_code="1182",
+        imdb_rating=8.7,
+        genres="Jangari, Drama",
+        media_type="episode",
+        hook_text="Hech kim kutmagan burilish!",
+    )
+    assert "#1182" in ep_cap
+    assert "#serial" in ep_cap
+    assert "2-qism" in ep_cap.lower() or "davomi" in ep_cap.lower()
+    assert "izoh" in ep_cap.lower()
+
+    m1 = build_movie_caption(movie_code="1001", genres="Triller")
+    m2 = build_movie_caption(movie_code="1002", genres="Triller")
+    assert "Siz bu kinoni ko'rganmisiz? Fikringizni yozing!" not in m1
+    assert "Siz bu kinoni ko'rganmisiz? Fikringizni yozing!" not in m2
+    assert m1 != m2
+
+
+@pytest.mark.asyncio
+async def test_create_smart_smm_clip_uses_fast_cover_and_passes_uzbek_ass_subtitles(tmp_path):
+    from io import BytesIO
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (200, 300), color=(180, 40, 40)).save(buf, format="JPEG")
+    out_path = str(tmp_path / "ass_pipe.mp4")
+
+    async def fake_download(client, msg, dest_path, target_ratio=0.35, chunk_mb=None):
+        with open(dest_path, "wb") as f:
+            f.write(b"raw")
+        return dest_path, 1200.0
+
+    seen = {}
+
+    def fake_render(**kwargs):
+        seen["cover_duration_sec"] = kwargs.get("cover_duration_sec")
+        ap = kwargs.get("ass_path")
+        seen["ass_exists"] = bool(ap and os.path.exists(ap))
+        seen["ass_text"] = open(ap, encoding="utf-8").read() if seen["ass_exists"] else ""
+        return out_path
+
+    with (
+        patch("scraper.smm_pipeline.download_sparse_clip_source", side_effect=fake_download),
+        patch("scraper.smm_pipeline.select_best_scene_start", new=AsyncMock(return_value={"start_sec": 420.0, "has_ad_banner": False, "blur_boxes": []})),
+        patch("scraper.smm_pipeline._fetch_poster_bytes", new=AsyncMock(return_value=buf.getvalue())),
+        patch("scraper.smm_pipeline.transcribe_clip_uz_subtitles", new=AsyncMock(return_value=[(0.1, 2.8, "Meni qo'yib yubor!")])),
+        patch("scraper.smm_pipeline.render_vertical_clip", side_effect=fake_render),
+    ):
+        await create_smart_smm_clip(
+            client=MagicMock(),
+            storage_msg=MagicMock(),
+            output_path=out_path,
+            movie_code="1213",
+            imdb_rating=9.5,
+            poster_url="https://image.tmdb.org/t/p/w500/test.jpg",
+            hook_text="Cho'lda qurolli to'qnashuv!",
+        )
+
+    assert seen["cover_duration_sec"] <= 0.15
+    assert seen["ass_exists"] is True
+    assert "QO'YIB YUBOR" in seen["ass_text"].upper()
+
+
+
+
 

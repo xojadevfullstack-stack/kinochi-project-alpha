@@ -71,7 +71,8 @@ def get_main_menu_inline(webapp_url: str) -> InlineKeyboardMarkup:
         webapp_url = "https://kinochi-project-alpha.vercel.app/"
 
     builder.button(text="🌐 Saytga o'tish", web_app=WebAppInfo(url=webapp_url))
-    builder.adjust(1, 2, 2)
+    builder.button(text="📢 Rasmiy kanal", url="https://t.me/MediaPlusOfficial")
+    builder.adjust(1, 2, 2, 1)
     return builder.as_markup()
 
 def get_catalog_categories_inline(pages: list[dict] = None) -> InlineKeyboardMarkup:

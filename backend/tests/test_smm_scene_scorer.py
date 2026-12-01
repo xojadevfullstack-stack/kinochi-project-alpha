@@ -445,4 +445,53 @@ def test_detect_static_corner_watermarks_catches_persistent_corner_logo():
     assert any(b["x"] >= 0.58 and b["y"] >= 0.70 for b in boxes)
 
 
+def test_parse_scene_vision_response_unwraps_list_wrapped_json():
+    from scraper.smm_scene_scorer import parse_scene_vision_response
+
+    raw = '[{"is_clean": true, "has_ad_banner": false, "is_nsfw_or_gore": false, "is_credits": false, "excitement_score": 9, "cue_match": 10, "blur_boxes": [], "reason": "Intense standoff"}]'
+    parsed = parse_scene_vision_response(raw)
+    assert parsed["vision_used"] is True
+    assert parsed["excitement_score"] == 9
+    assert parsed["cue_match"] == 10
+
+
+def test_audio_profile_penalizes_long_silence_over_active_dialogue():
+    from scraper.smm_scene_scorer import parse_audio_profile_stderr, score_audio_profile
+
+    silent_stderr = (
+        "[Parsed_silencedetect_1] silence_start: 4.3\n"
+        "[Parsed_silencedetect_1] silence_end: 18.8 | silence_duration: 14.5\n"
+        "[Parsed_volumedetect_0] mean_volume: -25.0 dB\n"
+    )
+    talk_stderr = (
+        "[Parsed_silencedetect_1] silence_start: 8.1\n"
+        "[Parsed_silencedetect_1] silence_end: 8.9 | silence_duration: 0.8\n"
+        "[Parsed_volumedetect_0] mean_volume: -21.0 dB\n"
+    )
+    p_silent = parse_audio_profile_stderr(silent_stderr, window_dur=20.0)
+    p_talk = parse_audio_profile_stderr(talk_stderr, window_dur=20.0)
+    assert p_silent["max_silence_sec"] == pytest.approx(14.5)
+    assert score_audio_profile(p_talk) > score_audio_profile(p_silent) + 25.0
+
+
+def test_snap_start_to_dialogue_boundary_skips_cut_tail():
+    from scraper.smm_scene_scorer import choose_dialogue_snap_start
+
+    stderr = (
+        "[Parsed_silencedetect_1] silence_start: 1.20\n"
+        "[Parsed_silencedetect_1] silence_end: 2.10 | silence_duration: 0.90\n"
+    )
+    snapped = choose_dialogue_snap_start(base_start=100.0, probe_origin=98.0, silencedetect_stderr=stderr)
+    # silence_end at probe offset 2.10s => 98.0 + 2.10 = 100.10s (snap slightly before speech resumes)
+    assert 99.9 <= snapped <= 100.2
+    # When pause is at offset 3.4s (101.4s vs base_start 100.0s), snap forward past cut tail!
+    stderr_fwd = (
+        "[Parsed_silencedetect_1] silence_start: 2.80\n"
+        "[Parsed_silencedetect_1] silence_end: 3.60 | silence_duration: 0.80\n"
+    )
+    snapped_fwd = choose_dialogue_snap_start(base_start=100.0, probe_origin=98.0, silencedetect_stderr=stderr_fwd)
+    assert 101.4 <= snapped_fwd <= 101.65
+
+
+
 

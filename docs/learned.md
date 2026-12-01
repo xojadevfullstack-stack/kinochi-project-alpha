@@ -254,3 +254,7 @@
 ## Curiosity-Gap CTA Rotation & Soft Cross-Funnel
 - Concept: **Deterministic Comment-Trigger Rotation + Soft Bot->Channel Funnel** — Har postda bir xil `"Siz bu kinoni ko'rganmisiz?"` yozuvi o'rniga film/serial kodiga bog'langan turlicha izohga undovchi savollar (`2-qism`, `1 so'z bilan baholang`, `siz nima qilardingiz`) berish hamda bot `/start` da `@MediaPlusOfficial` kanalini yumshoq tavsiya qilish algoritmik izohlar va doimiy obunachilarni oshiradi.
 - Analogy: Do'kon peshtaxtasida har kuni bir xil "Kiravering" degan yozuv o'rniga har bir tovar ostida mijozni suhbatga tortadigan qiziq savol qo'yish va kassada xaridorlarga chegirmalar klubini (kanalni) tavsiya qilish.
+
+## Dialogue-Dense Silence Snapping & Zoom-Framed ASS Subtitles
+- Concept: **Silence-Penalized Scene Scoring + `silence_end` Snapping + Audio-Synced Uzbek ASS (`0.12s` Frame-0 Cover)** — Faqat `volumedetect` o'rtacha ovoziga qarash uzun jim yurish sahnalarini o'tkazib yuboradi va gapni o'rtasidan kesadi; `silencedetect` bilan jimjitlik ulushini jarimalash, boshlanishni `silence_end` ga surish, kadrni vertikal `1.22:1` zoom-crop qilish, `0.12s` (3 kadr) muqova va pastki qismga ovozga mos o'zbekcha ASS subtitr chiqarish 0-soniyadan tomoshabinni ushlab qoladi.
+- Analogy: Podkast yoki film parchasini qirqqanda jim pauza yoki so'z o'rtasidan boshlamasdan, aynan gap boshlangan soniyadan zoom bilan yaqinlashtirib tagiga sinxron yozuv tushirish.

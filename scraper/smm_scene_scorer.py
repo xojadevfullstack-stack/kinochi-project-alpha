@@ -130,14 +130,84 @@ def _infer_corner_watermark_boxes(reason: str) -> List[Dict[str, Any]]:
     return []
 
 
+def parse_audio_profile_stderr(stderr_text: str, window_dur: float = 20.0) -> Dict[str, float]:
+    """Extract mean_volume_db, total_silence_sec, max_silence_sec, and leading_silence_sec."""
+    mean_db, _ = parse_volumedetect_output(stderr_text)
+    durs = [float(x) for x in re.findall(r"silence_duration:\s*([\d.]+)", stderr_text or "")]
+    starts = [float(x) for x in re.findall(r"silence_start:\s*([\d.]+)", stderr_text or "")]
+    ends = [float(x) for x in re.findall(r"silence_end:\s*([\d.]+)", stderr_text or "")]
+    # Handle open trailing silence if FFmpeg ended mid-silence
+    if len(starts) > len(durs) and window_dur > starts[-1]:
+        durs.append(round(window_dur - starts[-1], 3))
+    leading = 0.0
+    if starts and starts[0] <= 0.35:
+        leading = durs[0] if durs else (ends[0] if ends else 0.0)
+    total_sil = min(float(max(1.0, window_dur)), sum(durs))
+    max_sil = max(durs) if durs else 0.0
+    return {
+        "mean_db": mean_db,
+        "total_silence_sec": round(total_sil, 2),
+        "max_silence_sec": round(max_sil, 2),
+        "silent_ratio": round(total_sil / float(max(1.0, window_dur)), 3),
+        "leading_silence_sec": round(leading, 2),
+    }
+
+
+def score_audio_profile(profile: Dict[str, float]) -> float:
+    """Reward loud continuous speech and penalize silent pauses / dead openings."""
+    mean_db = float(profile.get("mean_db", -90.0))
+    base = max(0.0, min(50.0, mean_db + 60.0))
+    max_sil = float(profile.get("max_silence_sec", 0.0))
+    sil_ratio = float(profile.get("silent_ratio", 0.0))
+    lead_sil = float(profile.get("leading_silence_sec", 0.0))
+    penalty = 0.0
+    if max_sil > 3.0:
+        penalty += min(35.0, (max_sil - 3.0) * 5.0)
+    if sil_ratio > 0.30:
+        penalty += min(25.0, (sil_ratio - 0.30) * 50.0)
+    if lead_sil > 1.0:
+        penalty += min(15.0, (lead_sil - 1.0) * 8.0)
+    return round(max(0.0, base - penalty), 2)
+
+
+def choose_dialogue_snap_start(base_start: float, probe_origin: float, silencedetect_stderr: str) -> float:
+    """Snap clip start to nearby silence_end sentence onset so speech does not start mid-word."""
+    ends = [float(x) for x in re.findall(r"silence_end:\s*([\d.]+)", silencedetect_stderr or "")]
+    best = base_start
+    best_dist = 999.0
+    for end_off in ends:
+        abs_ts = max(0.0, probe_origin + end_off - 0.12)
+        if base_start - 1.5 <= abs_ts <= base_start + 3.2:
+            dist = abs(abs_ts - base_start)
+            if dist < best_dist:
+                best_dist = dist
+                best = abs_ts
+    return round(max(0.0, best), 2)
+
+
+def _snap_start_to_dialogue_sync(ffmpeg: str, video_path: str, base_start: float, total_dur: float, clip_dur: float) -> float:
+    origin = max(0.0, base_start - 2.0)
+    probe_dur = min(7.0, max(1.0, total_dur - origin))
+    cmd = [ffmpeg, "-ss", f"{origin:.2f}", "-t", f"{probe_dur:.2f}", "-i", video_path, "-vn", "-af", "silencedetect=noise=-30dB:d=0.45", "-f", "null", "-"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+        snapped = choose_dialogue_snap_start(base_start, origin, proc.stderr)
+        max_valid = max(0.0, total_dur - clip_dur - 0.5) if total_dur > clip_dur else base_start
+        return min(snapped, max_valid) if max_valid > 0 else snapped
+    except Exception:
+        return base_start
+
+
 def parse_scene_vision_response(raw_text: str) -> Dict[str, Any]:
     """Parse Gemini Vision scene safety JSON with graceful clean fallback."""
     cleaned = (raw_text or "").strip()
-    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned) or re.search(r"(\{[\s\S]*\})", cleaned)
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned) or re.search(r"(\[[\s\S]*\]|\{[\s\S]*\})", cleaned)
     if m:
         cleaned = m.group(1).strip()
     try:
         data = json.loads(cleaned)
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            data = data[0]
         if not isinstance(data, dict):
             raise ValueError("Expected JSON object")
         has_ad = bool(data.get("has_ad_banner", False))
@@ -167,14 +237,22 @@ def parse_scene_vision_response(raw_text: str) -> Dict[str, Any]:
         }
 
 
-def _measure_audio_db(ffmpeg: str, video_path: str, start_sec: float, probe_dur: float) -> Tuple[float, float]:
-    cmd = [ffmpeg, "-ss", f"{start_sec:.2f}", "-t", f"{probe_dur:.2f}", "-i", video_path, "-vn", "-af", "volumedetect", "-f", "null", "-"]
+def _measure_audio_profile(ffmpeg: str, video_path: str, start_sec: float, probe_dur: float) -> Dict[str, float]:
+    cmd = [
+        ffmpeg, "-ss", f"{start_sec:.2f}", "-t", f"{probe_dur:.2f}", "-i", video_path,
+        "-vn", "-af", "volumedetect,silencedetect=noise=-30dB:d=0.6", "-f", "null", "-",
+    ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-        return parse_volumedetect_output(proc.stderr)
+        return parse_audio_profile_stderr(proc.stderr, window_dur=probe_dur)
     except Exception as exc:
-        logger.debug("Audio volumedetect timeout/skip at %.1fs: %s", start_sec, exc)
-        return -90.0, -90.0
+        logger.debug("Audio profile timeout/skip at %.1fs: %s", start_sec, exc)
+        return {"mean_db": -90.0, "total_silence_sec": probe_dur, "max_silence_sec": probe_dur, "silent_ratio": 1.0, "leading_silence_sec": probe_dur}
+
+
+def _measure_audio_db(ffmpeg: str, video_path: str, start_sec: float, probe_dur: float) -> Tuple[float, float]:
+    prof = _measure_audio_profile(ffmpeg, video_path, start_sec, probe_dur)
+    return float(prof.get("mean_db", -90.0)), float(prof.get("mean_db", -90.0))
 
 
 def _sample_window_visuals(video_path: str, start_sec: float, duration_sec: float) -> Tuple[float, List[str]]:
@@ -311,9 +389,9 @@ async def select_best_scene_start(
     curr = scan_start_sec
     while curr <= scan_start_sec + usable_span + 0.01 and len(candidates) < 6:
         vis_score, frames_b64 = await asyncio.to_thread(_sample_window_visuals, video_path, curr, clip_duration)
-        mean_db, _ = await asyncio.to_thread(_measure_audio_db, ffmpeg, video_path, curr, min(clip_duration, 10.0))
-        audio_score = max(0.0, min(50.0, (mean_db + 60.0)))
-        candidates.append({"start_sec": round(curr, 2), "score": round(vis_score + audio_score, 2), "mean_volume_db": mean_db, "frames": frames_b64})
+        prof = await asyncio.to_thread(_measure_audio_profile, ffmpeg, video_path, curr, min(clip_duration, 20.0))
+        audio_score = score_audio_profile(prof)
+        candidates.append({"start_sec": round(curr, 2), "score": round(vis_score + audio_score, 2), "mean_volume_db": prof["mean_db"], "frames": frames_b64})
         curr += step
 
     candidates.sort(key=lambda c: c["score"], reverse=True)
@@ -360,6 +438,10 @@ async def select_best_scene_start(
             if evaluated_clean >= max(1, compare_candidates):
                 break
     if best_clean is not None:
+        if total_dur > clip_duration + 2.0:
+            best_clean["start_sec"] = await asyncio.to_thread(
+                _snap_start_to_dialogue_sync, ffmpeg, video_path, float(best_clean["start_sec"]), total_dur, clip_duration
+            )
         if not best_clean["blur_boxes"] and best_frames:
             best_clean["blur_boxes"] = detect_static_corner_watermarks(best_frames)[:4]
         return best_clean

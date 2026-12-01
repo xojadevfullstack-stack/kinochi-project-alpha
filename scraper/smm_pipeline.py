@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import inspect
+import json
 import logging
 import os
+import re
+import subprocess
 import tempfile
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from scraper.smm_clipper import build_clip_cover_image, compute_clip_window, download_sparse_clip_source, render_vertical_clip
+from scraper.smm_clipper import build_clip_cover_image, build_scene_uz_ass, compute_clip_window, download_sparse_clip_source, render_vertical_clip, resolve_ffmpeg_bin
 from scraper.smm_scene_finder import fallback_hook_for_genres, find_viral_scene_target, sanitize_hook_text
 from scraper.smm_scene_scorer import select_best_scene_start
 
@@ -58,6 +62,78 @@ async def _emit_progress(progress_cb: Optional[Callable[[int, str], Any]], pct: 
         pass
 
 
+async def transcribe_clip_uz_subtitles(
+    raw_path: str,
+    start_sec: float,
+    duration_sec: float,
+    api_key: Optional[str] = None,
+) -> List[Tuple[float, float, str]]:
+    """Extract clip audio WAV and ask Gemini to transcribe spoken Uzbek dialogue with relative timestamps."""
+    key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
+    if not key or not os.path.exists(raw_path) or os.path.getsize(raw_path) < 1024:
+        return []
+    fd, wav_path = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    try:
+        ffmpeg = resolve_ffmpeg_bin()
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            [ffmpeg, "-y", "-ss", f"{start_sec:.2f}", "-t", f"{duration_sec:.2f}", "-i", raw_path, "-vn", "-ar", "16000", "-ac", "1", wav_path],
+            capture_output=True,
+            timeout=25,
+        )
+        if proc.returncode != 0 or not os.path.exists(wav_path) or os.path.getsize(wav_path) < 1024:
+            return []
+        with open(wav_path, "rb") as f:
+            wav_b64 = base64.b64encode(f.read()).decode("ascii")
+        import httpx
+
+        prompt = (
+            f"Listen to this {duration_sec:.1f}s Uzbek movie clip audio and transcribe EVERY spoken sentence accurately in Latin Uzbek (o', g', sh, ch).\n"
+            "Skip pure silence/sound effects. Split long lines into short 3-6 word phrases synced to when each phrase is spoken.\n"
+            'Return STRICT JSON ONLY: [{"start": 0.2, "end": 2.4, "text": "..."}]'
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "audio/wav", "data": wav_b64}}]}],
+            "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
+        }
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            for model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite"):
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+                try:
+                    resp = await client.post(url, json=payload)
+                    if resp.status_code != 200:
+                        continue
+                    txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    m = re.search(r"(\[[\s\S]*\])", txt)
+                    items = json.loads(m.group(1) if m else txt)
+                    if not isinstance(items, list):
+                        continue
+                    phrases: List[Tuple[float, float, str]] = []
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        t_uz = str(item.get("text") or "").strip()
+                        if not t_uz:
+                            continue
+                        st = max(0.0, min(duration_sec, float(item.get("start") or 0.0)))
+                        en = max(st + 0.3, min(duration_sec, float(item.get("end") or (st + 2.0))))
+                        phrases.append((round(st, 2), round(en, 2), t_uz))
+                    return phrases
+                except Exception:
+                    continue
+        return []
+    except Exception as exc:
+        logger.debug("Clip subtitle transcription skipped: %s", exc)
+        return []
+    finally:
+        if os.path.exists(wav_path):
+            try:
+                os.remove(wav_path)
+            except OSError:
+                pass
+
+
 async def create_smart_smm_clip(
     client: Any,
     storage_msg: Any,
@@ -78,7 +154,7 @@ async def create_smart_smm_clip(
     season_number: Optional[int] = None,
     episode_number: Optional[int] = None,
     poster_url: Optional[str] = None,
-    cover_duration_sec: float = 0.35,
+    cover_duration_sec: float = 0.12,
     hook_text: Optional[str] = None,
     genres: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -87,6 +163,7 @@ async def create_smart_smm_clip(
     fd, raw_path = tempfile.mkstemp(suffix=".mp4")
     os.close(fd)
     cover_path: Optional[str] = None
+    ass_path: Optional[str] = None
 
     try:
         scene_hint: Optional[Dict[str, Any]] = None
@@ -193,6 +270,16 @@ async def create_smart_smm_clip(
             or (scene_hint or {}).get("hook_uz")
             or fallback_hook_for_genres(genres)
         )
+        dialog_phrases = await transcribe_clip_uz_subtitles(raw_path, chosen_start, clip_dur)
+        afd, tmp_ass = tempfile.mkstemp(suffix=".ass")
+        os.close(afd)
+        ass_path = build_scene_uz_ass(
+            context_hook=effective_hook,
+            dialog_phrases=dialog_phrases,
+            clip_dur=clip_dur,
+            out_ass=tmp_ass,
+            cover_offset=cover_duration_sec,
+        )
         await asyncio.to_thread(
             render_vertical_clip,
             input_path=raw_path,
@@ -210,6 +297,7 @@ async def create_smart_smm_clip(
             cover_image_path=cover_path,
             cover_duration_sec=cover_duration_sec,
             hook_text=effective_hook,
+            ass_path=ass_path,
         )
         await _emit_progress(progress_cb, 95, "Telegram preview & bazaga saqlanmoqda...")
         return {
@@ -222,9 +310,10 @@ async def create_smart_smm_clip(
             "reason": score_meta.get("reason", ""),
             "hook_text": effective_hook,
             "yt_title": (scene_hint or {}).get("yt_title_uz") or effective_hook,
+            "subtitle_count": len(dialog_phrases),
         }
     finally:
-        for p in (raw_path, cover_path):
+        for p in (raw_path, cover_path, ass_path):
             if p and os.path.exists(p):
                 try:
                     os.remove(p)

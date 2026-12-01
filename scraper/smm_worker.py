@@ -27,7 +27,7 @@ from scraper.smm_publishers.telegram_pub import (
     send_admin_smm_preview,
 )
 from scraper.smm_rubric_engine import create_rubric_smm_clip
-from scraper.smm_rubric_planner import RUBRIC_MODES, pick_rubric_media, select_weekly_rubric
+from scraper.smm_rubric_planner import RUBRIC_MODES, pick_rubric_media, select_daily_slot_mode
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +151,7 @@ async def auto_pick_catalog_movie(
         week_start = (now_local - timedelta(days=now_local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
         today_modes = list((await db.execute(select(SmmClipJobModel.clip_mode).where(SmmClipJobModel.created_at >= day_start))).scalars().all())
         week_modes = list((await db.execute(select(SmmClipJobModel.clip_mode).where(SmmClipJobModel.created_at >= week_start))).scalars().all())
-        rubric = select_weekly_rubric(now_local, completed_today=today_modes, completed_week=week_modes)
+        rubric = select_daily_slot_mode(now_local, completed_today=today_modes, completed_week=week_modes)
         if rubric in RUBRIC_MODES:
             picked = await pick_rubric_media(db, rubric)
             if picked:
@@ -766,7 +766,7 @@ async def run_smm_worker_tick(
             )
         ).scalar() or 0
         need_prime_rubric = False
-        if int(buffered) > 0 and now_local.hour >= 19:
+        if int(buffered) > 0 and (now_local.hour < 14 or now_local.hour >= 19):
             existing_rubrics = list(
                 (
                     await db.execute(
@@ -782,7 +782,7 @@ async def run_smm_worker_tick(
                 .scalars()
                 .all()
             )
-            if not existing_rubrics and select_weekly_rubric(now_local) in RUBRIC_MODES:
+            if select_daily_slot_mode(now_local, completed_today=existing_rubrics) in RUBRIC_MODES:
                 need_prime_rubric = True
         if int(buffered) == 0 or need_prime_rubric:
             gen_job = await auto_pick_catalog_movie(db, now_local=now_local)
@@ -819,7 +819,7 @@ async def run_smm_worker_tick(
         ):
             sched_order = (
                 (case((SmmClipJobModel.clip_mode != "scene", 0), else_=1), SmmClipJobModel.id.asc())
-                if now_local.hour >= 19
+                if (now_local.hour < 14 or now_local.hour >= 19)
                 else (SmmClipJobModel.id.asc(),)
             )
             pub_job = (await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "scheduled").order_by(*sched_order).limit(1))).scalar_one_or_none()

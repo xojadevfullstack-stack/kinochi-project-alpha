@@ -102,6 +102,35 @@ def select_weekly_rubric(
     return "scene"
 
 
+def select_daily_slot_mode(
+    now_local: datetime,
+    completed_today: Iterable[str] = (),
+    completed_week: Iterable[str] = (),
+) -> str:
+    """Enforce 2x daily rubrics (11:00 & 21:00) + 1x upgraded scene (16:00) within 3 posts/day."""
+    today_rubrics = [str(x).lower() for x in completed_today if str(x or "").lower() in RUBRIC_MODES]
+    today_set = set(today_rubrics)
+    if len(today_set) >= 2:
+        return "scene"
+    if 14 <= now_local.hour < 19:
+        return "scene"
+
+    wd = now_local.weekday()
+    evening_pref = WEEKLY_PRIME_SCHEDULE.get(wd) or RUBRIC_MODES[wd % len(RUBRIC_MODES)]
+    if evening_pref in RUBRIC_MODES:
+        morning_pref = RUBRIC_MODES[(RUBRIC_MODES.index(evening_pref) + 1) % len(RUBRIC_MODES)]
+    else:
+        morning_pref = RUBRIC_MODES[wd % len(RUBRIC_MODES)]
+
+    preferred = morning_pref if now_local.hour < 14 else evening_pref
+    if preferred not in today_set:
+        return preferred
+    for mode in RUBRIC_MODES:
+        if mode not in today_set:
+            return mode
+    return "scene"
+
+
 async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str, Any]]:
     """Select an unpublished-to-SMM published movie matching the requested editorial rubric."""
     norm = (rubric or "").strip().lower()

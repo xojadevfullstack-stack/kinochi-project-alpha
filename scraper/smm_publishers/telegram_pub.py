@@ -12,14 +12,29 @@ import httpx
 from scraper.smm_publishers.base import BaseSocialPublisher, PublishResult
 
 
+_MOVIE_COMMENT_PROMPTS = (
+    "🤔 Siz bu vaziyatda nima qilgan bo'lardingiz? Izohga yozing 👇",
+    "🎯 Kinoni ko'rganlar bormi? Nomini aytmay 1 so'z bilan baholang!",
+    "👀 Oxiridagi burilishni kim sezdi? Fikringizni yozing 👇",
+    "🔥 Bu sahna sizga ham yoqdimi? '+' qoldiring, davomini chiqaramiz!",
+)
+
+_SERIES_COMMENT_PROMPTS = (
+    "🔥 2-qismi chiqsinmi? Izohga '+' qoldiring!",
+    "📺 Serialning davomi qiziqmi? Nomini bilganlar izohga yozsin 👇",
+)
+
+
 def build_movie_caption(
     movie_code: str,
     imdb_rating: Optional[float] = None,
     genres: Optional[str] = None,
     bot_username: str = "@MediaPlusOfficialBot",
     hook_text: Optional[str] = None,
+    media_type: str = "movie",
+    clip_mode: str = "scene",
 ) -> str:
-    """Build mystery Uzbek SMM caption without revealing the movie title."""
+    """Build mystery Uzbek SMM caption with curiosity-gap CTA without revealing the movie title."""
     raw_bot = (bot_username or "@MediaPlusOfficialBot").strip()
     clean_bot = raw_bot if raw_bot.startswith("@") else f"@{raw_bot}"
     lead = f"🎬 <b>{html.escape(hook_text.strip(), quote=False)}</b>" if (hook_text or "").strip() else "🎬 Bu qaysi kino ekanini topdingizmi?"
@@ -30,9 +45,28 @@ def build_movie_caption(
         clean_genres = re.sub(r"\s*,\s*|\s{2,}", " • ", genres.strip()).strip(" •")
         lines.append(f"🎭 Janr: {clean_genres}")
     lines.append(f"🔑 Kino kodi: <b>#{movie_code}</b>")
-    lines.append(f"🤖 To'liq o'zbek tilida: {clean_bot}")
-    lines.append("💬 Siz bu kinoni ko'rganmisiz? Fikringizni yozing!")
-    lines.append("\n#kino #uzbekkino #tarjimakinolar #kinokod #mediaplus")
+    if media_type == "episode":
+        lines.append(f"📺 Barcha qismlar o'zbek tilida: {clean_bot}")
+    else:
+        lines.append(f"🤖 To'liq o'zbek tilida: {clean_bot}")
+
+    seed = sum(ord(c) for c in str(movie_code or "0"))
+    if (clip_mode or "").lower() in {"tavsiya", "bilasizmi", "yangiliklar", "kadr_ortida"}:
+        prompt = "💬 Bu filmga 10 dan necha ball berasiz? Fikringizni izohga yozing 👇"
+    elif media_type == "episode":
+        prompt = _SERIES_COMMENT_PROMPTS[seed % len(_SERIES_COMMENT_PROMPTS)]
+    else:
+        prompt = _MOVIE_COMMENT_PROMPTS[seed % len(_MOVIE_COMMENT_PROMPTS)]
+    lines.append(prompt)
+
+    tags = ["#kino", "#uzbekkino", "#tarjimakinolar", "#kinokod", "#mediaplus"]
+    if media_type == "episode":
+        tags.append("#serial")
+    if (clip_mode or "").lower() == "bilasizmi":
+        tags.append("#kinofakt")
+    elif (clip_mode or "").lower() == "yangiliklar":
+        tags.append("#premyera")
+    lines.append("\n" + " ".join(tags))
     return "\n".join(lines)
 
 

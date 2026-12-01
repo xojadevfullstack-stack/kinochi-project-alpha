@@ -21,6 +21,10 @@ async def test_bot_issue_001_welcome_message_mediaplus_branding():
     welcome_text = message.answer.call_args[0][0]
     
     assert "MediaPlus" in welcome_text, f"Welcome message must contain 'MediaPlus': {welcome_text}"
+    assert "@MediaPlusOfficial" in welcome_text
+    reply_markup = message.answer.call_args.kwargs.get("reply_markup")
+    urls = [btn.url for row in reply_markup.inline_keyboard for btn in row if getattr(btn, "url", None)]
+    assert "https://t.me/MediaPlusOfficial" in urls
 
 
 @pytest.mark.asyncio
