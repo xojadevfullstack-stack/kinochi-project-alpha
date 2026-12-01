@@ -14,7 +14,7 @@ load_dotenv(os.path.join(BASE_DIR, "backend", ".env"))
 
 from app.core.config import settings
 from app.infrastructure.external.tmdb_client import tmdb_client
-from app.infrastructure.external.translator import translator_service, GEMINI_MODELS
+from app.infrastructure.external.translator import translator_service, GEMINI_MODELS, cyrillic_to_latin
 from app.infrastructure.external.genre_mapper import map_tmdb_genres
 from app.infrastructure.db.session import async_session_factory
 from sqlalchemy import select
@@ -181,27 +181,37 @@ def pick_canonical_uzbek_title(
     tmdb_title: Optional[str] = None,
     tmdb_original: Optional[str] = None,
     tmdb_en: Optional[str] = None,
+    donor_title: Optional[str] = None,
 ) -> str:
-    """Keep verified Uzbek localized title when AI translation fails or falls back to machine calque."""
+    """Keep verified Uzbek localized title when AI translation fails, echoes foreign title, or falls back to calque."""
     cur = (existing_title or "").strip()
+    donor = (donor_title or "").strip()
     cand = (translated_title or "").strip()
-    if not cand or len(cand) <= 1:
-        return cur
-    if is_translated:
-        return cand
-    # Translation failed or dropped to unverified GTX fallback: preserve clean Latin donor Uzbek title
-    has_non_latin = any(
-        ("\u0400" <= ch <= "\u04FF") or ("\u4E00" <= ch <= "\u9FFF")
-        for ch in cur
-    )
     raw_foreign = {
-        (tmdb_title or "").strip().lower(),
-        (tmdb_original or "").strip().lower(),
-        (tmdb_en or "").strip().lower(),
+        x.strip().lower()
+        for x in (
+            tmdb_title,
+            tmdb_original,
+            tmdb_en,
+            cyrillic_to_latin(tmdb_title or ""),
+            cyrillic_to_latin(tmdb_original or ""),
+        )
+        if x and x.strip()
     }
-    if cur and not has_non_latin and cur.lower() not in raw_foreign:
-        return cur
-    return cand
+
+    def _is_clean_uz(val: str) -> bool:
+        if not val or val.lower() in raw_foreign:
+            return False
+        return not any(("\u0400" <= ch <= "\u04FF") or ("\u4E00" <= ch <= "\u9FFF") for ch in val)
+
+    safe_uz = cur if _is_clean_uz(cur) else (donor if _is_clean_uz(donor) else "")
+    if not cand or len(cand) <= 1:
+        return safe_uz or cur or donor
+    if is_translated:
+        if cand.lower() in raw_foreign and safe_uz:
+            return safe_uz
+        return cand
+    return safe_uz or cand
 
 
 async def gemini_identify_movie(
@@ -836,8 +846,15 @@ async def enrich_movie_smart(
         logger.info(f"🤖 Gemini tahlili: '{ai_info.get('search_title_en') or ai_info.get('clean_uz_title')}' ({ai_info.get('release_year')})")
         if ai_info.get("clean_uz_title"):
             clean_ai = ai_info["clean_uz_title"].strip()
+            ai_foreign = {
+                x.strip().lower()
+                for x in (ai_info.get("original_title"), ai_info.get("search_title_en"), cyrillic_to_latin(ai_info.get("search_title_ru") or ""))
+                if x and x.strip()
+            }
+            donor_is_latin = bool(clean_title) and not any(("\u0400" <= ch <= "\u04FF") or ("\u4E00" <= ch <= "\u9FFF") for ch in clean_title)
             if clean_ai and not (matched_anime_dict and matched_anime_dict.get("uz")):
-                metadata["title"] = clean_ai
+                if not (donor_is_latin and clean_ai.lower() in ai_foreign and clean_title.lower() not in ai_foreign):
+                    metadata["title"] = clean_ai
         if ai_info.get("original_title"):
             metadata["original_title"] = ai_info["original_title"]
         if ai_info.get("release_year") and not year:
@@ -1073,6 +1090,7 @@ async def enrich_movie_smart(
                                 tmdb_title=details.get("title"),
                                 tmdb_original=tmdb_orig_title,
                                 tmdb_en=details.get("title_en"),
+                                donor_title=clean_title,
                             )
                             if picked_t:
                                 metadata["title"] = picked_t

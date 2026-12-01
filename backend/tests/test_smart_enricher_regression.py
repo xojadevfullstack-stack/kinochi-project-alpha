@@ -180,3 +180,29 @@ def test_pick_canonical_uzbek_title_preserves_uzbek_when_translation_fails():
         )
         == "Darbadar Yer"
     )
+    # Even when Gemini marks is_translated=True, never overwrite clean Uzbek donor title
+    # with untranslated English/original TMDb title or raw Russian transliteration
+    assert (
+        pick_canonical_uzbek_title(
+            existing_title="Anne with an E",
+            translated_title="Anne with an E",
+            is_translated=True,
+            tmdb_title="Anne with an E",
+            tmdb_original="Anne with an E",
+            tmdb_en="Anne with an E",
+            donor_title="Meni Enn deb chaqiring",
+        )
+        == "Meni Enn deb chaqiring"
+    )
+    assert (
+        pick_canonical_uzbek_title(
+            existing_title="Orol",
+            translated_title="Ostrov",
+            is_translated=True,
+            tmdb_title="Остров",
+            tmdb_original="The Island",
+            tmdb_en="The Island",
+            donor_title="Orol",
+        )
+        == "Orol"
+    )
