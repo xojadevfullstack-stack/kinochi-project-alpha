@@ -1292,3 +1292,89 @@ def test_near_center_jittered_box_snaps_to_exact_horizontal_center():
     assert abs(actual_center - 500.0) <= 2.0
 
 
+def test_military_stencil_does_not_trigger_spray_drips_while_graffiti_spray_does():
+    from app.infrastructure.external.poster_localizer import _is_spray_stencil_style
+
+    assert _is_spray_stencil_style({"title_motifs": "spray paint stencil with drips", "style_brief": "punk graffiti"}) is True
+    assert _is_spray_stencil_style({"title_motifs": "military stencil split bars", "style_brief": "tactical grit"}) is False
+    assert _is_spray_stencil_style({"title_motifs": "distressed cracked stencil", "style_brief": "weathered action"}) is False
+    assert _is_spray_stencil_style(
+        {"title_motifs": "spray-painted red number '2' behind title", "style_brief": "Heavy italicized distressed sans-serif"}
+    ) is False
+
+
+def test_shallow_single_band_ignores_two_line_llm_split_and_strips_slashes():
+    from app.infrastructure.external.poster_localizer import _split_title_and_subtitle
+
+    main_t, sub_t = _split_title_and_subtitle(
+        "Ob-havo farzandi",
+        {"title_stack_mode": "single", "title_box": [170, 75, 240, 925], "line_layout": ["OB-HAVO", "FARZANDI"]},
+    )
+    assert main_t == "Ob-havo farzandi"
+    assert sub_t == []
+
+    main_2, sub_2 = _split_title_and_subtitle(
+        "Meni Enn deb chaqiring",
+        {"title_stack_mode": "stacked_equal", "title_box": [530, 120, 790, 880], "line_layout": ["MENI ENN DEB", "/CHAQIRING"]},
+    )
+    assert "/" not in main_2
+    assert main_2 == "MENI ENN DEB\nCHAQIRING"
+    assert sub_2 == []
+
+
+def test_split_title_with_hierarchy_flips_eyebrow_above_tall_hero():
+    from app.infrastructure.external.poster_localizer import _split_title_with_hierarchy
+
+    eyebrow, hero, subs = _split_title_with_hierarchy(
+        "Uzuklar hukmdori: Qudrat uzuklari",
+        {"title_stack_mode": "eyebrow_plus_hero", "title_box": [60, 120, 460, 880]},
+    )
+    assert eyebrow == "UZUKLAR HUKMDORI"
+    assert hero == "QUDRAT\nUZUKLARI"
+    assert subs == []
+
+    eyebrow2, hero2, subs2 = _split_title_with_hierarchy(
+        "Terminal ro'yxati: Qora bo'ri",
+        {"title_stack_mode": "eyebrow_plus_hero", "title_box": [660, 100, 860, 900]},
+    )
+    assert eyebrow2 == "TERMINAL RO'YXATI:"
+    assert hero2 == "QORA BO'RI"
+    assert subs2 == []
+
+
+def test_render_military_distressed_preserves_red_badge_without_black_blur_fog():
+    from app.infrastructure.external.poster_localizer import render_uzbek_title_on_poster
+
+    base = Image.new("RGB", (500, 750), (30, 35, 45))
+    # Bright red '2' motif in background behind mid-lower title
+    from PIL import ImageDraw
+
+    ImageDraw.Draw(base).rectangle([210, 470, 290, 620], fill=(210, 20, 20))
+    buf = io.BytesIO()
+    base.save(buf, format="JPEG", quality=95)
+    out = render_uzbek_title_on_poster(
+        buf.getvalue(),
+        "Ovchi itlari",
+        style={
+            "placement": "bottom",
+            "y_ratio": 0.68,
+            "font_style": "blockbuster",
+            "is_italic": True,
+            "texture_style": "weathered",
+            "bevel_style": "flat",
+            "primary_color": "#F2F4F7",
+            "secondary_color": "#E2E6EC",
+            "needs_backdrop": False,
+            "title_motifs": "distressed stencil lettering",
+            "style_brief": "slanted distressed white bold action title",
+            "title_box": [670, 40, 765, 960],
+        },
+        remove_existing_text=False,
+    )
+    out_arr = np.asarray(Image.open(io.BytesIO(out)).convert("RGB"))
+    # Uncovered red strip above the letters must remain bright red (no black mist fog)
+    red_sample = out_arr[480, 250]
+    assert int(red_sample[0]) > 165 and int(red_sample[1]) < 45
+
+
+

@@ -197,9 +197,9 @@ async def analyze_poster_style(image_bytes: bytes, title: str) -> dict[str, Any]
         'letter_spacing ("ultra_wide" for huge gaps like S H O G U N, "wide" for spaced letters like THE INSTITUTE, "normal", or "tight" for compact blockbusters like Avengers/Harry Potter), '
         'is_italic (true if original main title letters clearly lean/slant forward dynamically like Avengers, else false), '
         'bevel_style ("chiseled" for faceted carved steel like Harry Potter/Siccin, "metallic" for glossy 3D metallic purple/gold like Avengers, or "flat" for clean or brushed matte/stone like Shogun/The Institute), '
-        'texture_style ("weathered" for distressed frosted stone/ice like The Institute, "brushed" for textured gold leaf like Shogun, "steel" for scratched metal, or "clean"), '
+        'texture_style ("stencil" for clean military cutout stencil letters like Dark Wolf; "weathered" for distressed/grunge stone/sans like Bloodhounds or The Institute; "brushed" for textured gold leaf like Shogun; "steel" for scratched metal; or "clean"), '
         'subtitle_spacing ("wide" if subtitle below is widely tracked like E N D G A M E, else "normal"), '
-        'title_stack_mode ("stacked_equal" if original title stacks 2 equal big main lines like Breaking/Bad, SEAL/TEAM, GAME OF/THRONES; "main_plus_subtitle" if 1 giant title + smaller subtitle below like Harry Potter or Avengers Endgame; else "single"), '
+        'title_stack_mode ("eyebrow_plus_hero" if a smaller franchise/header line sits ABOVE a much larger hero title like small "THE LORD OF THE RINGS" above huge "THE RINGS OF POWER", or small "THE TERMINAL LIST:" above huge "DARK WOLF"; "stacked_equal" if 2-3 equal big main lines like Breaking + Bad or GAME OF + THRONES; "main_plus_subtitle" if 1 giant title sits ABOVE a smaller subtitle below like KIKI Delivery Service; else "single"), '
         'badge_motif ("periodic_tile" ONLY if leading letters sit inside green/colored periodic-table chemical element squares like Breaking Bad, else "none"), '
         'layout_mode ("split_around_center" if main title words sit on LEFT and RIGHT sides of a central figure/character standing between the words like "JUJUTSU [hero] KAISEN"; "emblem_inner" if title text is painted INSIDE a distinctive graphic emblem/circle/crest/shield that defines the poster identity like a red-and-white Japanese brush circle; else "standard"), '
         'primary_color (exact DEEP saturated body top hex of title letters — e.g. deep royal violet "#5E3EE0" for Avengers, "#111111" for dark ink, or warm gold "#DEC078" for Shogun — NEVER pale glare), '
@@ -243,6 +243,12 @@ async def analyze_poster_style(image_bytes: bytes, title: str) -> dict[str, Any]
     joined_desc = f"{raw_motifs} {parsed.get('style_brief', '')}".lower()
     if badge_motif not in ("periodic_tile", "none"):
         badge_motif = "periodic_tile" if any(k in joined_desc for k in ("periodic", "chemical", "element square", "atomic")) else "none"
+    valid_stacks = ("single", "stacked_equal", "main_plus_subtitle", "eyebrow_plus_hero")
+    if stack_mode not in valid_stacks:
+        stack_mode = "eyebrow_plus_hero" if any(k in joined_desc for k in ("above a larger", "above much larger", "smaller header above", "eyebrow")) else "single"
+    elif stack_mode == "main_plus_subtitle" and any(k in joined_desc for k in ("above the main", "smaller text above", "small header above")):
+        stack_mode = "eyebrow_plus_hero"
+    is_italic = bool(parsed.get("is_italic", False)) or any(k in joined_desc for k in ("italic", "slanted", "leaning forward"))
     if layout_mode not in ("standard", "split_around_center", "emblem_inner"):
         if any(k in joined_desc for k in ("circle emblem", "enso", "white circle", "red circle", "inside a circle", "inside emblem")):
             layout_mode = "emblem_inner"
@@ -257,11 +263,11 @@ async def analyze_poster_style(image_bytes: bytes, title: str) -> dict[str, Any]
         "font_style": parsed.get("font_style") if parsed.get("font_style") in _STYLE_FONT_MAP else "bold",
         "font_weight": weight if weight in ("regular", "bold", "heavy") else "bold",
         "letter_spacing": spacing if spacing in ("tight", "normal", "wide", "ultra_wide") else "normal",
-        "title_stack_mode": stack_mode if stack_mode in ("single", "stacked_equal", "main_plus_subtitle") else "single",
+        "title_stack_mode": stack_mode,
         "badge_motif": badge_motif,
-        "is_italic": bool(parsed.get("is_italic", False)),
+        "is_italic": is_italic,
         "bevel_style": bevel if bevel in ("chiseled", "metallic", "flat") else "flat",
-        "texture_style": tex if tex in ("clean", "weathered", "brushed", "steel") else "clean",
+        "texture_style": tex if tex in ("clean", "weathered", "brushed", "steel", "stencil") else "clean",
         "subtitle_spacing": sub_sp if sub_sp in ("normal", "wide") else "normal",
         "primary_color": p_col,
         "secondary_color": s_col,
@@ -587,8 +593,35 @@ def _is_periodic_tile_style(cfg: dict[str, Any]) -> bool:
 
 
 def _is_spray_stencil_style(cfg: dict[str, Any]) -> bool:
+    """Detect graffiti spray-paint drip titles only; ignore background spray motifs and clean military stencils."""
+    brief = str(cfg.get("style_brief", "")).lower()
+    motifs = str(cfg.get("title_motifs", "")).lower()
+    if any(k in brief or k in motifs for k in ("drip", "splatter", "graffiti", "punk")):
+        return True
+    return "spray" in brief and not any(bg in brief for bg in ("spray-painted red", "background", "behind"))
+
+
+def _is_military_stencil_style(cfg: dict[str, Any]) -> bool:
+    if _is_spray_stencil_style(cfg):
+        return False
     desc = f"{cfg.get('title_motifs', '')} {cfg.get('style_brief', '')}".lower()
-    return any(k in desc for k in ("spray", "stencil", "drip", "splatter"))
+    return cfg.get("texture_style") == "stencil" or "stencil" in desc
+
+
+def _apply_stencil_and_grit(mask_hi: Image.Image, y_hi: int, target_h: int, lines_cnt: int, is_stencil: bool, is_weathered: bool) -> Image.Image:
+    """Apply clean military stencil bridge cuts and/or subtle weathered stone micro-grit without blurring."""
+    arr = np.asarray(mask_hi, dtype=np.float32)
+    if is_stencil and target_h >= 28 and 1 <= lines_cnt <= 2:
+        step = max(1, target_h // lines_cnt)
+        for idx in range(lines_cnt):
+            cut_y = y_hi + idx * step + int(step * 0.60)
+            arr[max(0, cut_y - 1) : min(arr.shape[0], cut_y + 2), :] *= 0.08
+    if is_stencil or is_weathered:
+        rng = np.random.default_rng(77)
+        noise = rng.random(arr.shape)
+        grit = np.where((arr > 90) & (noise < (0.045 if is_stencil else 0.032)), 0.18, 1.0).astype(np.float32)
+        arr *= grit
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
 
 def _build_spray_stencil_mask(
@@ -707,8 +740,16 @@ def _split_title_and_subtitle(title: str, style: dict[str, Any]) -> tuple[str, l
         return head, sub_lines
 
     stack_mode = style.get("title_stack_mode", "single")
-    layout = [_clean_poster_display_title(x) for x in _normalize_str_list(style.get("line_layout"))]
+    layout = [_clean_poster_display_title(x).strip(" /") for x in _normalize_str_list(style.get("line_layout"))]
     layout = [x for x in layout if x]
+    tbox = style.get("title_box")
+    is_shallow_single = (
+        stack_mode == "single"
+        and isinstance(tbox, list)
+        and len(tbox) == 4
+        and (int(tbox[2]) - int(tbox[0])) < 115
+        and len(clean) < 18
+    )
     if stack_mode == "stacked_equal":
         if len(layout) >= 2 and " ".join(layout).upper().split() == clean.upper().split():
             return "\n".join(line.upper() for line in layout[:2]), []
@@ -717,7 +758,7 @@ def _split_title_and_subtitle(title: str, style: dict[str, Any]) -> tuple[str, l
             mid = max(1, len(words) // 2)
             return "\n".join([" ".join(words[:mid]).upper(), " ".join(words[mid:]).upper()]), []
 
-    if len(layout) >= 2:
+    if len(layout) >= 2 and not is_shallow_single:
         joined_layout = " ".join(layout).upper().split()
         if joined_layout == clean.upper().split():
             return layout[0], [line.upper() for line in layout[1:]]
@@ -729,6 +770,36 @@ def _split_title_and_subtitle(title: str, style: dict[str, Any]) -> tuple[str, l
         mid = max(1, len(words) // 2)
         return "\n".join([" ".join(words[:mid]).upper(), " ".join(words[mid:]).upper()]), []
     return clean, []
+
+
+def _split_title_with_hierarchy(title: str, style: dict[str, Any]) -> tuple[Optional[str], str, list[str]]:
+    """Split titles that place a small franchise eyebrow ABOVE a large hero title, else fallback cleanly."""
+    clean = _clean_poster_display_title(title)
+    if style.get("title_stack_mode") == "eyebrow_plus_hero" and ":" in clean:
+        head, tail = [p.strip() for p in clean.split(":", 1)]
+        if head and tail:
+            tbox = style.get("title_box")
+            tall_box = bool(
+                isinstance(tbox, list)
+                and len(tbox) == 4
+                and (int(tbox[2]) - int(tbox[0])) >= 230
+            )
+            tail_words = tail.split()
+            if tall_box and len(tail_words) >= 2 and len(tail) >= 10:
+                mid = max(1, len(tail_words) // 2)
+                hero = "\n".join([" ".join(tail_words[:mid]).upper(), " ".join(tail_words[mid:]).upper()])
+            else:
+                hero = tail.upper()
+            keep_colon = (
+                not tall_box
+                and style.get("font_style") not in ("epic", "serif", "gothic", "ornate")
+                and len(head.split()) <= 2
+                and len(tail_words) <= 2
+            )
+            eyebrow = f"{head.upper()}:" if keep_colon else head.upper()
+            return eyebrow, hero, []
+    main_text, sub_lines = _split_title_and_subtitle(title, style)
+    return None, main_text, sub_lines
 
 
 def _draw_tracked_text(
@@ -868,6 +939,8 @@ def _build_main_title_mask(
         target_w = max(1, int(tight_w * scale_fit))
         if font_style in ("gothic", "blockbuster", "ornate") and letter_spacing in ("tight", "normal") and len(lines_fmt) == 1:
             target_h = min(box_h, max(1, int(tight_h * scale_fit * 1.24)))
+        elif font_style in ("epic", "serif") and len(lines_fmt) <= 2 and (box_h / max(1, int(tight_h * scale_fit))) >= 1.18:
+            target_h = min(box_h, max(1, int(tight_h * scale_fit * 1.18)))
         else:
             target_h = max(1, int(tight_h * scale_fit))
         box_center_norm = (title_box[1] + title_box[3]) / 2000.0
@@ -1077,28 +1150,30 @@ def render_uzbek_title_on_poster(
     w, h = img.size
     rgba = img.convert("RGBA")
     is_top = cfg["placement"] == "top"
-    if cfg.get("needs_backdrop", True) and not is_emblem and not is_split:
+    y_ratio = cfg.get("y_ratio")
+    if cfg.get("needs_backdrop", True) and not is_emblem and not is_split and not (y_ratio is not None and 0.20 < float(y_ratio) < 0.72):
         grad_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         grad_draw = ImageDraw.Draw(grad_layer)
-        band_h = int(h * 0.25)
+        band_h = int(h * 0.22)
         for dy in range(band_h):
-            alpha = int(115 * (1.0 - dy / band_h) ** 1.7)
+            alpha = int(82 * (1.0 - dy / band_h) ** 1.8)
             y_pos = dy if is_top else (h - 1 - dy)
             grad_draw.line([(0, y_pos), (w, y_pos)], fill=(8, 10, 16, alpha))
         rgba = Image.alpha_composite(rgba, grad_layer)
 
-    main_text, sub_lines = _split_title_and_subtitle(title, cfg)
+    eyebrow_text, main_text, sub_lines = _split_title_with_hierarchy(title, cfg)
     if is_split:
         clean_full = _clean_poster_display_title(title)
         if len(clean_full.split()) >= 2:
+            eyebrow_text = None
             main_text = clean_full
             sub_lines = []
     if is_emblem and len(_clean_poster_display_title(title).split()) == 2:
         # Stack 2-word Uzbek title cleanly inside circular emblem instead of shrinking 1 tiny subline
         w_parts = _clean_poster_display_title(title).upper().split()
+        eyebrow_text = None
         main_text = "\n".join(w_parts)
         sub_lines = []
-    y_ratio = cfg.get("y_ratio")
     y_start_1x = int(h * float(y_ratio)) if y_ratio is not None else (int(h * 0.045) if is_top else int(h * 0.77))
     main_lines_split = [ln.strip() for ln in main_text.split("\n") if ln.strip()]
     if _is_periodic_tile_style(cfg) and len(main_lines_split) >= 2:
@@ -1108,21 +1183,28 @@ def render_uzbek_title_on_poster(
         return out_buf.getvalue()
 
     is_spray = _is_spray_stencil_style(cfg)
-    tbox = cfg.get("title_box")
+    is_stencil = _is_military_stencil_style(cfg)
+    tbox = list(cfg["title_box"]) if isinstance(cfg.get("title_box"), list) and len(cfg["title_box"]) == 4 else None
+    eyebrow_size = max(13, int(w * 0.032))
+    if eyebrow_text:
+        eyebrow_gap = eyebrow_size + 8
+        y_start_1x = min(h - int(h * 0.14), y_start_1x + eyebrow_gap)
+        if tbox:
+            tbox[0] = min(int(tbox[2]) - 40, int(tbox[0]) + int(eyebrow_gap * 1000 / max(1, h)))
     # If a 2-word stacked title like "THE BOYS" collapsed into 1 Uzbek word ("YIGITLAR"),
     # anchor below the small top word ("THE") so characters above stay unobstructed.
     if (
         len(main_lines_split) == 1
         and not sub_lines
+        and not eyebrow_text
         and not is_top
         and tbox
-        and len(tbox) == 4
         and (int(tbox[2]) - int(tbox[0])) >= 230
     ):
         y_start_1x = int(h * (int(tbox[0]) + int((int(tbox[2]) - int(tbox[0])) * 0.24)) / 1000.0)
         tbox = [int(tbox[0] + (int(tbox[2]) - int(tbox[0])) * 0.22), tbox[1], tbox[2], tbox[3]]
 
-    eff_font_style = "bold" if (is_spray and cfg["font_style"] in ("blockbuster", "modern", "bold")) else cfg["font_style"]
+    eff_font_style = "bold" if ((is_spray or is_stencil) and cfg["font_style"] in ("blockbuster", "modern", "bold")) else cfg["font_style"]
     eff_is_italic = bool(
         cfg.get("is_italic", False)
         or (eff_font_style == "blockbuster" and cfg.get("bevel_style") == "metallic")
@@ -1172,6 +1254,15 @@ def render_uzbek_title_on_poster(
             c2 = (26, 26, 30)
             cfg["rim_color"] = None
             cfg["bevel_style"] = "flat"
+    if not is_spray and (is_stencil or cfg.get("texture_style") == "weathered"):
+        mask_hi = _apply_stencil_and_grit(
+            mask_hi,
+            y_hi,
+            target_h,
+            len(main_lines_split),
+            is_stencil=is_stencil,
+            is_weathered=(cfg.get("texture_style") == "weathered"),
+        )
     mask_np = np.asarray(mask_hi, dtype=np.uint8)
     binary = (mask_np > 125).astype(np.uint8)
 
@@ -1238,9 +1329,9 @@ def render_uzbek_title_on_poster(
     comp_hi = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
     is_dark_flat_ink = (sum(c1) / 3.0) < 95.0 and bevel_style == "flat"
     if not ((is_vert and bevel_style == "flat") or is_emblem or is_dark_flat_ink):
-        drop = mask_hi.filter(ImageFilter.GaussianBlur(radius=9 if (sum(c1) / 3.0) > 175.0 else 6))
+        drop = mask_hi.filter(ImageFilter.GaussianBlur(radius=4))
         dr_arr = np.zeros((sh, sw, 4), dtype=np.uint8)
-        dr_arr[6:, :, 3] = np.clip(np.asarray(drop)[:-6, :] * 0.94, 0, 255).astype(np.uint8)
+        dr_arr[4:, 2:, 3] = np.clip(np.asarray(drop)[:-4, :-2] * 0.68, 0, 255).astype(np.uint8)
         comp_hi = Image.alpha_composite(comp_hi, Image.fromarray(dr_arr))
 
     rim_hex = cfg.get("rim_color")
@@ -1273,9 +1364,23 @@ def render_uzbek_title_on_poster(
     comp_hi = Image.alpha_composite(comp_hi, Image.fromarray(np.dstack([shaded, mask_np])))
     rgba = Image.alpha_composite(rgba, comp_hi.resize((w, h), Image.Resampling.LANCZOS))
 
+    aux_font_style = eff_font_style if eff_font_style in ("serif", "epic", "bold", "modern", "blockbuster") else "serif"
+    if eyebrow_text:
+        ey_font = _load_font(aux_font_style, eyebrow_size, font_weight="bold" if aux_font_style in ("bold", "modern", "blockbuster") else "regular")
+        ey_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ed = ImageDraw.Draw(ey_layer)
+        raw_ew = float(ed.textlength(eyebrow_text, font=ey_font))
+        ey_track = min(4.0, max(0.5, ((target_w / S) * 0.72 - raw_ew) / max(1, len(eyebrow_text) - 1))) if len(eyebrow_text) > 1 and raw_ew < (target_w / S) * 0.68 else 0.5
+        ew_txt = raw_ew + max(0, len(eyebrow_text) - 1) * ey_track
+        ex = max(int(w * 0.04), min(w - int(ew_txt) - int(w * 0.04), int((x_hi + target_w / 2) / S - ew_txt / 2)))
+        ey = max(int(h * 0.025), int(y_hi / S) - eyebrow_size - 6)
+        _draw_tracked_text(ed, (ex + 1, ey + 2), eyebrow_text, ey_font, fill=(0, 0, 0, 195), tracking_px=ey_track)
+        _draw_tracked_text(ed, (ex, ey), eyebrow_text, ey_font, fill=(*c1, 248), tracking_px=ey_track)
+        rgba = Image.alpha_composite(rgba, ey_layer)
+
     if sub_lines:
         sub_size = max(15, int(w * 0.036))
-        sub_font = _load_font("serif", sub_size, font_weight="regular")
+        sub_font = _load_font(aux_font_style, sub_size, font_weight="regular")
         sub_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         sd = ImageDraw.Draw(sub_layer)
         sub_y = min(h - int(sub_size * 2.5), int(y_hi / S) + int(target_h / S) + 4)
