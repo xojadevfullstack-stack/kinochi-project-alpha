@@ -262,3 +262,7 @@
 ## Fail-Open Forum Thread Mirroring
 - Concept: **Bot API `message_thread_id` Topic Routing + Fail-Open Guard (`send_smm_topic_clip`)** — Forum superguruh ichidagi aniq mavzuga (`smm cliplar`, `topic_id=10000`) klipni asosiy SMM userbot sessiyasiga tayanmasdan `BOT_TOKEN` orqali yuborish va istisnolarni alohida ushlash asosiy nashr navbati to'xtab qolishining oldini oladi.
 - Analogy: Gazeta nashriyotidan tayyor son chiqishi bilan nusxasini maxsus arxiv javoniga alohida kuryer orqali yuborish — agar javon qulf bo'lib qolsa ham, asosiy gazeta sotuvi to'xtab qolmaydi.
+
+## 3-Way Poster Fan-Out & Background Luminance Contrast Guard
+- Concept: **Unified Upload Hub (`upload_poster_to_telegram` -> Channel + Media Topic + `9998` Archive) & Pixel Luminance Guard (`_ensure_readable_contrast`)** — Poster yaratilganda yagona markazdan ham privat kanalga, ham medianing o'z topikiga, ham umumiy `posterlar` (`9998`) topikiga tarqatish yangi va backfill yuklashlarda xatoni yo'qotadi; matnni joylashda esa chiziladigan hudud piksellari o'rtacha yorug'ligi (`bg_lum < 95`) tekshirilib qora siyoh qorong'u okean/kosmosga qo'shilib yo'qolib ketishidan himoya qilinadi.
+- Analogy: Chop etilgan afishani bir yo'la omborga, film zalining eshigiga va bosh ko'rgazma stendiga ilish — va qora devorga afisha yopishtirayotganda qora qalam o'rniga oq bo'yoq ishlatish.

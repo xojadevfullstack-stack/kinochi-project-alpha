@@ -1377,4 +1377,70 @@ def test_render_military_distressed_preserves_red_badge_without_black_blur_fog()
     assert int(red_sample[0]) > 165 and int(red_sample[1]) < 45
 
 
+def test_contrast_guard_lifts_dark_ink_on_dark_background():
+    from app.infrastructure.external.poster_localizer import render_uzbek_title_on_poster
+
+    dark_bg = Image.new("RGB", (500, 750), (10, 18, 28))
+    buf = io.BytesIO()
+    dark_bg.save(buf, format="JPEG", quality=95)
+    out = render_uzbek_title_on_poster(
+        buf.getvalue(),
+        "Interstellar",
+        style={
+            "placement": "bottom",
+            "y_ratio": 0.85,
+            "font_style": "serif",
+            "bevel_style": "flat",
+            "primary_color": "#101822",
+            "secondary_color": "#16202C",
+            "rim_color": None,
+            "needs_backdrop": False,
+            "title_box": [845, 110, 910, 890],
+        },
+        remove_existing_text=False,
+    )
+    out_arr = np.asarray(Image.open(io.BytesIO(out)).convert("RGB"))
+    band = out_arr[610:700, 50:450]
+    max_lum = float(band.mean(axis=2).max())
+    assert max_lum > 185.0, f"Dark ink vanished into dark background (max_lum={max_lum:.1f})"
+
+
+def test_narrow_title_box_expands_wide_serif_text_for_readability():
+    from app.infrastructure.external.poster_localizer import render_uzbek_title_on_poster
+
+    bg = Image.new("RGB", (500, 750), (12, 14, 18))
+    buf = io.BytesIO()
+    bg.save(buf, format="JPEG", quality=95)
+    out = render_uzbek_title_on_poster(
+        buf.getvalue(),
+        "Salmokji qishlog'i arvohi",
+        style={
+            "placement": "bottom",
+            "y_ratio": 0.70,
+            "font_style": "serif",
+            "bevel_style": "flat",
+            "primary_color": "#EAEAE6",
+            "secondary_color": "#DCDCD6",
+            "needs_backdrop": False,
+            "line_layout": ["SALMOKJI QISHLOG'I", "ARVOHI"],
+            "title_box": [700, 260, 750, 740],
+        },
+        remove_existing_text=False,
+    )
+    out_arr = np.asarray(Image.open(io.BytesIO(out)).convert("RGB"))
+    bright = out_arr.mean(axis=2) > 150
+    _ys, xs = np.where(bright)
+    assert len(xs) > 0
+    span_w = int(xs.max()) - int(xs.min())
+    assert span_w >= 310, f"Title remained too tiny/narrow (span_w={span_w}px)"
+
+
+def test_clean_poster_display_title_normalizes_chainsaw_man_to_arra_odam():
+    from app.infrastructure.external.poster_localizer import _clean_poster_display_title
+
+    assert _clean_poster_display_title("Chainsaw Man: Reze hikoyasi") == "Arra odam: Reze hikoyasi"
+    assert _clean_poster_display_title("Binzopila odam: Reze hikoyasi") == "Arra odam: Reze hikoyasi"
+
+
+
 

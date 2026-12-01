@@ -297,4 +297,41 @@ async def test_backfill_stops_when_daily_quota_cap_reached(monkeypatch):
     await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_upload_poster_to_telegram_mirrors_to_posters_topic_in_supergroup(monkeypatch):
+    from app.api.v1.posters import upload_poster_to_telegram
+    from app.infrastructure.telegram.telegram_client import SendMessageResult
+
+    monkeypatch.setenv("PUBLIC_API_BASE_URL", "https://api.example.com")
+    calls = []
+
+    async def fake_send_photo_with_result(**kwargs):
+        calls.append(kwargs)
+        return SendMessageResult(success=True, file_id="AgAC_POSTER_FILE_ID_1234567890")
+
+    with (
+        patch("app.api.v1.posters.settings.STORAGE_CHANNEL_ID", -100999888777),
+        patch("app.api.v1.posters.settings.AUTO_TOPIC_CHAT_ID", -1003847632555),
+        patch("app.api.v1.posters.settings.POSTERS_TOPIC_ID", 9998),
+        patch(
+            "app.api.v1.posters.telegram_client.send_photo_with_result",
+            side_effect=fake_send_photo_with_result,
+        ),
+    ):
+        url = await upload_poster_to_telegram(
+            photo_bytes=b"fake_jpeg_bytes",
+            title="Uzuklar hukmdori",
+            code="1234",
+            topic_chat_id=-1003847632555,
+            topic_id=9976,
+        )
+
+    assert url == "https://api.example.com/api/v1/posters/tg/AgAC_POSTER_FILE_ID_1234567890"
+    assert len(calls) == 3
+    assert calls[0]["chat_id"] == -100999888777 and calls[0].get("message_thread_id") is None
+    assert calls[1]["chat_id"] == -1003847632555 and calls[1]["message_thread_id"] == 9976
+    assert calls[2]["chat_id"] == -1003847632555 and calls[2]["message_thread_id"] == 9998
+
+
+
 

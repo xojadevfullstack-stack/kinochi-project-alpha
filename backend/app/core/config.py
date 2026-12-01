@@ -169,6 +169,7 @@ class Settings(BaseSettings):
     CLOUDFLARE_API_TOKEN: str = ""
     CLOUDFLARE_ENABLE_9B: bool = False
     AUTO_TOPIC_CHAT_ID: int | None = None
+    POSTERS_TOPIC_ID: int | None = 9998
     AUTO_CONTENT_ENABLED: bool = False
     SCRAPER_ENABLED: bool = False
     UZMOVI_BOT_CODE_VERIFIED: bool = True

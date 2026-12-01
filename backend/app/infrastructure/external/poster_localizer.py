@@ -558,7 +558,8 @@ def _clean_poster_display_title(title: str, original_title: Optional[str] = None
                 cleaned = outer
     without_parens = re.sub(r"\s*\([^)]*\)\s*", " ", cleaned)
     without_slash = re.split(r"\s*/\s*", without_parens)[0]
-    final_clean = " ".join(without_slash.strip().split())
+    canon = re.sub(r"\b(?:Chainsaw\s+Man|Binzopila\s+odam)\b", "Arra odam", without_slash, flags=re.IGNORECASE)
+    final_clean = " ".join(canon.strip().split())
     return final_clean or " ".join(cleaned.strip().split())
 
 
@@ -566,6 +567,9 @@ def _looks_untranslated_english(title: str, original_title: Optional[str] = None
     clean = _sanitize_font_text(title).strip()
     if not clean:
         return False
+    head = clean.split(":", 1)[0].strip() if ":" in clean else ""
+    if head and _ENGLISH_STOP_RE.search(head) and not _UZBEK_MARKERS_RE.search(head):
+        return True
     if _UZBEK_MARKERS_RE.search(clean) and not _ENGLISH_STOP_RE.search(clean):
         return False
     if _ENGLISH_STOP_RE.search(clean):
@@ -924,12 +928,16 @@ def _build_main_title_mask(
 
         box_w = max(int(sw * 0.42), min(int(sw * 0.92), int((title_box[3] - title_box[1]) * sw / 1000)))
         if not respect_box_bounds:
+            if len(widest_line) >= 10 and box_w < int(sw * 0.78):
+                box_w = max(box_w, int(sw * 0.78))
             if (font_style == "blockbuster" or len(lines_fmt) >= 2) and box_w < int(sw * 0.82) and len(widest_line) >= 9:
                 box_w = max(box_w, int(sw * 0.84))
         else:
             box_w = max(int(sw * 0.22), int((title_box[3] - title_box[1]) * sw / 1000 * 0.82))
         max_h_frac = 0.30 if len(lines_fmt) >= 2 else 0.24
         box_h = max(int(sh * 0.038), min(int(sh * max_h_frac), int((title_box[2] - title_box[0]) * sh / 1000)))
+        if not respect_box_bounds and len(widest_line) >= 10:
+            box_h = max(box_h, int(sh * 0.068))
         if len(lines_fmt) >= 2 and not respect_box_bounds and not (is_top and title_box[2] <= 380):
             box_h = max(box_h, int(sh * 0.135))
         elif is_top and title_box[2] <= 380:
@@ -1117,6 +1125,33 @@ def _clean_bright_emblem_interior(rgb_img: Image.Image, box: list[int]) -> Optio
     return Image.fromarray(arr)
 
 
+def _ensure_readable_contrast(
+    bg_img: Image.Image,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    c1: tuple[int, int, int],
+    c2: tuple[int, int, int],
+    rim_hex: Optional[str],
+) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """Prevent dark ink from vanishing onto dark backgrounds or bright white onto bright skies."""
+    bw, bh = bg_img.size
+    cx1, cy1 = max(0, min(bw - 1, x1)), max(0, min(bh - 1, y1))
+    cx2, cy2 = max(cx1 + 1, min(bw, x2)), max(cy1 + 1, min(bh, y2))
+    patch = np.asarray(bg_img.crop((cx1, cy1, cx2, cy2)), dtype=np.float32)
+    if patch.size == 0:
+        return c1, c2
+    bg_lum = float(np.median(patch.mean(axis=2)))
+    ink_lum = sum(c1) / 3.0
+    rim_lum = (sum(_hex_to_rgb(rim_hex, c1)) / 3.0) if rim_hex else None
+    if bg_lum < 95.0 and ink_lum < 145.0 and (rim_lum is None or rim_lum < 150.0):
+        return (240, 244, 250), (196, 208, 224)
+    if bg_lum > 185.0 and ink_lum > 195.0 and (rim_lum is None or rim_lum > 85.0):
+        return (20, 24, 30), (36, 42, 52)
+    return c1, c2
+
+
 def render_uzbek_title_on_poster(
     image_bytes: bytes,
     title: str,
@@ -1265,6 +1300,16 @@ def render_uzbek_title_on_poster(
         )
     mask_np = np.asarray(mask_hi, dtype=np.uint8)
     binary = (mask_np > 125).astype(np.uint8)
+    c1, c2 = _ensure_readable_contrast(
+        img,
+        x_hi // S,
+        y_hi // S,
+        (x_hi + target_w) // S,
+        (y_hi + target_h) // S,
+        c1,
+        c2,
+        cfg.get("rim_color"),
+    )
 
     grad = np.zeros((sh, sw, 3), dtype=np.float32)
     y_bot_hi = min(sh, y_hi + target_h)
@@ -1379,7 +1424,7 @@ def render_uzbek_title_on_poster(
         rgba = Image.alpha_composite(rgba, ey_layer)
 
     if sub_lines:
-        sub_size = max(15, int(w * 0.036))
+        sub_size = max(16, min(int(w * 0.048), max(int(w * 0.036), int((target_h / S) * 0.50))))
         sub_font = _load_font(aux_font_style, sub_size, font_weight="regular")
         sub_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         sd = ImageDraw.Draw(sub_layer)

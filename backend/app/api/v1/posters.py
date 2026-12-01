@@ -35,6 +35,37 @@ def build_telegram_poster_url(file_id: str) -> str:
     return f"{base}/api/v1/posters/tg/{file_id}"
 
 
+async def _mirror_poster_to_topic(
+    chat_id: int | str | None,
+    topic_id: Optional[int],
+    photo_bytes: bytes,
+    caption: str,
+    label: str = "topic",
+) -> None:
+    """Best-effort mirror of localized poster bytes to a Telegram forum topic."""
+    if not chat_id or not topic_id:
+        return
+    try:
+        topic_res = await telegram_client.send_photo_with_result(
+            chat_id=chat_id,
+            photo_bytes=photo_bytes,
+            filename="uzbek_poster.jpg",
+            caption=caption,
+            parse_mode="HTML",
+            message_thread_id=int(topic_id),
+        )
+        if not topic_res.success:
+            logger.warning(
+                "Poster uploaded to channel but %s mirror failed (chat=%s topic=%s): %s",
+                label,
+                chat_id,
+                topic_id,
+                topic_res.error,
+            )
+    except Exception as exc:
+        logger.warning("Poster %s mirror exception (chat=%s topic=%s): %s", label, chat_id, topic_id, exc)
+
+
 async def upload_poster_to_telegram(
     photo_bytes: bytes,
     title: str,
@@ -42,7 +73,7 @@ async def upload_poster_to_telegram(
     topic_chat_id: Optional[int | str] = None,
     topic_id: Optional[int] = None,
 ) -> Optional[str]:
-    """Save localized poster in STORAGE_CHANNEL_ID and (if linked) into the media's forum topic."""
+    """Save localized poster in STORAGE_CHANNEL_ID, the media's forum topic, and the 'posterlar' archive topic."""
     if not photo_bytes:
         return None
 
@@ -63,25 +94,18 @@ async def upload_poster_to_telegram(
         return None
 
     target_topic_chat = topic_chat_id or settings.AUTO_TOPIC_CHAT_ID
-    if topic_id and target_topic_chat:
-        try:
-            topic_res = await telegram_client.send_photo_with_result(
-                chat_id=target_topic_chat,
-                photo_bytes=photo_bytes,
-                filename="uzbek_poster.jpg",
-                caption=caption,
-                parse_mode="HTML",
-                message_thread_id=int(topic_id),
-            )
-            if not topic_res.success:
-                logger.warning(
-                    "Poster uploaded to channel but topic mirror failed (chat=%s topic=%s): %s",
-                    target_topic_chat,
-                    topic_id,
-                    topic_res.error,
-                )
-        except Exception as exc:
-            logger.warning("Topic poster mirror exception (chat=%s topic=%s): %s", target_topic_chat, topic_id, exc)
+    await _mirror_poster_to_topic(target_topic_chat, topic_id, photo_bytes, caption, label="media topic")
+
+    posters_chat = settings.AUTO_TOPIC_CHAT_ID
+    posters_topic_id = getattr(settings, "POSTERS_TOPIC_ID", None)
+    same_dest = (
+        bool(topic_id)
+        and bool(posters_topic_id)
+        and int(posters_topic_id) == int(topic_id)
+        and str(posters_chat) == str(target_topic_chat)
+    )
+    if posters_chat and posters_topic_id and not same_dest:
+        await _mirror_poster_to_topic(posters_chat, int(posters_topic_id), photo_bytes, caption, label="posterlar topic")
 
     return build_telegram_poster_url(res.file_id)
 
