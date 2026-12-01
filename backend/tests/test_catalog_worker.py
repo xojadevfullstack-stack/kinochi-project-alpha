@@ -30,7 +30,7 @@ async def test_copy_only_aborts_before_fast_download_on_copy_error(tmp_path):
 async def test_run_catalog_worker_tick_respects_daily_cap_sources_and_session_guard(monkeypatch):
     from scraper import catalog_worker
 
-    assert set(catalog_worker.FORWARD_ONLY_SOURCES) == {"uzmovi", "asilmedia"}
+    assert set(catalog_worker.FORWARD_ONLY_SOURCES) == {"uzmovi", "asilmedia", "anitoob"}
 
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.setenv("AUTO_CONTENT_ENABLED", "true")
@@ -119,17 +119,20 @@ async def test_refresh_forward_queues_advances_past_already_seen_page_1():
     from scraper.catalog_worker import _refresh_forward_queues_if_empty
 
     fake_qm = MagicMock()
-    fake_qm.add_items_batch_async = AsyncMock(side_effect=[0, 0, 5, 0])
+    fake_qm.add_items_batch_async = AsyncMock(side_effect=[0, 0, 0, 5, 0, 0])
     fake_parser = AsyncMock(return_value=[MagicMock()])
+    fake_anitoob = AsyncMock(return_value=[MagicMock()])
 
     with (
         patch("scraper.site_parser.parse_uzmovi_page_async", new=fake_parser),
         patch("scraper.site_parser.parse_asilmedia_page_async", new=fake_parser),
+        patch("scraper.anitoob_parser.parse_anitoob_page_async", new=fake_anitoob),
     ):
         added = await _refresh_forward_queues_if_empty(fake_qm)
 
     assert added == 5
-    assert fake_qm.add_items_batch_async.await_count >= 3
+    assert fake_qm.add_items_batch_async.await_count >= 4
+    fake_anitoob.assert_awaited()
 
 
 def test_next_tick_sleep_seconds_backs_off_on_flood_wait_and_failure_streak():
@@ -187,4 +190,42 @@ async def test_run_catalog_worker_tick_requeues_item_on_bot_flood_limit(monkeypa
     assert res["flood_sleep_sec"] >= 1800
     fake_qm.update_status_async.assert_awaited_once()
     assert fake_qm.update_status_async.await_args.args[:2] == ("asilmedia_3905", "queued")
+
+
+@pytest.mark.asyncio
+async def test_run_catalog_worker_tick_supports_anitoob_forward_only(monkeypatch):
+    from scraper import catalog_worker
+
+    monkeypatch.setenv("RENDER_CATALOG_ENABLED", "true")
+    monkeypatch.setenv("CATALOG_TELEGRAM_STRING_SESSION", "cat_sess_1")
+    monkeypatch.setenv("SMM_TELEGRAM_STRING_SESSION", "smm_sess_2")
+    monkeypatch.setenv("TELEGRAM_API_ID", "12345")
+    monkeypatch.setenv("TELEGRAM_API_HASH", "hash_xyz")
+
+    fake_item = MagicMock(id="anitoob_42", source="anitoob", title="Naruto")
+    fake_qm = MagicMock()
+    fake_qm.recover_stale_in_progress_async = AsyncMock(return_value=0)
+    fake_qm.claim_next_async = AsyncMock(return_value=fake_item)
+
+    fake_tg = MagicMock()
+    fake_tg.connect = AsyncMock()
+    fake_tg.disconnect = AsyncMock()
+    fake_tg.is_user_authorized = AsyncMock(return_value=True)
+
+    fake_pipeline = MagicMock()
+    fake_pipeline.run_item = AsyncMock(return_value=True)
+
+    with (
+        patch.object(catalog_worker, "_count_today_forward_published", new=AsyncMock(return_value=0)),
+        patch.object(catalog_worker, "QueueManager", return_value=fake_qm),
+        patch.object(catalog_worker, "_build_telethon_client", return_value=fake_tg),
+        patch.object(catalog_worker, "DuplicateChecker", return_value=MagicMock(refresh_cache=AsyncMock())),
+        patch.object(catalog_worker, "TelethonModeratorPipeline", return_value=fake_pipeline) as mock_cls,
+    ):
+        res = await catalog_worker.run_catalog_worker_tick(session_factory=MagicMock(), prefer_idx=2)
+
+    assert res["processed"] == 1
+    assert res["published"] == 1
+    assert res["source"] == "anitoob"
+    assert mock_cls.call_args.kwargs["copy_only"] is True
 

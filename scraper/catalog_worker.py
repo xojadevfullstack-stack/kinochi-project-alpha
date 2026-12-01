@@ -16,7 +16,7 @@ from scraper.queue_manager import QueueManager
 from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
 
 logger = logging.getLogger(__name__)
-FORWARD_ONLY_SOURCES: tuple[str, ...] = ("uzmovi", "asilmedia")
+FORWARD_ONLY_SOURCES: tuple[str, ...] = ("uzmovi", "asilmedia", "anitoob")
 TASHKENT_TZ = timezone(timedelta(hours=5))
 _WORKER_STATE: dict[str, Any] = {
     "running": False,
@@ -91,18 +91,20 @@ async def _count_today_forward_published(session_factory: Any = None) -> int:
 async def _refresh_forward_queues_if_empty(qm: QueueManager) -> int:
     """Scan pages 1..5 of forward-only sources until fresh unseen items are queued."""
     import aiohttp
+    from scraper.anitoob_parser import parse_anitoob_page_async
     from scraper.site_parser import parse_asilmedia_page_async, parse_uzmovi_page_async
 
     added_total = 0
     async with aiohttp.ClientSession() as session:
         for page in range(1, 6):
-            for src, parser_fn, base_url in (
-                ("asilmedia", parse_asilmedia_page_async, "https://asilmedia.org/films/tarjima_kinolar/"),
-                ("uzmovi", parse_uzmovi_page_async, "https://uzmovi.net/tarjima-kinolarri"),
-            ):
-                page_url = base_url if page == 1 else f"{base_url.rstrip('/')}/page/{page}/"
+            sources_cfg = (
+                ("asilmedia", lambda p: parse_asilmedia_page_async(session, f"https://asilmedia.org/films/tarjima_kinolar/{'' if p == 1 else f'page/{p}/'}")),
+                ("uzmovi", lambda p: parse_uzmovi_page_async(session, f"https://uzmovi.net/tarjima-kinolarri{'' if p == 1 else f'/page/{p}/'}")),
+                ("anitoob", lambda p: parse_anitoob_page_async(session, page=p)),
+            )
+            for src, fetch_fn in sources_cfg:
                 try:
-                    items = await parser_fn(session, page_url)
+                    items = await fetch_fn(page)
                     if items:
                         added_total += int(await qm.add_items_batch_async(items[:15]))
                 except Exception as exc:
