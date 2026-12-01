@@ -139,15 +139,16 @@ def build_cinematic_filter_complex(
     safe_bot = escape_drawtext(f"Telegram bot: {bot_username}")
 
     w, h = (720, 1280) if low_ram else (1080, 1920)
+    pts_expr = "0.98*(PTS-STARTPTS)" if copyright_shield else "PTS-STARTPTS"
     if low_ram:
         decode_and_bg = (
-            "[0:v]setpts=PTS-STARTPTS,fps=24,scale=720:-2:force_original_aspect_ratio=decrease,split=2[fg0][bg_in];"
+            f"[0:v]setpts={pts_expr},fps=24,scale=720:-2:force_original_aspect_ratio=decrease,split=2[fg0][bg_in];"
             "[bg_in]scale=270:480:force_original_aspect_ratio=increase,"
             "crop=270:480,boxblur=6:2,eq=brightness=-0.28,scale=720:1280:flags=bilinear[bg];"
         )
     else:
         decode_and_bg = (
-            "[0:v]setpts=PTS-STARTPTS,split=2[fg_src][bg_src];"
+            f"[0:v]setpts={pts_expr},split=2[fg_src][bg_src];"
             "[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,"
             "crop=1080:1920,boxblur=20:5,eq=brightness=-0.28[bg];"
             "[fg_src]scale=1080:-2:force_original_aspect_ratio=decrease[fg0];"
@@ -170,10 +171,12 @@ def build_cinematic_filter_complex(
     blur_chain, fg_label = _build_fg_blur_chain(
         blur_watermark, blur_bottom_ad, blur_boxes=blur_boxes, max_zones=2 if low_ram else 4
     )
+    shield_crop = "crop=iw*0.94:ih*0.94:iw*0.03:ih*0.03," if copyright_shield else ""
+    fg_eq = "eq=contrast=1.08:saturation=1.15:brightness=0.02" if copyright_shield else "eq=contrast=1.06:saturation=1.12"
     vf = (
         f"{decode_and_bg}"
         f"{blur_chain}"
-        f"[{fg_label}]eq=contrast=1.06:saturation=1.12[fg_pop];"
+        f"[{fg_label}]{shield_crop}{fg_eq}[fg_pop];"
         f"[bg][fg_pop]overlay=(W-w)/2:(H-h)/2"
         f",drawtext={font_opt}text='{safe_header}':fontsize={h_fs}:"
         f"fontcolor=white:x=(w-text_w)/2:y={y_h}:line_spacing=12:shadowcolor=black@0.85:shadowx=3:shadowy=3"

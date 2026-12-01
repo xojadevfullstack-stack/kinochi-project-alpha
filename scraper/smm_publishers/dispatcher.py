@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-import re
 from typing import Dict, Iterable, Optional
 
+from scraper.smm_policy_gate import check_publish_gate, sanitize_caption_for_platform
 from scraper.smm_publishers.base import BaseSocialPublisher, PublishResult
 from scraper.smm_publishers.meta_pub import FacebookReelsPublisher, InstagramReelsPublisher
 from scraper.smm_publishers.telegram_pub import TelegramChannelPublisher
@@ -32,15 +32,31 @@ class MultiPlatformDispatcher:
         **kwargs,
     ) -> Dict[str, PublishResult]:
         targets = [p for p in (platforms or self.publishers.keys()) if p in self.publishers]
-        plain_caption = re.sub(r"</?(?:b|i|code|strong|em)>", "", caption or "")
-        tasks = [
-            self.publishers[p].publish(video_path, caption if p == "telegram" else plain_caption, movie_code, **kwargs)
-            for p in targets
-        ]
-        raw_results = await asyncio.gather(*tasks, return_exceptions=True)
+        duration_sec = kwargs.pop("duration_sec", None)
+        is_18_plus = bool(kwargs.pop("is_18_plus", False))
+        has_unblurred_ad = bool(kwargs.pop("has_unblurred_ad", False))
 
         outcomes: Dict[str, PublishResult] = {}
-        for platform, item in zip(targets, raw_results):
+        active_targets = []
+        tasks = []
+        for p in targets:
+            safe_cap = sanitize_caption_for_platform(p, caption or "")
+            allowed, gate_err = check_publish_gate(
+                p,
+                video_path,
+                safe_cap,
+                duration_sec=duration_sec,
+                is_18_plus=is_18_plus,
+                has_unblurred_ad=has_unblurred_ad,
+            )
+            if not allowed:
+                outcomes[p] = PublishResult(platform=p, success=False, error=gate_err or "Policy gate rejected")
+                continue
+            active_targets.append(p)
+            tasks.append(self.publishers[p].publish(video_path, safe_cap, movie_code, **kwargs))
+
+        raw_results = await asyncio.gather(*tasks, return_exceptions=True) if tasks else []
+        for platform, item in zip(active_targets, raw_results):
             if isinstance(item, Exception):
                 outcomes[platform] = PublishResult(platform=platform, success=False, error=str(item))
             else:

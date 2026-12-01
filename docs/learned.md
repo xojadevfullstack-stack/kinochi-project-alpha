@@ -238,3 +238,15 @@
 ## Lab Multi-Channel Thick-Stem Inpainting + Reverse-Parenthetical Uzbek Selection
 - Concept: **3-Channel LAB TopHat/BlackHat + Contour Hole Fill (`RETR_CCOMP`) & Score-Driven Parenthetical Choice (`_clean_poster_display_title`)** — `21px` kulrang morfologiya rangli/qalin (`>21px`) harf ichini teshik qoldiradi; `43px` LAB kanalida kontur teshiklarini to'ldirish qalin harflarni toza tozalaydi, va ikki tilli qavsli sarlavhalarda tashqi matnni so'zsiz olish o'rniga o'zbekcha belgilarga ko'ra baholash inglizcha qismini chiqarib yuborishni to'xtatadi.
 - Analogy: Qalin rangli shtrixni o'chirganda faqat chetini emas, o'rtasidagi bo'yoqni ham birga artish va `"A Silent Voice (Ovoz shakli)"` yorlig'idan qaysi tarafda o'zbekcha so'z turganini o'lchab to'g'ri tomonni tanlash.
+
+## Fail-Closed Platform Policy Gate (Pre-Publish Sanitization + Threshold Guard)
+- Concept: **Defense-in-Depth Policy Gate (`is_media_smm_eligible` -> `scene_rejected` -> `check_publish_gate`)** — Har bir tarmoqning rasmiy cheklovlari (`YouTube <= 59.5s` global Content ID blokidan qochish, `TikTok/IG/FB` da bosilmaydigan URL va HTML teglarni tozalash, `18+` va NSFW/qimor bannerini fail-closed to'xtatish) bitta yopiq darvozada tekshiriladi, shunda bitta tarmoq qoidasini buzish butun akkauntga strike/shadowban olib kelmaydi.
+- Analogy: Xalqaro aeroportdagi uch bosqichli bojxona nazorati — taqiqlangan yuk (`18+`) ombordan chiqmaydi, rentgen (`Vision`) shubhali buyumni ushlab qoladi, darvoza nazoratchisi (`check_publish_gate`) esa har bir mamlakatning alohida chekloviga (`YT <= 59.5s`) mos kelmaydigan yukni o'sha reysdan tushirib qoldiradi.
+
+## Alternation & Prime-Slot Preemption (Series Hook + Evening Rubric Priority)
+- Concept: **Queue Preemption + Format Alternation (`_pick_top_series_episode` + `need_prime_rubric`)** — Navbatda kunduzgi oddiy sahna (`scene`) kliplari kutib turgan (`buffered > 0`) bo'lsa ham kechki `19:00+` prime vaqtida 4-Rubrika (`Tavsiya`/`Bilasizmi`/`Yangiliklar`/`Kadr ortida`) ni ustuvor generatsiya qilib chiqarish va oddiy slotlarda Kinolar hamda TOP Serial (`S01E01`) qismlarini navbatma-navbat almashtirish bir xil format charchashini to'xtatadi.
+- Analogy: Telekanal dasturlari jadvali — kunduzi oddiy kinolar qo'yilgan bo'lsa ham, kechki soat 21:00 prime-time da har doim maxsus mualliflik ko'rsatuvi birinchi o'ringa chiqadi, kunduzlari esa badiiy film va serial navbatma-navbat beriladi.
+
+## Curiosity-Gap CTA Rotation & Soft Cross-Funnel
+- Concept: **Deterministic Comment-Trigger Rotation + Soft Bot->Channel Funnel** — Har postda bir xil `"Siz bu kinoni ko'rganmisiz?"` yozuvi o'rniga film/serial kodiga bog'langan turlicha izohga undovchi savollar (`2-qism`, `1 so'z bilan baholang`, `siz nima qilardingiz`) berish hamda bot `/start` da `@MediaPlusOfficial` kanalini yumshoq tavsiya qilish algoritmik izohlar va doimiy obunachilarni oshiradi.
+- Analogy: Do'kon peshtaxtasida har kuni bir xil "Kiravering" degan yozuv o'rniga har bir tovar ostida mijozni suhbatga tortadigan qiziq savol qo'yish va kassada xaridorlarga chegirmalar klubini (kanalni) tavsiya qilish.

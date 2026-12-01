@@ -92,6 +92,7 @@ async def generate_rubric_script_uz(
         f"FAKAT quyidagi real ma'lumotlarga tayan (aslo soxta fakt, mukofot yoki raqam to'qima):\n"
         f"- Sarlavha: {title}\n- Yil: {year or ''}\n- IMDb: {imdb_rating or ''}\n- Janr: {genres or ''}\n"
         f"- Tavsif: {(description or '')[:550]}\n"
+        "Qoidalar: aslo 18+/zo'ravonlik/qimor/pirat so'zlar ishlatma; jami ovoz 52 soniyadan oshmasin.\n"
         "JSON formati: {\"headline\":\"5 so'zgacha sarlavha\",\"segments\":[\"4 ta qisqa tabiiy o'zbekcha jumla\"]}"
     )
     async with httpx.AsyncClient(timeout=30.0) as client:
@@ -195,6 +196,19 @@ def render_rubric_reels_mp4(
     return output_path
 
 
+async def _verify_rubric_frame_safe(frame_bytes: Optional[bytes]) -> None:
+    """Block rubric generation when Vision positively detects NSFW/gore in a frame."""
+    if not frame_bytes:
+        return
+    import base64
+    from scraper.smm_scene_scorer import check_frames_for_ads_or_nsfw
+
+    b64 = base64.b64encode(frame_bytes).decode("utf-8")
+    res = await check_frames_for_ads_or_nsfw([b64])
+    if res.get("vision_used") and res.get("is_nsfw_or_gore"):
+        raise RuntimeError(f"SMM Policy Gate: rubrika kadrida NSFW/qon aniqlandi ({res.get('reason') or ''})")
+
+
 async def create_rubric_smm_clip(
     video_path: str, output_path: str, rubric: str, title: str,
     year: Optional[int], imdb_rating: Optional[float], movie_code: str,
@@ -205,6 +219,8 @@ async def create_rubric_smm_clip(
     sample_span_sec: Optional[float] = None,
 ) -> Dict[str, Any]:
     """End-to-end Render-safe Golden Standard rubric generator returning output path & hook."""
+    if backdrop_bytes is not None:
+        await _verify_rubric_frame_safe(backdrop_bytes)
     total_dur = probe_video_duration(video_path)
     script = await generate_rubric_script_uz(rubric, title, year, imdb_rating, description, genres)
     cta_lat = f"Filmni to'liq o'zbek tilida tomosha qilish uchun Telegram botimizga o'ting. Kod: {digits_to_uz_2plus2_spoken(movie_code)}."
@@ -235,6 +251,7 @@ async def create_rubric_smm_clip(
         if backdrop_bytes is None and windows:
             still_ts = windows[min(1, len(windows) - 1)][0] + 0.5
             backdrop_bytes = await asyncio.to_thread(extract_video_frame_bytes, video_path, still_ts)
+            await _verify_rubric_frame_safe(backdrop_bytes)
 
         cov, hud, outro = os.path.join(td, "cov.jpg"), os.path.join(td, "hud.png"), os.path.join(td, "out.png")
         render_rubric_cover_png(rubric, title, year, imdb_rating, movie_code, script["headline"], poster_bytes, backdrop_bytes, cov, size=(w, h))

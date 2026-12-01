@@ -122,7 +122,7 @@ async def create_smart_smm_clip(
             if scene_hint and scene_hint.get("peak_sec") and scene_hint.get("srt_end_sec"):
                 mapped_peak = effective_dur * (float(scene_hint["peak_sec"]) / float(scene_hint["srt_end_sec"]))
                 max_start = max(chunk_floor, chunk_ceil - duration_sec)
-                scan_start = min(max_start, max(chunk_floor, mapped_peak - max(25.0, duration_sec * 1.15)))
+                scan_start = min(max_start, max(chunk_floor, mapped_peak - min(12.0, duration_sec * 0.45)))
                 scan_end = min(chunk_ceil, max(scan_start + duration_sec + 10.0, mapped_peak + duration_sec + 8.0))
             else:
                 scan_start = max(0.0, chunk_floor - 10.0)
@@ -148,7 +148,7 @@ async def create_smart_smm_clip(
                     "score": 0.0,
                     "reason": "Scorer timeout fallback",
                 }
-            if score_meta.get("is_credits") and eff_ratio > 0.60:
+            if (score_meta.get("is_credits") and eff_ratio > 0.60) or (score_meta.get("scene_rejected") and abs(eff_ratio - 0.50) > 0.05):
                 retry_ratio = float(scene_hint["backup_ratio"]) if scene_hint and scene_hint.get("backup_ratio") else 0.50
                 await download_sparse_clip_source(client, storage_msg, raw_path, target_ratio=retry_ratio, chunk_mb=None)
                 mid_start = max(0.0, effective_dur * retry_ratio)
@@ -167,6 +167,8 @@ async def create_smart_smm_clip(
                     )
                 except asyncio.TimeoutError:
                     score_meta = {"start_sec": round(mid_start + 5.0, 2), "has_ad_banner": False, "blur_boxes": [], "score": 0.0, "reason": "Midpoint credits fallback"}
+            if score_meta.get("scene_rejected"):
+                raise RuntimeError(f"SMM Policy Gate: xavfsiz sahna topilmadi ({score_meta.get('reason') or 'NSFW/reklama'})")
             chosen_start, clip_dur = compute_clip_window(effective_dur, duration_sec=duration_sec, start_sec=score_meta["start_sec"])
 
         blur_ad = bool(score_meta.get("has_ad_banner", False))

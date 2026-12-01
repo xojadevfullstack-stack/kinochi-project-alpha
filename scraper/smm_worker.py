@@ -17,6 +17,7 @@ from app.infrastructure.db.models.smm import SmmClipJobModel, SmmSettingsModel
 from app.infrastructure.db.models.translation import EpisodeTranslationModel, MovieTranslationModel
 from scraper.smm_clipper import download_sparse_clip_source
 from scraper.smm_pipeline import _fetch_poster_bytes, create_smart_smm_clip
+from scraper.smm_policy_gate import is_media_smm_eligible
 from scraper.smm_publishers.dispatcher import MultiPlatformDispatcher
 from scraper.smm_publishers.telegram_pub import (
     TelegramChannelPublisher,
@@ -81,8 +82,70 @@ def is_schedule_due(
     return True
 
 
-async def auto_pick_catalog_movie(db: AsyncSession, now_local: Optional[datetime] = None) -> Optional[SmmClipJobModel]:
-    """Select weekly rubric media on prime evening slots (Mon/Wed/Fri/Sun) or high-retention gem movie."""
+async def _pick_top_series_episode(db: AsyncSession) -> Optional[SmmClipJobModel]:
+    """Select highest-retention unused published series episode (prioritizing S01E01 hook)."""
+    used_ep_ids = select(SmmClipJobModel.media_id).where(
+        SmmClipJobModel.media_type == "episode",
+        SmmClipJobModel.media_id.isnot(None),
+    )
+    used_codes = select(SmmClipJobModel.movie_code)
+    has_ep_storage = exists(
+        select(EpisodeTranslationModel.id).where(
+            EpisodeTranslationModel.episode_id == EpisodeModel.id,
+            EpisodeTranslationModel.storage_channel_message_id.isnot(None),
+        )
+    )
+    ep_score = (
+        func.coalesce(SeriesModel.imdb_rating, 0.0) * 10.0
+        + case((SeriesModel.release_year >= 2023, 25.0), else_=0.0)
+        + case(((SeasonModel.season_number == 1) & (EpisodeModel.episode_number == 1), 15.0), else_=0.0)
+        + func.coalesce(SeriesModel.view_count, 0) * 2.0
+    )
+    stmt = (
+        select(EpisodeModel, SeasonModel, SeriesModel)
+        .join(SeasonModel, EpisodeModel.season_id == SeasonModel.id)
+        .join(SeriesModel, SeasonModel.series_id == SeriesModel.id)
+        .where(
+            SeriesModel.publish_status == "published",
+            or_(SeriesModel.imdb_rating >= 6.8, SeriesModel.release_year >= 2023),
+            or_(SeriesModel.is_18_plus.is_(False), SeriesModel.is_18_plus.is_(None)),
+            has_ep_storage,
+            EpisodeModel.id.notin_(used_ep_ids),
+            func.coalesce(EpisodeModel.short_code, EpisodeModel.code).notin_(used_codes),
+            EpisodeModel.code.notin_(used_codes),
+        )
+        .order_by(ep_score.desc(), EpisodeModel.id.asc())
+        .limit(5)
+    )
+    rows = (await db.execute(stmt)).all()
+    for ep, season, ser in rows:
+        ok, _ = is_media_smm_eligible(
+            is_18_plus=bool(getattr(ser, "is_18_plus", False)),
+            genres=None,
+            title=ser.title,
+        )
+        if not ok:
+            continue
+        ep_code = (getattr(ep, "short_code", None) or ep.code or "").strip()
+        if not ep_code:
+            continue
+        ep_title = f"{ser.title} S{int(season.season_number):02d}E{int(ep.episode_number):02d}"
+        return await enqueue_smm_clip_job(
+            db=db,
+            movie_code=ep_code,
+            title=ep_title,
+            media_id=ep.id,
+            media_type="episode",
+        )
+    return None
+
+
+async def auto_pick_catalog_movie(
+    db: AsyncSession,
+    now_local: Optional[datetime] = None,
+    include_series: Optional[bool] = None,
+) -> Optional[SmmClipJobModel]:
+    """Select weekly rubric media on prime evening slots (Mon/Wed/Fri/Sun) or alternate movies & top series."""
     if now_local is not None:
         day_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
         week_start = (now_local - timedelta(days=now_local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
@@ -100,6 +163,20 @@ async def auto_pick_catalog_movie(db: AsyncSession, now_local: Optional[datetime
                     media_type="movie",
                     clip_mode=rubric,
                 )
+    eff_series = (now_local is not None) if include_series is None else include_series
+    if eff_series:
+        last_scene_type = (
+            await db.execute(
+                select(SmmClipJobModel.media_type)
+                .where(SmmClipJobModel.clip_mode == "scene")
+                .order_by(SmmClipJobModel.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if last_scene_type == "movie":
+            ep_job = await _pick_top_series_episode(db)
+            if ep_job is not None:
+                return ep_job
     used_ids = select(SmmClipJobModel.media_id).where(
         SmmClipJobModel.media_type == "movie",
         SmmClipJobModel.media_id.isnot(None),
@@ -141,6 +218,7 @@ async def auto_pick_catalog_movie(db: AsyncSession, now_local: Optional[datetime
         select(MovieModel)
         .where(
             MovieModel.publish_status == "published",
+            or_(MovieModel.is_18_plus.is_(False), MovieModel.is_18_plus.is_(None)),
             quality_gate,
             has_storage,
             MovieModel.id.notin_(used_ids),
@@ -156,6 +234,9 @@ async def auto_pick_catalog_movie(db: AsyncSession, now_local: Optional[datetime
     )
     movie = (await db.execute(stmt)).scalar_one_or_none()
     if not movie:
+        return None
+    eligible, _ = is_media_smm_eligible(bool(getattr(movie, "is_18_plus", False)), movie.genres, movie.title)
+    if not eligible:
         return None
     pick_code = (getattr(movie, "short_code", None) or movie.code or "").strip()
     if not pick_code:
@@ -384,6 +465,29 @@ async def _resolve_media_poster_url(db: AsyncSession, job: SmmClipJobModel) -> O
     )
 
 
+async def _check_job_media_eligibility(db: AsyncSession, job: SmmClipJobModel) -> tuple[bool, Optional[str]]:
+    """Verify backing movie/series is not flagged 18+ or adult-genre before render/publish."""
+    is_adult = False
+    genres: Optional[str] = None
+    title: Optional[str] = job.title
+    if job.media_type == "episode" and job.media_id:
+        ep = (await db.execute(select(EpisodeModel).where(EpisodeModel.id == job.media_id))).scalars().first()
+        if ep:
+            season = (await db.execute(select(SeasonModel).where(SeasonModel.id == ep.season_id))).scalar_one_or_none()
+            ser = (await db.execute(select(SeriesModel).where(SeriesModel.id == season.series_id))).scalar_one_or_none() if season else None
+            if ser:
+                is_adult = bool(getattr(ser, "is_18_plus", False))
+                title = ser.title or title
+    elif job.media_id or job.movie_code:
+        m_filter = MovieModel.id == job.media_id if job.media_id else or_(MovieModel.short_code == job.movie_code, MovieModel.code == job.movie_code)
+        movie = (await db.execute(select(MovieModel).where(m_filter))).scalars().first()
+        if movie:
+            is_adult = bool(getattr(movie, "is_18_plus", False))
+            genres = movie.genres
+            title = movie.title or title
+    return is_media_smm_eligible(is_18_plus=is_adult, genres=genres, title=title)
+
+
 async def process_generating_job(
     db: AsyncSession,
     job: SmmClipJobModel,
@@ -393,6 +497,12 @@ async def process_generating_job(
     uploads_dir: str = "uploads/smm",
 ) -> SmmClipJobModel:
     """Fetch Storage video message, render 9:16 clip, and move job to waiting_approval/scheduled."""
+    eligible, deny_reason = await _check_job_media_eligibility(db, job)
+    if not eligible:
+        job.status = "failed"
+        job.progress_stage = f"Qoida filtri: {deny_reason}"[:64]
+        await db.flush()
+        return job
     display_code, imdb_rating, genres, storage_msg_id = await _resolve_job_media(db, job)
     if not storage_msg_id:
         job.status = "failed"
@@ -512,6 +622,8 @@ async def process_generating_job(
         movie_code=display_code, imdb_rating=imdb_rating,
         genres=genres, bot_username=bot_handle,
         hook_text=getattr(job, "hook_text", None),
+        media_type=getattr(job, "media_type", "movie") or "movie",
+        clip_mode=getattr(job, "clip_mode", "scene") or "scene",
     )
     job.status = "scheduled" if cfg.mode == "FULL_AUTO" else "waiting_approval"
     job.progress_pct = 100
@@ -545,6 +657,14 @@ async def process_publish_job(
     storage_chat_id: int | str = 0,
 ) -> SmmClipJobModel:
     """Publish rendered clip across enabled platforms and save per-platform results."""
+    eligible, deny_reason = await _check_job_media_eligibility(db, job)
+    if not eligible:
+        job.status = "failed"
+        job.progress_pct = 100
+        job.progress_stage = f"Qoida filtri: {deny_reason}"[:64]
+        await db.flush()
+        await db.refresh(job)
+        return job
     bot_handle = cfg.bot_username or os.getenv("BOT_USERNAME", "@MediaPlusOfficialBot")
     display_code, _, _, _ = await _resolve_job_media(db, job)
 
@@ -579,6 +699,7 @@ async def process_publish_job(
             video_path=target_path, caption=job.caption or "",
             movie_code=display_code, platforms=pending_platforms, video_url=video_url,
             bot_username=bot_handle, hook_text=getattr(job, "hook_text", None) or "",
+            duration_sec=getattr(job, "duration_sec", None),
         )
         for plat, res in results.items():
             status_map[plat] = {"enabled": True, "status": "published" if res.success else "failed", "post_id": res.post_id, "error": res.error}
@@ -604,13 +725,14 @@ async def run_smm_worker_tick(
     tg_client: Any = None,
     storage_chat_id: int | str = 0,
     base_public_url: str = "",
+    now_local: Optional[datetime] = None,
 ) -> dict:
     """Execute one non-blocking SMM worker tick (generate 1 clip + publish 1 due job)."""
     cfg = (await db.execute(select(SmmSettingsModel).where(SmmSettingsModel.id == 1))).scalar_one_or_none()
     if not cfg:
         return {"generated": 0, "published": 0}
 
-    now_local = datetime.now(TASHKENT_TZ)
+    now_local = now_local or datetime.now(TASHKENT_TZ)
     day_start_utc = now_local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
     month_start_utc = now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
     monthly_limit = max(1, int(os.getenv("SMM_MONTHLY_LIMIT", "90")))
@@ -643,7 +765,26 @@ async def run_smm_worker_tick(
                 .where(SmmClipJobModel.status.in_(("waiting_approval", "scheduled", "publishing")))
             )
         ).scalar() or 0
-        if int(buffered) == 0:
+        need_prime_rubric = False
+        if int(buffered) > 0 and now_local.hour >= 19:
+            existing_rubrics = list(
+                (
+                    await db.execute(
+                        select(SmmClipJobModel.clip_mode).where(
+                            SmmClipJobModel.clip_mode.in_(RUBRIC_MODES),
+                            or_(
+                                SmmClipJobModel.created_at >= day_start_utc,
+                                SmmClipJobModel.status.in_(("generating", "waiting_approval", "scheduled", "publishing")),
+                            ),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not existing_rubrics and select_weekly_rubric(now_local) in RUBRIC_MODES:
+                need_prime_rubric = True
+        if int(buffered) == 0 or need_prime_rubric:
             gen_job = await auto_pick_catalog_movie(db, now_local=now_local)
     if gen_job and tg_client and storage_chat_id:
         updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
@@ -676,7 +817,12 @@ async def run_smm_worker_tick(
             monthly_count=int(monthly_cnt),
             monthly_limit=monthly_limit,
         ):
-            pub_job = (await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "scheduled").order_by(SmmClipJobModel.id.asc()).limit(1))).scalar_one_or_none()
+            sched_order = (
+                (case((SmmClipJobModel.clip_mode != "scene", 0), else_=1), SmmClipJobModel.id.asc())
+                if now_local.hour >= 19
+                else (SmmClipJobModel.id.asc(),)
+            )
+            pub_job = (await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "scheduled").order_by(*sched_order).limit(1))).scalar_one_or_none()
 
     if pub_job:
         await process_publish_job(

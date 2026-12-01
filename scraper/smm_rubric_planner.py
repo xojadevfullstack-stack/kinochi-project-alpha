@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.smm import SmmClipJobModel
 from app.infrastructure.db.models.translation import MovieTranslationModel
+from scraper.smm_policy_gate import is_media_smm_eligible
 
 RUBRIC_MODES: tuple[str, ...] = ("tavsiya", "bilasizmi", "yangiliklar", "kadr_ortida")
 
@@ -117,6 +118,7 @@ async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str,
     )
     filters = [
         MovieModel.publish_status == "published",
+        or_(MovieModel.is_18_plus.is_(False), MovieModel.is_18_plus.is_(None)),
         has_storage,
         MovieModel.id.notin_(used_ids),
         func.coalesce(MovieModel.short_code, MovieModel.code).notin_(used_codes),
@@ -139,6 +141,9 @@ async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str,
 
     movie = (await db.execute(select(MovieModel).where(*filters).order_by(*order).limit(1))).scalar_one_or_none()
     if not movie:
+        return None
+    ok, _ = is_media_smm_eligible(bool(getattr(movie, "is_18_plus", False)), movie.genres, movie.title)
+    if not ok:
         return None
     pick_code = (getattr(movie, "short_code", None) or movie.code or "").strip()
     if not pick_code:

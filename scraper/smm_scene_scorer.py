@@ -248,7 +248,7 @@ async def check_frames_for_ads_or_nsfw(
         "1) Carefully check ALL FOUR CORNERS (top-left, top-right, bottom-left, bottom-right) — even dark or semi-transparent areas — for overlaid website/channel watermarks/logos "
         "(e.g. Kinochilar, ASILMEDIA.NET, UZMOVI, ASLANBE STUDIO, @channel) or betting ad banners (Mostbet, 1xBet, Melbet, Pin-Up, Linebet). "
         "2) CONSISTENCY RULE: Whenever ANY watermark/logo/ad is visible in ANY corner (even small or faint), you MUST include its normalized [0.0-1.0] box in blur_boxes with generous padding; NEVER mention a watermark/logo in reason while returning blur_boxes: []. Return [] ONLY if all four corners are genuinely clean. "
-        "3) Set is_clean=true if there is no NSFW/gore, no end credits, and no gambling ad banner (corner site watermarks can be blurred safely). Ignore dialogue subtitles and normal movie props.\n"
+        "3) Set is_clean=true ONLY if there is no NSFW/gore, no end credits, and no gambling ad banner (corner site watermarks can be blurred safely). Even in ANIME or animation, visible blood splatters, severed limbs, gore, brutal torture, or explicit nudity MUST set is_nsfw_or_gore=true and is_clean=false. Ignore dialogue subtitles and normal movie props.\n"
         "4) Score excitement_score STRICTLY: 8-10 ONLY for gripping action, intense confrontation, shock reveal, or high emotion; 1-4 for calm walking, static dialogue, or slow buildup.\n"
         'Return STRICT JSON: {"is_clean": bool, "has_ad_banner": bool, "is_nsfw_or_gore": bool, "is_credits": bool, "excitement_score": 1-10, "cue_match": 1-10, "blur_boxes": [{"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.1, "kind": "watermark"}], "reason": "short"}'
     )
@@ -319,8 +319,10 @@ async def select_best_scene_start(
     candidates.sort(key=lambda c: c["score"], reverse=True)
     top_v_res: Optional[Dict[str, Any]] = None
     best_clean: Optional[Dict[str, Any]] = None
+    best_frames: List[str] = []
     merged_boxes: List[Dict[str, Any]] = []
     evaluated_clean = 0
+    any_nsfw = False
     for idx, cand in enumerate(candidates):
         if not check_vision:
             return {"start_sec": cand["start_sec"], "score": cand["score"], "mean_volume_db": cand["mean_volume_db"], "has_ad_banner": False, "blur_boxes": [], "vision_used": False, "reason": "Audio+Visual top score"}
@@ -334,9 +336,10 @@ async def select_best_scene_start(
         )
         if idx == 0:
             top_v_res = v_res
+        if v_res.get("is_nsfw_or_gore"):
+            any_nsfw = True
         if v_res["is_clean"]:
-            cv_boxes = [] if v_res.get("vision_used") else detect_static_corner_watermarks(frames)
-            for box in list(v_res.get("blur_boxes") or []) + cv_boxes:
+            for box in list(v_res.get("blur_boxes") or []):
                 if not any(abs(box["x"] - b["x"]) < 0.12 and abs(box["y"] - b["y"]) < 0.12 for b in merged_boxes):
                     merged_boxes.append(box)
             scored_cand = {
@@ -350,23 +353,31 @@ async def select_best_scene_start(
             }
             if best_clean is None or scored_cand["score"] > best_clean["score"]:
                 best_clean = scored_cand
+                best_frames = frames
             else:
                 best_clean["blur_boxes"] = list(merged_boxes[:4])
             evaluated_clean += 1
             if evaluated_clean >= max(1, compare_candidates):
                 break
     if best_clean is not None:
+        if not best_clean["blur_boxes"] and best_frames:
+            best_clean["blur_boxes"] = detect_static_corner_watermarks(best_frames)[:4]
         return best_clean
 
     top = candidates[0] if candidates else {"start_sec": round(scan_start_sec, 2), "score": 0.0, "mean_volume_db": -90.0}
     top_v = top_v_res or {}
+    is_nsfw = bool(top_v.get("is_nsfw_or_gore", False) or any_nsfw)
+    has_unblurred_ad = bool(top_v.get("has_ad_banner", False) and not top_v.get("blur_boxes"))
+    scene_rejected = bool(check_vision and top_v.get("vision_used") and (is_nsfw or has_unblurred_ad))
     return {
         "start_sec": top["start_sec"],
         "score": top["score"],
         "mean_volume_db": top["mean_volume_db"],
         "has_ad_banner": bool(top_v.get("has_ad_banner", True)),
+        "is_nsfw_or_gore": is_nsfw,
         "is_credits": bool(top_v.get("is_credits", False)),
+        "scene_rejected": scene_rejected,
         "blur_boxes": top_v.get("blur_boxes", []),
         "vision_used": bool(top_v.get("vision_used", False)),
-        "reason": "Fallback top window",
+        "reason": top_v.get("reason") or "Fallback top window",
     }
