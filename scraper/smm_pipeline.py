@@ -305,6 +305,7 @@ async def create_smart_smm_clip(
             "start_sec": chosen_start,
             "duration_sec": clip_dur,
             "blur_bottom_ad": blur_ad,
+            "ig_recommendable": bool(score_meta.get("ig_recommendable", True)),
             "blur_boxes": ai_boxes or [],
             "scene_score": score_meta.get("score", 0.0),
             "reason": score_meta.get("reason", ""),

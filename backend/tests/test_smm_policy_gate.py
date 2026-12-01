@@ -348,3 +348,93 @@ def test_build_cinematic_filter_complex_copyright_shield_transforms_without_jump
     assert "crop=iw*0.94:ih*0.94" in vf
     assert "atempo=1.02" in af
     assert "concat=" not in vf
+
+
+def test_sanitize_caption_removes_engagement_bait_for_instagram_and_facebook():
+    raw = (
+        "🎬 <b>Sirli film</b>\n"
+        "🔑 Kino kodi: <b>#1042</b>\n"
+        "🔥 Bu sahna sizga ham yoqdimi? '+' qoldiring, davomini chiqaramiz!\n"
+        "🔥 2-qismi chiqsinmi? Izohga '+' qoldiring!"
+    )
+    tg = sanitize_caption_for_platform("telegram", raw)
+    assert "'+' qoldiring" in tg
+
+    ig = sanitize_caption_for_platform("instagram", raw)
+    assert "'+' qoldiring" not in ig
+    assert "#1042" in ig
+
+    fb = sanitize_caption_for_platform("facebook", raw)
+    assert "'+' qoldiring" not in fb
+
+
+def test_check_publish_gate_blocks_raw_scene_and_non_recommendable_on_instagram(tmp_path):
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"mp4-data")
+
+    ok_ig_rubric, _ = check_publish_gate("instagram", str(clip), "Kod #1042", duration_sec=45.0, clip_mode="tavsiya", ig_recommendable=True)
+    assert ok_ig_rubric is True
+
+    bad_ig_scene, err_scene = check_publish_gate("instagram", str(clip), "Kod #1042", duration_sec=28.0, clip_mode="scene", ig_recommendable=True)
+    assert bad_ig_scene is False
+    assert err_scene and "Instagram tavsiya qoidasi" in err_scene
+
+    bad_ig_rec, err_rec = check_publish_gate("instagram", str(clip), "Kod #1042", duration_sec=45.0, clip_mode="tavsiya", ig_recommendable=False)
+    assert bad_ig_rec is False
+    assert err_rec and "Instagram tavsiya qoidasi" in err_rec
+
+    ok_tg_scene, _ = check_publish_gate("telegram", str(clip), "Kod #1042", duration_sec=28.0, clip_mode="scene", ig_recommendable=False)
+    assert ok_tg_scene is True
+
+
+@pytest.mark.asyncio
+async def test_vision_prompt_and_parser_extract_ig_recommendable_flag():
+    from unittest.mock import patch
+    from scraper.smm_scene_scorer import check_frames_for_ads_or_nsfw, parse_scene_vision_response
+
+    parsed = parse_scene_vision_response(
+        '{"is_clean": true, "has_ad_banner": false, "is_nsfw_or_gore": false, "is_credits": false, "ig_recommendable": false, "reason": "Fistfight and smoking"}'
+    )
+    assert parsed["is_clean"] is True
+    assert parsed["ig_recommendable"] is False
+
+    captured = {}
+
+    async def fake_post(url, json=None, **kwargs):
+        captured["prompt"] = json["contents"][0]["parts"][0]["text"]
+        r = MagicMock(status_code=200)
+        r.json.return_value = {"candidates": [{"content": {"parts": [{"text": '{"is_clean": true, "ig_recommendable": false, "reason": "Alcohol/tobacco"}'}]}}]}
+        return r
+
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.post = AsyncMock(side_effect=fake_post)
+
+    with patch("scraper.smm_scene_scorer.httpx.AsyncClient", return_value=client):
+        res = await check_frames_for_ads_or_nsfw(["ZmFrZQ=="], api_key="test-key")
+
+    assert res["ig_recommendable"] is False
+    low = captured["prompt"].lower()
+    assert "suicide" in low and "shootings" in low and "alcohol" in low and "ig_recommendable" in low
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_blocks_raw_scene_on_instagram_but_allows_rubric(tmp_path):
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"mp4-bytes")
+
+    ig_pub = MagicMock()
+    ig_pub.publish = AsyncMock(return_value=PublishResult("instagram", True, post_id="ig1"))
+    tg_pub = MagicMock()
+    tg_pub.publish = AsyncMock(return_value=PublishResult("telegram", True, post_id="tg1"))
+
+    disp = MultiPlatformDispatcher(publishers={"instagram": ig_pub, "telegram": tg_pub})
+    res_scene = await disp.publish_all(str(clip), caption="Kod: #1042", movie_code="1042", platforms=["instagram", "telegram"], clip_mode="scene")
+    assert res_scene["instagram"].success is False
+    assert "Instagram tavsiya qoidasi" in (res_scene["instagram"].error or "")
+    ig_pub.publish.assert_not_awaited()
+    assert res_scene["telegram"].success is True
+
+    res_rubric = await disp.publish_all(str(clip), caption="Kod: #1042", movie_code="1042", platforms=["instagram"], clip_mode="bilasizmi")
+    assert res_rubric["instagram"].success is True
+    ig_pub.publish.assert_awaited_once()

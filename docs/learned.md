@@ -266,3 +266,7 @@
 ## 3-Way Poster Fan-Out & Background Luminance Contrast Guard
 - Concept: **Unified Upload Hub (`upload_poster_to_telegram` -> Channel + Media Topic + `9998` Archive) & Pixel Luminance Guard (`_ensure_readable_contrast`)** — Poster yaratilganda yagona markazdan ham privat kanalga, ham medianing o'z topikiga, ham umumiy `posterlar` (`9998`) topikiga tarqatish yangi va backfill yuklashlarda xatoni yo'qotadi; matnni joylashda esa chiziladigan hudud piksellari o'rtacha yorug'ligi (`bg_lum < 95`) tekshirilib qora siyoh qorong'u okean/kosmosga qo'shilib yo'qolib ketishidan himoya qilinadi.
 - Analogy: Chop etilgan afishani bir yo'la omborga, film zalining eshigiga va bosh ko'rgazma stendiga ilish — va qora devorga afisha yopishtirayotganda qora qalam o'rniga oq bo'yoq ishlatish.
+
+## Platform-Scoped Recommendation Tiering (`ig_recommendable` + `skipped` Status)
+- Concept: **Two-Tier Compliance (`Community Standards` vs Stricter `Recommendation Eligibility`) + Non-Alerting Platform Skip (`skipped`)** — Telegram va YouTube qoidalaridan o'tgan oddiy jang/otishma yoki ovozsiz `scene` klipi Instagram'ning *"Tavsiyalarga chiqish qoidalari"* (Engagement bait taqiqi, real qiymat qo'shish, zo'ravonlik/alkogol/tamaki cheklovi) dan yiqilib butun profil reachini yopib qo'ymasligi uchun aynan IG eshigida `skipped` holatiga olinadi.
+- Analogy: Umumiy bozorga (`Telegram`) kirishi mumkin bo'lgan mahsulotni qat'iy ko'rgazma vitrinasi (`Instagram Explore/Reels`) ga qo'ymaslik — lekin buning uchun do'kon egasiga har soatda soxta avariya signali chalmaslik.

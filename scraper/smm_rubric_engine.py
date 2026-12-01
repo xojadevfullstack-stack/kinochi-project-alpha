@@ -204,10 +204,10 @@ def render_rubric_reels_mp4(
     return output_path
 
 
-async def _verify_rubric_frame_safe(frame_bytes: Optional[bytes]) -> None:
-    """Block rubric generation when Vision positively detects NSFW/gore in a frame."""
+async def _verify_rubric_frame_safe(frame_bytes: Optional[bytes]) -> bool:
+    """Block rubric generation on NSFW/gore and return ig_recommendable flag."""
     if not frame_bytes:
-        return
+        return True
     import base64
     from scraper.smm_scene_scorer import check_frames_for_ads_or_nsfw
 
@@ -215,6 +215,7 @@ async def _verify_rubric_frame_safe(frame_bytes: Optional[bytes]) -> None:
     res = await check_frames_for_ads_or_nsfw([b64])
     if res.get("vision_used") and res.get("is_nsfw_or_gore"):
         raise RuntimeError(f"SMM Policy Gate: rubrika kadrida NSFW/qon aniqlandi ({res.get('reason') or ''})")
+    return bool(res.get("ig_recommendable", True))
 
 
 async def create_rubric_smm_clip(
@@ -227,8 +228,9 @@ async def create_rubric_smm_clip(
     sample_span_sec: Optional[float] = None,
 ) -> Dict[str, Any]:
     """End-to-end Render-safe Golden Standard rubric generator returning output path & hook."""
+    ig_recommendable = True
     if backdrop_bytes is not None:
-        await _verify_rubric_frame_safe(backdrop_bytes)
+        ig_recommendable = await _verify_rubric_frame_safe(backdrop_bytes)
     total_dur = probe_video_duration(video_path)
     script = await generate_rubric_script_uz(rubric, title, year, imdb_rating, description, genres)
     cta_lat = f"Filmni to'liq o'zbek tilida tomosha qilish uchun Telegram botimizga o'ting. Kod: {digits_to_uz_2plus2_spoken(movie_code)}."
@@ -259,7 +261,7 @@ async def create_rubric_smm_clip(
         if backdrop_bytes is None and windows:
             still_ts = windows[min(1, len(windows) - 1)][0] + 0.5
             backdrop_bytes = await asyncio.to_thread(extract_video_frame_bytes, video_path, still_ts)
-            await _verify_rubric_frame_safe(backdrop_bytes)
+            ig_recommendable = await _verify_rubric_frame_safe(backdrop_bytes)
 
         cov, hud, outro = os.path.join(td, "cov.jpg"), os.path.join(td, "hud.png"), os.path.join(td, "out.png")
         render_rubric_cover_png(rubric, title, year, imdb_rating, movie_code, script["headline"], poster_bytes, backdrop_bytes, cov, size=(w, h))
@@ -267,4 +269,4 @@ async def create_rubric_smm_clip(
         render_rubric_outro_png(rubric, title, year, imdb_rating, movie_code, outro, size=(w, h))
         await asyncio.to_thread(render_rubric_reels_mp4, video_path, windows, clauses, wav_p, cov, hud, outro, narration_end, output_path, low_ram=low_ram)
 
-    return {"output_path": output_path, "rubric": rubric, "hook_text": script["headline"], "duration_sec": round(voice_dur + 0.4, 2), "narration_end": round(narration_end, 2)}
+    return {"output_path": output_path, "rubric": rubric, "hook_text": script["headline"], "duration_sec": round(voice_dur + 0.4, 2), "narration_end": round(narration_end, 2), "ig_recommendable": ig_recommendable}

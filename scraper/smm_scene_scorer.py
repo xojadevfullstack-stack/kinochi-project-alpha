@@ -218,11 +218,13 @@ def parse_scene_vision_response(raw_text: str) -> Dict[str, Any]:
         unsafe_scene = has_ad or is_nsfw or is_credits
         # A corner source logo/watermark can be blurred out dynamically via blur_boxes without rejecting the scene
         is_clean = True if (not unsafe_scene and boxes) else bool(data.get("is_clean", not unsafe_scene))
+        ig_rec = bool(data.get("ig_recommendable", True)) and not is_nsfw and not has_ad
         return {
             "is_clean": is_clean,
             "has_ad_banner": has_ad,
             "is_nsfw_or_gore": is_nsfw,
             "is_credits": is_credits,
+            "ig_recommendable": ig_rec,
             "excitement_score": int(data.get("excitement_score", 5)),
             "cue_match": int(data.get("cue_match", 5)),
             "blur_boxes": boxes,
@@ -232,7 +234,7 @@ def parse_scene_vision_response(raw_text: str) -> Dict[str, Any]:
     except Exception:
         return {
             "is_clean": True, "has_ad_banner": False, "is_nsfw_or_gore": False,
-            "is_credits": False, "excitement_score": 5, "cue_match": 5, "blur_boxes": [],
+            "is_credits": False, "ig_recommendable": True, "excitement_score": 5, "cue_match": 5, "blur_boxes": [],
             "vision_used": False, "reason": "Fallback clean",
         }
 
@@ -315,7 +317,7 @@ async def check_frames_for_ads_or_nsfw(
     if not key or not frames_b64:
         return {
             "is_clean": True, "has_ad_banner": False, "is_nsfw_or_gore": False,
-            "is_credits": False, "excitement_score": 5, "cue_match": 5, "blur_boxes": [],
+            "is_credits": False, "ig_recommendable": True, "excitement_score": 5, "cue_match": 5, "blur_boxes": [],
             "vision_used": False, "reason": "Vision skipped",
         }
 
@@ -327,8 +329,9 @@ async def check_frames_for_ads_or_nsfw(
         "(e.g. Kinochilar, ASILMEDIA.NET, UZMOVI, ASLANBE STUDIO, @channel) or betting ad banners (Mostbet, 1xBet, Melbet, Pin-Up, Linebet). "
         "2) CONSISTENCY RULE: Whenever ANY watermark/logo/ad is visible in ANY corner (even small or faint), you MUST include its normalized [0.0-1.0] box in blur_boxes with generous padding; NEVER mention a watermark/logo in reason while returning blur_boxes: []. Return [] ONLY if all four corners are genuinely clean. "
         "3) Set is_clean=true ONLY if there is no NSFW/gore, no end credits, and no gambling ad banner (corner site watermarks can be blurred safely). Even in ANIME or animation, visible blood splatters, severed limbs, gore, brutal torture, or explicit nudity MUST set is_nsfw_or_gore=true and is_clean=false. Ignore dialogue subtitles and normal movie props.\n"
-        "4) Score excitement_score STRICTLY: 8-10 ONLY for gripping action, intense confrontation, shock reveal, or high emotion; 1-4 for calm walking, static dialogue, or slow buildup.\n"
-        'Return STRICT JSON: {"is_clean": bool, "has_ad_banner": bool, "is_nsfw_or_gore": bool, "is_credits": bool, "excitement_score": 1-10, "cue_match": 1-10, "blur_boxes": [{"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.1, "kind": "watermark"}], "reason": "short"}'
+        "4) For Instagram Recommendations, set ig_recommendable=false if frames depict suicide/self-harm/depression, fistfights/shootings/heavy violence, sexually provocative/revealing/sheer clothing, or alcohol/tobacco/vape/drugs/weapons.\n"
+        "5) Score excitement_score STRICTLY: 8-10 ONLY for gripping action, intense confrontation, shock reveal, or high emotion; 1-4 for calm walking, static dialogue, or slow buildup.\n"
+        'Return STRICT JSON: {"is_clean": bool, "has_ad_banner": bool, "is_nsfw_or_gore": bool, "is_credits": bool, "ig_recommendable": bool, "excitement_score": 1-10, "cue_match": 1-10, "blur_boxes": [{"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.1, "kind": "watermark"}], "reason": "short"}'
     )
     parts: List[Dict[str, Any]] = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": b}} for b in frames_b64[:2]]
     payload = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}}
@@ -425,6 +428,7 @@ async def select_best_scene_start(
                 "score": round(cand["score"] + int(v_res.get("excitement_score", 5)) * 12 + int(v_res.get("cue_match", 5)) * (16 if visual_cue else 0), 2),
                 "mean_volume_db": cand["mean_volume_db"],
                 "has_ad_banner": bool(v_res.get("has_ad_banner", False)),
+                "ig_recommendable": bool(v_res.get("ig_recommendable", True)),
                 "blur_boxes": list(merged_boxes[:4]),
                 "vision_used": bool(v_res.get("vision_used", False)),
                 "reason": v_res["reason"],

@@ -15,6 +15,10 @@ _BANNED_SPAM_TERMS = re.compile(
 )
 _HTML_TAG_RE = re.compile(r"</?(?:b|i|code|strong|em|a|u|s|pre)[^>]*>", re.IGNORECASE)
 _URL_RE = re.compile(r"https?://\S+|t\.me/\S+", re.IGNORECASE)
+_ENGAGEMENT_BAIT_LINE = re.compile(
+    r"(?:izohga|kommentga|comment).{0,30}['\"ʻ’]?\+['\"ʻ’]?|['\"ʻ’]\+['\"ʻ’]\s*qoldiring",
+    re.IGNORECASE,
+)
 
 _PLATFORM_MAX_BYTES = {
     "telegram": 50 * 1024 * 1024,
@@ -54,11 +58,13 @@ def is_media_smm_eligible(
 
 
 def sanitize_caption_for_platform(platform: str, caption: str) -> str:
-    """Clean HTML, gambling/piracy spam, and off-platform URLs per social platform policy."""
+    """Clean HTML, gambling/piracy spam, engagement bait, and off-platform URLs per social platform policy."""
     plat = (platform or "").strip().lower()
     text = _BANNED_SPAM_TERMS.sub("", caption or "")
     if plat != "telegram":
         text = _HTML_TAG_RE.sub("", text)
+        lines = [ln for ln in text.splitlines() if not _ENGAGEMENT_BAIT_LINE.search(ln)]
+        text = "\n".join(lines)
     if plat in {"tiktok", "instagram", "facebook"}:
         text = _URL_RE.sub("", text)
     elif plat == "youtube":
@@ -76,6 +82,8 @@ def check_publish_gate(
     file_size_bytes: Optional[int] = None,
     is_18_plus: bool = False,
     has_unblurred_ad: bool = False,
+    clip_mode: Optional[str] = None,
+    ig_recommendable: bool = True,
 ) -> Tuple[bool, Optional[str]]:
     """Validate technical and policy limits before dispatching a clip to a platform."""
     plat = (platform or "").strip().lower()
@@ -83,6 +91,11 @@ def check_publish_gate(
         return False, "18+ kontent ijtimoiy tarmoqlarda taqiqlangan"
     if has_unblurred_ad:
         return False, "Tozalanmagan qimor/reklama banneri aniqlandi"
+    if plat == "instagram":
+        if clip_mode and (clip_mode or "").strip().lower() == "scene":
+            return False, "Instagram tavsiya qoidasi: xom 'scene' o'rniga ovozli rubrika talab qilinadi"
+        if not ig_recommendable:
+            return False, "Instagram tavsiya qoidasi: zo'ravonlik/alkogol/tamaki/provokatsion kadr cheklandi"
 
     if duration_sec is not None and duration_sec > 0:
         min_s, max_s = _PLATFORM_DURATION_LIMITS.get(plat, (1.0, 300.0))

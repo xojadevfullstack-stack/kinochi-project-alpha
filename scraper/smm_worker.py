@@ -604,6 +604,15 @@ async def process_generating_job(
     job.duration_sec = float(meta.get("duration_sec") or job.duration_sec or cfg.clip_duration_sec or 28.0)
     job.hook_text = meta.get("hook_text") or getattr(job, "hook_text", None)
     job.clip_path = f"uploads/smm/clip_{job.id}.mp4"
+    if meta.get("ig_recommendable") is False:
+        pstat = dict(job.platforms_status or {})
+        if "instagram" in pstat and isinstance(pstat["instagram"], dict):
+            pstat["instagram"] = {
+                **pstat["instagram"],
+                "status": "skipped",
+                "error": "Instagram tavsiya qoidasi: zo'ravonlik/alkogol/tamaki/provokatsion kadr cheklandi",
+            }
+            job.platforms_status = pstat
 
     # Backup generated clip to Telegram Storage (prefer BOT_TOKEN since SMM userbot may be read-only member)
     if storage_chat_id and os.path.exists(out_file):
@@ -718,7 +727,7 @@ async def process_publish_job(
     status_map = dict(job.platforms_status or {})
     pending_platforms = [
         p for p in (cfg.enabled_platforms or [])
-        if status_map.get(p, {}).get("status") != "published"
+        if status_map.get(p, {}).get("status") not in ("published", "skipped")
     ]
     if pending_platforms:
         results = await dispatcher.publish_all(
@@ -726,10 +735,17 @@ async def process_publish_job(
             movie_code=display_code, platforms=pending_platforms, video_url=video_url,
             bot_username=bot_handle, hook_text=getattr(job, "hook_text", None) or "",
             duration_sec=getattr(job, "duration_sec", None),
+            clip_mode=getattr(job, "clip_mode", None),
         )
         for plat, res in results.items():
-            status_map[plat] = {"enabled": True, "status": "published" if res.success else "failed", "post_id": res.post_id, "error": res.error}
-            if not res.success:
+            is_policy_skip = (not res.success) and str(res.error or "").startswith("Instagram tavsiya qoidasi:")
+            status_map[plat] = {
+                "enabled": True,
+                "status": "published" if res.success else ("skipped" if is_policy_skip else "failed"),
+                "post_id": res.post_id,
+                "error": res.error,
+            }
+            if not res.success and not is_policy_skip:
                 await send_admin_alert(
                     f"pub_err:{plat}",
                     f"⚠️ <b>SMM Nashr Xatosi ({plat})</b>\n🎬 Job #{job.id} (#{display_code})\n❌ {res.error or 'Noma’lum xato'}\n\n<i>Token muddati tugagan bo‘lsa Render env dan yangilang.</i>",
