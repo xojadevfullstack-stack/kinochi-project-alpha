@@ -229,3 +229,43 @@ async def test_run_catalog_worker_tick_supports_anitoob_forward_only(monkeypatch
     assert res["source"] == "anitoob"
     assert mock_cls.call_args.kwargs["copy_only"] is True
 
+
+@pytest.mark.asyncio
+async def test_per_source_flood_skips_cooled_source_and_switches_quickly():
+    from scraper import catalog_worker
+
+    catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
+    # Suppose asilmedia hits 30-min donor bot flood while uzmovi & anitoob remain ready
+    res = {"processed": 1, "published": 0, "flood_wait": True, "flood_sleep_sec": 1800, "source": "asilmedia"}
+    sleep_sec = catalog_worker.next_tick_sleep_seconds(res, interval=300, retry_delay=60)
+    assert sleep_sec == 60
+
+    claimed_sources = []
+    async def _fake_claim(worker_id="render_forward", source=None):
+        claimed_sources.append(source)
+        return MagicMock(id=f"{source}_1", source=source) if source == "anitoob" else None
+
+    fake_qm = MagicMock(claim_next_async=AsyncMock(side_effect=_fake_claim))
+    item = await catalog_worker._claim_forward_item(fake_qm, prefer_idx=1)  # prefer_idx=1 is asilmedia
+    assert "asilmedia" not in claimed_sources
+    assert item is not None and item.source == "anitoob"
+    catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
+
+
+def test_all_sources_in_cooldown_sleeps_until_earliest_recovery():
+    import time
+    from scraper import catalog_worker
+
+    catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
+    now = time.monotonic()
+    for src in catalog_worker.FORWARD_ONLY_SOURCES:
+        catalog_worker._SOURCE_COOLDOWN_UNTIL[src] = now + 1200
+    sleep_sec = catalog_worker.next_tick_sleep_seconds(
+        {"processed": 1, "published": 0, "flood_wait": True, "flood_sleep_sec": 1200, "source": "asilmedia"},
+        interval=1800,
+        retry_delay=60,
+    )
+    assert sleep_sec >= 1100
+    assert catalog_worker.DEFAULT_CATALOG_INTERVAL_SEC == 300
+    catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
+

@@ -6,6 +6,7 @@ import inspect
 import logging
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -17,7 +18,9 @@ from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
 
 logger = logging.getLogger(__name__)
 FORWARD_ONLY_SOURCES: tuple[str, ...] = ("uzmovi", "asilmedia", "anitoob")
+DEFAULT_CATALOG_INTERVAL_SEC = 300
 TASHKENT_TZ = timezone(timedelta(hours=5))
+_SOURCE_COOLDOWN_UNTIL: dict[str, float] = {}
 _WORKER_STATE: dict[str, Any] = {
     "running": False,
     "started_at": None,
@@ -115,9 +118,13 @@ async def _refresh_forward_queues_if_empty(qm: QueueManager) -> int:
 
 
 async def _claim_forward_item(qm: QueueManager, worker_id: str = "render_forward", prefer_idx: int | None = None) -> Any:
-    """Claim one queued item strictly from FORWARD_ONLY_SOURCES (never kinochilar)."""
+    """Claim one queued item strictly from ready FORWARD_ONLY_SOURCES (skipping sources in flood cooldown)."""
+    now_mono = time.monotonic()
     offset = (datetime.now(TASHKENT_TZ).hour if prefer_idx is None else prefer_idx) % len(FORWARD_ONLY_SOURCES)
-    for src in FORWARD_ONLY_SOURCES[offset:] + FORWARD_ONLY_SOURCES[:offset]:
+    ordered = FORWARD_ONLY_SOURCES[offset:] + FORWARD_ONLY_SOURCES[:offset]
+    for src in ordered:
+        if _SOURCE_COOLDOWN_UNTIL.get(src, 0.0) > now_mono:
+            continue
         item = await qm.claim_next_async(worker_id=worker_id, source=src)
         if item is not None:
             return item
@@ -126,13 +133,23 @@ async def _claim_forward_item(qm: QueueManager, worker_id: str = "render_forward
 
 def next_tick_sleep_seconds(
     res: dict[str, Any],
-    interval: int = 3600,
+    interval: int = DEFAULT_CATALOG_INTERVAL_SEC,
     retry_delay: int = 60,
     consecutive_failures: int = 0,
 ) -> int:
-    """Back off cleanly on bot flood waits or failure streaks while retrying single misses quickly."""
+    """Cool down only the flood-limited donor source and switch immediately if another source is ready."""
     if res.get("flood_wait"):
-        return max(retry_delay, min(interval, int(res.get("flood_sleep_sec") or 1800)))
+        flood_sec = int(res.get("flood_sleep_sec") or 1800)
+        src = res.get("source")
+        if src and not res.get("global_flood"):
+            now_mono = time.monotonic()
+            _SOURCE_COOLDOWN_UNTIL[src] = max(_SOURCE_COOLDOWN_UNTIL.get(src, 0.0), now_mono + flood_sec)
+            ready = [s for s in FORWARD_ONLY_SOURCES if _SOURCE_COOLDOWN_UNTIL.get(s, 0.0) <= now_mono]
+            if ready:
+                return retry_delay
+            earliest = min(max(0.0, _SOURCE_COOLDOWN_UNTIL.get(s, now_mono) - now_mono) for s in FORWARD_ONLY_SOURCES)
+            return max(retry_delay, int(earliest))
+        return max(retry_delay, min(interval, flood_sec))
     if int(res.get("processed") or 0) == 1 and int(res.get("published") or 0) == 0:
         if consecutive_failures >= 4:
             return min(interval, retry_delay * 10)
@@ -171,6 +188,7 @@ async def _handle_unpublished_outcome(qm: Any, item: Any, exc_text: str = "") ->
             "processed": 1,
             "published": 0,
             "flood_wait": True,
+            "global_flood": ("wait of" in err_text.lower() or "floodwait" in err_text.lower()),
             "flood_sleep_sec": flood_sec,
             "source": getattr(item, "source", None),
             "item_id": str(getattr(item, "id", "")),
@@ -253,7 +271,7 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
 
 async def supervised_run_catalog_worker() -> None:
     """Long-running background supervisor for Render forward-only catalog growth."""
-    interval = max(120, int(os.getenv("CATALOG_WORKER_INTERVAL_SEC", "3600")))
+    interval = max(120, int(os.getenv("CATALOG_WORKER_INTERVAL_SEC", str(DEFAULT_CATALOG_INTERVAL_SEC))))
     retry_delay = max(15, int(os.getenv("CATALOG_RETRY_DELAY_SEC", "60")))
     default_delay = "50" if (os.getenv("RENDER_EXTERNAL_URL") or os.getenv("RENDER")) else "0"
     startup_delay = max(0, int(os.getenv("CATALOG_STARTUP_DELAY_SEC", default_delay)))
