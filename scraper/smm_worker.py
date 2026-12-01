@@ -25,6 +25,7 @@ from scraper.smm_publishers.telegram_pub import (
     build_movie_caption,
     send_admin_alert,
     send_admin_smm_preview,
+    send_smm_topic_clip,
 )
 from scraper.smm_rubric_engine import create_rubric_smm_clip
 from scraper.smm_rubric_planner import RUBRIC_MODES, pick_rubric_media, select_daily_slot_mode
@@ -444,13 +445,26 @@ async def _ensure_localized_poster_url(
 async def _resolve_media_poster_url(db: AsyncSession, job: SmmClipJobModel) -> Optional[str]:
     """Fetch (and localize if needed) poster_url for movie or parent series of an episode job."""
     if job.media_type == "episode":
+        from sqlalchemy.orm import selectinload
+
         ep_filter = EpisodeModel.id == job.media_id if job.media_id else or_(EpisodeModel.short_code == job.movie_code, EpisodeModel.code == job.movie_code)
         ep = (await db.execute(select(EpisodeModel).where(ep_filter))).scalars().first()
         if not ep:
             return None
         season = (await db.execute(select(SeasonModel).where(SeasonModel.id == ep.season_id))).scalar_one_or_none()
-        series = (await db.execute(select(SeriesModel).where(SeriesModel.id == season.series_id))).scalar_one_or_none() if season else None
-        return await _ensure_localized_poster_url(db, series, content_type="tv")
+        series = (
+            (await db.execute(select(SeriesModel).options(selectinload(SeriesModel.source)).where(SeriesModel.id == season.series_id))).scalar_one_or_none()
+            if season
+            else None
+        )
+        src = getattr(series, "source", None) if series else None
+        return await _ensure_localized_poster_url(
+            db,
+            series,
+            content_type="tv",
+            topic_chat_id=getattr(src, "chat_id", None) if src else None,
+            topic_id=getattr(src, "topic_id", None) if src else None,
+        )
     m_filter = MovieModel.id == job.media_id if job.media_id else or_(MovieModel.short_code == job.movie_code, MovieModel.code == job.movie_code)
     movie = (await db.execute(select(MovieModel).where(m_filter))).scalars().first()
     if not movie:
@@ -644,6 +658,18 @@ async def process_generating_job(
         )
     except Exception as exc:
         logger.warning("SMM admin Telegram preview skipped for job #%s: %s", job.id, exc)
+    try:
+        await send_smm_topic_clip(
+            job_id=job.id,
+            title=job.title,
+            movie_code=display_code,
+            video_path=out_file,
+            caption=job.caption or "",
+            start_sec=job.start_sec,
+            clip_mode=getattr(job, "clip_mode", "scene") or "scene",
+        )
+    except Exception as exc:
+        logger.warning("SMM topic clip delivery skipped for job #%s: %s", job.id, exc)
     return job
 
 

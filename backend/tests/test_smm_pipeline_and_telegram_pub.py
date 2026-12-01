@@ -567,6 +567,60 @@ async def test_create_smart_smm_clip_uses_fast_cover_and_passes_uzbek_ass_subtit
     assert "QO'YIB YUBOR" in seen["ass_text"].upper()
 
 
+@pytest.mark.asyncio
+async def test_post_telegram_video_supports_message_thread_id_and_topic_sender(tmp_path, monkeypatch):
+    from scraper.smm_publishers.telegram_pub import _post_telegram_video, send_smm_topic_clip
+
+    clip = tmp_path / "topic_clip.mp4"
+    clip.write_bytes(b"mp4bytes")
+    posted = []
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"ok": True, "result": {"message_id": 888}}
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, data=None, files=None):
+            posted.append({"url": url, "data": dict(data or {})})
+            return FakeResp()
+
+    with patch("scraper.smm_publishers.telegram_pub.httpx.AsyncClient", return_value=FakeClient()):
+        ok, mid, err = await _post_telegram_video(
+            bot_token="123:ABC",
+            chat_id="-100123456",
+            video_path=str(clip),
+            caption="Salom",
+            message_thread_id=10000,
+        )
+        assert ok is True and mid == "888" and err is None
+        assert posted[-1]["data"].get("message_thread_id") == "10000"
+
+        monkeypatch.setenv("BOT_TOKEN", "123:ABC")
+        monkeypatch.setenv("AUTO_TOPIC_CHAT_ID", "-100999888")
+        monkeypatch.setenv("SMM_CLIPS_TOPIC_ID", "10000")
+        sent = await send_smm_topic_clip(
+            job_id=42,
+            title="Mashaqqatlar sari",
+            movie_code="1213",
+            video_path=str(clip),
+            caption="Kino kodi #1213",
+            start_sec=2885.0,
+            clip_mode="scene",
+        )
+        assert sent is True
+        assert posted[-1]["data"]["chat_id"] == "-100999888"
+        assert posted[-1]["data"]["message_thread_id"] == "10000"
+        assert "#1213" in posted[-1]["data"]["caption"]
+
+
 
 
 

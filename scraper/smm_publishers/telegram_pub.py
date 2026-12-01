@@ -76,6 +76,7 @@ async def _post_telegram_video(
     video_path: str,
     caption: str,
     reply_markup: Optional[dict[str, Any]] = None,
+    message_thread_id: Optional[int] = None,
 ) -> Tuple[bool, Optional[str], Optional[str]]:
     """Upload MP4 clip via Telegram Bot API sendVideo using multipart form."""
     if not bot_token or not chat_id:
@@ -89,6 +90,8 @@ async def _post_telegram_video(
         "caption": caption[:1024],
         "parse_mode": "HTML",
     }
+    if message_thread_id is not None and int(message_thread_id) > 0:
+        data["message_thread_id"] = str(int(message_thread_id))
     if reply_markup is not None:
         data["reply_markup"] = json.dumps(reply_markup)
 
@@ -169,6 +172,43 @@ async def send_admin_smm_preview(
         )
         any_sent = any_sent or ok
     return any_sent
+
+
+async def send_smm_topic_clip(
+    job_id: int,
+    title: str,
+    movie_code: str,
+    video_path: str,
+    caption: str,
+    start_sec: float = 0.0,
+    clip_mode: str = "scene",
+    topic_chat_id: Optional[str | int] = None,
+    topic_id: Optional[int] = None,
+    bot_token: Optional[str] = None,
+) -> bool:
+    """Archive/mirror generated clip to the 'smm cliplar' forum topic in the source supergroup."""
+    token = (bot_token if bot_token is not None else os.getenv("BOT_TOKEN", "")).strip()
+    chat = str(topic_chat_id if topic_chat_id is not None else os.getenv("AUTO_TOPIC_CHAT_ID", "")).strip()
+    if topic_id is not None:
+        tid = int(topic_id)
+    else:
+        raw_tid = os.getenv("SMM_CLIPS_TOPIC_ID", "10000").strip() or "10000"
+        tid = int(raw_tid) if raw_tid.lstrip("-").isdigit() else 10000
+    if not token or not chat or tid <= 0 or not os.path.exists(video_path):
+        return False
+
+    safe_title = html.escape(title or "Kino")
+    safe_mode = html.escape((clip_mode or "scene").strip())
+    header = f"🎬 <b>Yangi SMM Klipp (#{job_id})</b> | <code>{safe_mode}</code>\n📌 <b>{safe_title}</b> | Kod: <b>#{movie_code}</b> | ⏱ {int(start_sec)}s\n\n"
+    full_caption = f"{header}{caption or ''}".strip()
+    ok, _, _ = await _post_telegram_video(
+        bot_token=token,
+        chat_id=chat,
+        video_path=video_path,
+        caption=full_caption,
+        message_thread_id=tid,
+    )
+    return ok
 
 
 logger_tg = None

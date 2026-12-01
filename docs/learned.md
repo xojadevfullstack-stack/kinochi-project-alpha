@@ -258,3 +258,7 @@
 ## Dialogue-Dense Silence Snapping & Zoom-Framed ASS Subtitles
 - Concept: **Silence-Penalized Scene Scoring + `silence_end` Snapping + Audio-Synced Uzbek ASS (`0.12s` Frame-0 Cover)** — Faqat `volumedetect` o'rtacha ovoziga qarash uzun jim yurish sahnalarini o'tkazib yuboradi va gapni o'rtasidan kesadi; `silencedetect` bilan jimjitlik ulushini jarimalash, boshlanishni `silence_end` ga surish, kadrni vertikal `1.22:1` zoom-crop qilish, `0.12s` (3 kadr) muqova va pastki qismga ovozga mos o'zbekcha ASS subtitr chiqarish 0-soniyadan tomoshabinni ushlab qoladi.
 - Analogy: Podkast yoki film parchasini qirqqanda jim pauza yoki so'z o'rtasidan boshlamasdan, aynan gap boshlangan soniyadan zoom bilan yaqinlashtirib tagiga sinxron yozuv tushirish.
+
+## Fail-Open Forum Thread Mirroring
+- Concept: **Bot API `message_thread_id` Topic Routing + Fail-Open Guard (`send_smm_topic_clip`)** — Forum superguruh ichidagi aniq mavzuga (`smm cliplar`, `topic_id=10000`) klipni asosiy SMM userbot sessiyasiga tayanmasdan `BOT_TOKEN` orqali yuborish va istisnolarni alohida ushlash asosiy nashr navbati to'xtab qolishining oldini oladi.
+- Analogy: Gazeta nashriyotidan tayyor son chiqishi bilan nusxasini maxsus arxiv javoniga alohida kuryer orqali yuborish — agar javon qulf bo'lib qolsa ham, asosiy gazeta sotuvi to'xtab qolmaydi.

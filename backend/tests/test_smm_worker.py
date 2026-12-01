@@ -940,5 +940,78 @@ async def test_run_smm_worker_tick_generates_prime_rubric_even_when_scene_buffer
     await db_session.commit()
 
 
+@pytest.mark.asyncio
+async def test_process_generating_job_sends_clip_to_smm_topic_fail_open(db_session, tmp_path):
+    import os
+    from sqlalchemy import delete
+    from scraper.smm_worker import process_generating_job
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+
+    movie = MovieModel(
+        title="Topic Test Film",
+        code="TPC1",
+        short_code="9701",
+        release_year=2025,
+        imdb_rating=8.1,
+        tmdb_id=9900701,
+        genres="Triller",
+        publish_status="published",
+    )
+    db_session.add(movie)
+    await db_session.flush()
+    db_session.add(MovieTranslationModel(movie_id=movie.id, language="O'zbekcha", storage_channel_message_id=901))
+    cfg = SmmSettingsModel(
+        id=1,
+        mode="FULL_AUTO",
+        daily_limit=3,
+        schedule_hours=["11:00", "16:00", "21:00"],
+        clip_duration_sec=20,
+    )
+    await db_session.merge(cfg)
+    job = SmmClipJobModel(movie_code="9701", title="Topic Test Film", media_id=movie.id, media_type="movie", clip_mode="scene", status="generating")
+    db_session.add(job)
+    await db_session.commit()
+
+    async def _fake_smart(**kwargs):
+        os.makedirs(os.path.dirname(os.path.abspath(kwargs["output_path"])), exist_ok=True)
+        with open(kwargs["output_path"], "wb") as f:
+            f.write(b"video")
+        return {"start_sec": 120.0, "duration_sec": 20.0, "hook_text": "Dahshatli voqea!"}
+
+    tg = MagicMock()
+    tg.get_messages = AsyncMock(return_value=MagicMock(media=True))
+    topic_calls = []
+
+    async def _fake_topic(**kwargs):
+        topic_calls.append(kwargs)
+        raise RuntimeError("telegram topic timeout")
+
+    try:
+        with (
+            patch("scraper.smm_worker.create_smart_smm_clip", side_effect=_fake_smart),
+            patch("scraper.smm_worker._post_telegram_video", new=AsyncMock(return_value=(True, "501", None))),
+            patch("scraper.smm_worker.send_admin_smm_preview", new=AsyncMock(return_value=True)),
+            patch("scraper.smm_worker.send_smm_topic_clip", side_effect=_fake_topic),
+        ):
+            updated = await process_generating_job(db_session, job, cfg, tg_client=tg, storage_chat_id=-100999)
+    finally:
+        clip_artifact = os.path.abspath(f"uploads/smm/clip_{job.id}.mp4")
+        if os.path.exists(clip_artifact):
+            os.remove(clip_artifact)
+
+    assert updated.status == "scheduled"
+    assert len(topic_calls) == 1
+    assert topic_calls[0]["movie_code"] == "9701"
+    assert topic_calls[0]["clip_mode"] == "scene"
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+    await db_session.commit()
+
+
 
 
