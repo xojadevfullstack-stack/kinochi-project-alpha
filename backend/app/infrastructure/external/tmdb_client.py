@@ -4,9 +4,11 @@ Fetches movie and TV series metadata, credits, posters, trailers, translations, 
 Includes conservative token-bucket rate limiter, 429 Retry-After handling, and response caching.
 """
 import os
+import re
 import time
 import asyncio
 import logging
+import urllib.parse
 from typing import Any
 import httpx
 from app.core.config import settings
@@ -18,6 +20,55 @@ logger = logging.getLogger(__name__)
 
 TMDB_BASE_URL = "https://api.themoviedb.org/3"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
+
+_YT_BLOCKED_WORDS = ("recap", "explained", "reaction", "gameplay", "amv", "full movie", "full episode", "1 hour", "hours")
+_YT_TRAILER_WORDS = ("trailer", "teaser", "трейлер", "тизер", "treyler", "pv")
+
+
+async def search_youtube_trailer(
+    title: str,
+    year: int | None = None,
+    orig_title: str | None = None,
+    alt_title: str | None = None,
+) -> str | None:
+    """Fallback YouTube trailer lookup when TMDb /videos has no trailer for anime/regional TV."""
+    query_name = (title or orig_title or alt_title or "").strip()
+    if not query_name or len(query_name) < 2:
+        return None
+    q = f"{query_name} {year} official trailer" if year else f"{query_name} official trailer"
+    ref_tokens = {
+        w.lower()
+        for src in (title, orig_title, alt_title)
+        if src
+        for w in re.findall(r"[A-Za-z0-9']{3,}", src)
+        if w.lower() not in {"the", "and", "with", "for", "from", "who"}
+    }
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            resp = await client.get(
+                f"https://www.youtube.com/results?search_query={urllib.parse.quote(q)}",
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+            )
+            if resp.status_code != 200:
+                return None
+    except Exception as exc:
+        logger.debug("YouTube trailer fallback HTTP error: %s", exc)
+        return None
+
+    matches = re.findall(
+        r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})".*?"title":\{"runs":\[\{"text":"([^"]+)"',
+        resp.text,
+    )
+    for vid, vtitle in matches[:12]:
+        low = vtitle.lower()
+        if any(b in low for b in _YT_BLOCKED_WORDS):
+            continue
+        if not any(t in low for t in _YT_TRAILER_WORDS):
+            continue
+        if ref_tokens and not any(tok in low for tok in ref_tokens):
+            continue
+        return f"https://www.youtube.com/watch?v={vid}"
+    return None
 
 
 class TMDbRateLimiter:
@@ -368,7 +419,7 @@ class TMDbClient:
             f"{endpoint_type}/{tmdb_id}",
             params={
                 "append_to_response": "videos,credits,translations,external_ids",
-                "include_video_language": "en,ru,ja,null",
+                "include_video_language": "en,ru,ja,ko,tr,zh,es,fr,de,uz,null",
                 "language": "ru-RU",
             },
         )
@@ -486,6 +537,14 @@ class TMDbClient:
                 title_uz = cand_title
         if not title_en and orig_title and all(ord(ch) < 128 for ch in orig_title):
             title_en = orig_title
+
+        if not trailer_url:
+            trailer_url = await search_youtube_trailer(
+                title=title_en or orig_title or title or "",
+                year=year,
+                orig_title=orig_title,
+                alt_title=title_ru or title,
+            )
 
         # External IDs extraction
         ext_ids = data.get("external_ids") or {}

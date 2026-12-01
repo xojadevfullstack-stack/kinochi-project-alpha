@@ -602,9 +602,20 @@ async def autofix_item_from_tmdb(
             fixed_fields.append("Janrlar")
 
         # 4. Trailer
-        if (not movie.trailer_url or not movie.trailer_url.strip()) and details.get("trailer_url"):
-            movie.trailer_url = details["trailer_url"]
-            fixed_fields.append("Treyler")
+        if not movie.trailer_url or not movie.trailer_url.strip():
+            cand_trailer = details.get("trailer_url")
+            if not cand_trailer:
+                from app.infrastructure.external.tmdb_client import search_youtube_trailer
+
+                cand_trailer = await search_youtube_trailer(
+                    title=details.get("title_en") or movie.title,
+                    year=movie.release_year,
+                    orig_title=details.get("original_title"),
+                    alt_title=movie.title,
+                )
+            if cand_trailer:
+                movie.trailer_url = cand_trailer
+                fixed_fields.append("Treyler")
 
         # 5. Release year
         if (not movie.release_year or movie.release_year == 0) and details.get("release_year"):
@@ -681,9 +692,20 @@ async def autofix_item_from_tmdb(
             fixed_fields.append("Tasnif (O'zbekcha)")
 
         # 3. Trailer
-        if (not series.trailer_url or not series.trailer_url.strip()) and details.get("trailer_url"):
-            series.trailer_url = details["trailer_url"]
-            fixed_fields.append("Treyler")
+        if not series.trailer_url or not series.trailer_url.strip():
+            cand_trailer = details.get("trailer_url")
+            if not cand_trailer:
+                from app.infrastructure.external.tmdb_client import search_youtube_trailer
+
+                cand_trailer = await search_youtube_trailer(
+                    title=details.get("title_en") or series.title,
+                    year=series.release_year,
+                    orig_title=details.get("original_title"),
+                    alt_title=series.title,
+                )
+            if cand_trailer:
+                series.trailer_url = cand_trailer
+                fixed_fields.append("Treyler")
 
         # 4. Release year
         if (not series.release_year or series.release_year == 0) and details.get("release_year"):

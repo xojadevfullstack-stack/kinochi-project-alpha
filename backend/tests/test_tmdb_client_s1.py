@@ -1,6 +1,6 @@
 import pytest
 import asyncio
-from unittest.mock import patch, MagicMock
+from unittest.mock import AsyncMock, patch, MagicMock
 from app.infrastructure.external.tmdb_client import TMDbClient, TMDbRateLimiter
 
 
@@ -142,3 +142,52 @@ async def test_retry_on_429():
                 data = await client.list_popular("movie", page=1)
                 assert len(data["results"]) == 1
                 assert data["results"][0]["title"] == "Test"
+
+
+@pytest.mark.asyncio
+async def test_search_youtube_trailer_filters_recaps_and_picks_official_trailer():
+    from app.infrastructure.external.tmdb_client import search_youtube_trailer
+
+    html = (
+        '<script>var ytInitialData = {"contents":['
+        '"videoRenderer":{"videoId":"RECAP123456","title":{"runs":[{"text":"Full 32H Demon King Manhwa Recap"}]}},'
+        '"videoRenderer":{"videoId":"927nleP1iSQ","title":{"runs":[{"text":"Demon King Official Trailer"}]}}'
+        ']};</script>'
+    )
+    mock_resp = MagicMock(status_code=200, text=html)
+    with patch("httpx.AsyncClient.get", return_value=mock_resp):
+        url = await search_youtube_trailer("The Demon King Who Lost His Job", year=2025)
+
+    assert url == "https://www.youtube.com/watch?v=927nleP1iSQ"
+
+
+@pytest.mark.asyncio
+async def test_get_details_uses_youtube_trailer_fallback_when_tmdb_videos_empty():
+    client = TMDbClient(api_key="mock_key")
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "id": 283322,
+        "name": "The Demon King Who Lost His Job",
+        "original_name": "失业魔王",
+        "first_air_date": "2025-01-01",
+        "overview": "A demon king loses his job.",
+        "vote_average": 9.0,
+        "genres": [],
+        "videos": {"results": []},
+        "credits": {"crew": [], "cast": []},
+        "translations": {"translations": [{"iso_639_1": "en", "data": {"name": "The Demon King Who Lost His Job"}}]},
+        "external_ids": {},
+    }
+
+    with (
+        patch("httpx.AsyncClient.get", return_value=mock_resp),
+        patch("app.infrastructure.external.tmdb_client.get_cache", return_value=None),
+        patch("app.infrastructure.external.tmdb_client.set_cache", return_value=True),
+        patch("app.infrastructure.external.tmdb_client.search_youtube_trailer", new=AsyncMock(return_value="https://www.youtube.com/watch?v=927nleP1iSQ")) as mock_yt,
+    ):
+        details = await client.get_details(283322, content_type="tv")
+
+    assert details is not None
+    assert details["trailer_url"] == "https://www.youtube.com/watch?v=927nleP1iSQ"
+    mock_yt.assert_awaited_once()
