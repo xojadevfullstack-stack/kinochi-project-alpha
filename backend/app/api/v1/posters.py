@@ -158,6 +158,7 @@ async def run_poster_localization_task(
                 code=code,
                 topic_chat_id=topic_chat_id,
                 topic_id=topic_id,
+                original_title=getattr(obj, "original_title", None),
             )
             if new_url and new_url != obj.poster_url:
                 obj.poster_url = new_url
@@ -310,6 +311,7 @@ async def backfill_one_unlocalized_poster(
             code=code,
             topic_chat_id=topic_chat_id,
             topic_id=topic_id,
+            original_title=getattr(obj, "original_title", None),
         )
         if new_url and new_url != obj.poster_url:
             obj.poster_url = new_url

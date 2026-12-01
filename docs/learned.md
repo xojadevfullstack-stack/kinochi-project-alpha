@@ -234,3 +234,7 @@
 ## Sequential Low-RAM Concat & Subject Focus Reframing
 - Concept: **Per-Shot Isolated Cut + `concat -c copy` + Subject Centering (`compute_subject_focus_x`)** — 512MB Render tugunida 12 ta kirishni birdan `xfade` qilish OOM beradi; har kadrni alohida `-threads 1` bilan kesishdan oldin yuz/kontrast markazini (`0.25..0.75`) aniqlab, so'ngra qayta kodlamasdan ulash (`-c copy`) xotirani keskin kamaytiradi va bosh/yuz chetidan kesilishini yo'qotadi.
 - Analogy: 12 ta og'ir stendni bitta tor stolga birdan qo'yib stoli sindirmasdan, har birini alohida suratini to'g'rilab tayyorlab, oxirida bitta yengil albomga ketma-ket tikib qo'yish.
+
+## Lab Multi-Channel Thick-Stem Inpainting + Reverse-Parenthetical Uzbek Selection
+- Concept: **3-Channel LAB TopHat/BlackHat + Contour Hole Fill (`RETR_CCOMP`) & Score-Driven Parenthetical Choice (`_clean_poster_display_title`)** — `21px` kulrang morfologiya rangli/qalin (`>21px`) harf ichini teshik qoldiradi; `43px` LAB kanalida kontur teshiklarini to'ldirish qalin harflarni toza tozalaydi, va ikki tilli qavsli sarlavhalarda tashqi matnni so'zsiz olish o'rniga o'zbekcha belgilarga ko'ra baholash inglizcha qismini chiqarib yuborishni to'xtatadi.
+- Analogy: Qalin rangli shtrixni o'chirganda faqat chetini emas, o'rtasidagi bo'yoqni ham birga artish va `"A Silent Voice (Ovoz shakli)"` yorlig'idan qaysi tarafda o'zbekcha so'z turganini o'lchab to'g'ri tomonni tanlash.

@@ -1162,6 +1162,33 @@ async def test_emblem_inner_skips_textless_swap_to_preserve_emblem(monkeypatch):
     assert textless_called == [], "emblem_inner must keep original poster emblem instead of fetching textless"
 
 
+def test_clean_poster_display_title_picks_uzbek_parenthetical_when_outer_is_english():
+    from app.infrastructure.external.poster_localizer import _clean_poster_display_title
+
+    assert _clean_poster_display_title("A Silent Voice (Ovoz shakli)", original_title="映画 聲の形") == "Ovoz shakli"
+    assert _clean_poster_display_title("Yakkaxon daraja oshirish (Solo Leveling)") == "Yakkaxon daraja oshirish"
+    assert _clean_poster_display_title("Iblislar qotili (Demon Slayer)") == "Iblislar qotili"
+
+
+def test_inpaint_boxes_removes_thick_colored_letters_without_hollow_blob():
+    from PIL import ImageDraw
+
+    from app.infrastructure.external.poster_localizer import _inpaint_boxes
+
+    img = Image.new("RGB", (400, 300), (225, 215, 200))
+    draw = ImageDraw.Draw(img)
+    # Draw thick 34px magenta block stem simulating 'U' in AURA
+    draw.rectangle([150, 70, 184, 170], fill=(230, 30, 100))
+    draw.rectangle([216, 70, 250, 170], fill=(230, 30, 100))
+    draw.rectangle([150, 140, 250, 170], fill=(230, 30, 100))
+    cleaned = _inpaint_boxes(img, [[200, 320, 620, 680]])
+    arr = np.asarray(cleaned)
+    center_px = arr[155, 200]
+    # Thick magenta bar must be erased cleanly back near sky color (not pink)
+    assert int(center_px[0]) - int(center_px[1]) < 35
+
+
+
 
 
 

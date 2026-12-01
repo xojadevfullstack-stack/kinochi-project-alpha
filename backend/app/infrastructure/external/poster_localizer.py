@@ -207,7 +207,7 @@ async def analyze_poster_style(image_bytes: bytes, title: str) -> dict[str, Any]
         'accent_color (hex color ONLY for a contrasting trailing number/word like red "8" in Siccin 8, or null), '
         'rim_color (hex ONLY if letters have a separate contrasting outer outline/stroke like pale yellow "#EAE068" outline around black letters, gold "#D8AC4A" on purple, or dark "#1C2430" around silver; MUST be null when letters have no separate colored border), '
         "needs_backdrop (false if background behind title is clean/dark/uniform, true only if busy/low-contrast), "
-        "title_box ([ymin, xmin, ymax, xmax] normalized 0-1000 enclosing ALL main title lines AND any stacked Japanese/English title/subtitle logos together as one tight bounding box, or null if has_visible_title=false), "
+        "title_box ([ymin, xmin, ymax, xmax] normalized 0-1000 enclosing ALL main title words including any colored/contrasting middle letters, solid subtitle banners, and small sublines like 'THE MOVIE' or 'PART 1', or null if has_visible_title=false), "
         "extra_boxes (array of [ymin, xmin, ymax, xmax] normalized 0-1000 for ALL remaining top/bottom taglines, director credits, foreign kanjis or rating badges to erase; [] if textless), "
         "style_brief (concise 1-2 sentence description of exact typography, spacing, colors, texture), "
         'title_motifs (concise description of iconic decorative emblems/motifs integrated into/next to the title; "" if none), '
@@ -450,45 +450,57 @@ async def edit_poster_with_cloudflare(
 
 
 def _inpaint_boxes(rgb_img: Image.Image, boxes: list[list[int]]) -> Image.Image:
-    """Erase foreign text boxes using stroke-aware morphological masking to prevent hourglass X-smears."""
+    """Erase foreign text boxes using multi-channel Lab morphology + interior hole fill for thick/colored letters."""
     valid = [b for b in boxes if isinstance(b, list) and len(b) == 4]
     if not valid:
         return rgb_img
     w, h = rgb_img.size
     bgr = cv2.cvtColor(np.array(rgb_img), cv2.COLOR_RGB2BGR)
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
     mask = np.zeros((h, w), dtype=np.uint8)
-    stroke_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (21, 21))
+    stroke_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (43, 43))
     close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
     dilate_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
 
     for box in valid:
         ymin, xmin, ymax, xmax = [max(0, min(1000, int(v))) for v in box]
-        y1 = max(0, int(ymin * h / 1000) - 8)
-        y2 = min(h, int(ymax * h / 1000) + 8)
-        x1 = max(0, int(xmin * w / 1000) - 16)
-        x2 = min(w, int(xmax * w / 1000) + 16)
+        y1 = max(0, int(ymin * h / 1000) - 4)
+        y2 = min(h, int(ymax * h / 1000) + 4)
+        x1 = max(0, int(xmin * w / 1000) - 6)
+        x2 = min(w, int(xmax * w / 1000) + 6)
         if y2 <= y1 + 4 or x2 <= x1 + 4:
             continue
-        if (y2 - y1) < 42:
-            # Thin single-line taglines/credits can be cleanly masked directly
+        if (y2 - y1) < 38:
             mask[y1:y2, x1:x2] = 255
             continue
-        roi_g = gray[y1:y2, x1:x2]
-        tophat = cv2.morphologyEx(roi_g, cv2.MORPH_TOPHAT, stroke_kernel)
-        blackhat = cv2.morphologyEx(roi_g, cv2.MORPH_BLACKHAT, stroke_kernel)
-        edges = cv2.Canny(roi_g, 45, 130)
-        stroke = ((tophat > 24) | (blackhat > 24) | (edges > 0)).astype(np.uint8) * 255
+        roi_lab = lab[y1:y2, x1:x2]
+        roi_l = roi_lab[:, :, 0]
+        # Combine L, a, b morphology so colored glyphs (pink/magenta U in AURA, cyan glow) are fully caught
+        th_max = np.zeros_like(roi_l)
+        bh_max = np.zeros_like(roi_l)
+        for ch_idx in range(3):
+            ch = roi_lab[:, :, ch_idx]
+            th_max = np.maximum(th_max, cv2.morphologyEx(ch, cv2.MORPH_TOPHAT, stroke_kernel))
+            bh_max = np.maximum(bh_max, cv2.morphologyEx(ch, cv2.MORPH_BLACKHAT, stroke_kernel))
+        edges = cv2.Canny(roi_l, 50, 140)
+        stroke = ((th_max > 25) | (bh_max > 25) | (edges > 0)).astype(np.uint8) * 255
         stroke = cv2.morphologyEx(stroke, cv2.MORPH_CLOSE, close_kernel)
+        # Fill closed letter interiors (prevents white/pink hollow blobs inside wide stems like THE RUNNER / AURA)
+        roi_area = max(1, (y2 - y1) * (x2 - x1))
+        contours, _ = cv2.findContours(stroke, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        for cnt in contours:
+            area = cv2.contourArea(cnt)
+            if 12 <= area <= roi_area * 0.28:
+                cv2.drawContours(stroke, [cnt], -1, 255, thickness=-1)
         stroke = cv2.dilate(stroke, dilate_kernel)
         mask[y1:y2, x1:x2] = np.maximum(mask[y1:y2, x1:x2], stroke)
 
     if not np.any(mask):
         return rgb_img
-    cleaned = cv2.inpaint(bgr, mask, 5, cv2.INPAINT_TELEA)
-    blurred = cv2.GaussianBlur(cleaned, (7, 7), 0)
-    alpha = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (5, 5), 0)[..., None]
-    blended = np.clip(cleaned.astype(np.float32) * (1.0 - alpha * 0.25) + blurred.astype(np.float32) * (alpha * 0.25), 0, 255).astype(np.uint8)
+    cleaned = cv2.inpaint(bgr, mask, 7, cv2.INPAINT_TELEA)
+    blurred = cv2.GaussianBlur(cleaned, (5, 5), 0)
+    alpha = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (3, 3), 0)[..., None]
+    blended = np.clip(cleaned.astype(np.float32) * (1.0 - alpha * 0.12) + blurred.astype(np.float32) * (alpha * 0.12), 0, 255).astype(np.uint8)
     return Image.fromarray(cv2.cvtColor(blended, cv2.COLOR_BGR2RGB))
 
 
@@ -505,13 +517,58 @@ def _sanitize_font_text(text: str) -> str:
     return re.sub(r"[\u02bb\u02bc\u2018\u2019`´]", "'", text)
 
 
-def _clean_poster_display_title(title: str) -> str:
-    """Strip parenthetical foreign aliases/years like '(Solo Leveling)' before rendering poster typography."""
+_UZBEK_MARKERS_RE = re.compile(
+    r"(\bva\b|o'|g'|shakli|jangi|qotili|hikoyasi|sarguzasht|mahbusi|jamiyati|tuhfasi|mamlakati|"
+    r"qasosi|intihosi|daraja|oshirish|mashaqqat|taxtlar|yigitlar|yaltiroq|xizmati|ning\b|lari\b|lar\b)",
+    re.IGNORECASE,
+)
+_ENGLISH_STOP_RE = re.compile(
+    r"(\bthe\b|\ban?\b|\bof\b|\bin\b|\bto\b|\bfor\b|\bwith\b|\band\b|\bwhat's\b|\bit's\b|"
+    r"\bsilent\b|\bvoice\b|\brunner\b|\binside\b|\bmovie\b|\bseason\b|\bleveling\b|\bslayer\b)",
+    re.IGNORECASE,
+)
+
+
+def _uzbek_vs_english_score(text: str) -> int:
+    s = len(_UZBEK_MARKERS_RE.findall(text)) * 2 - len(_ENGLISH_STOP_RE.findall(text)) * 2
+    if "'" in text and "it's" not in text.lower() and "what's" not in text.lower():
+        s += 1
+    return s
+
+
+def _clean_poster_display_title(title: str, original_title: Optional[str] = None) -> str:
+    """Extract Uzbek display title cleanly, preferring Uzbek parenthetical like 'A Silent Voice (Ovoz shakli)'."""
     cleaned = _sanitize_font_text(title)
+    m = re.match(r"^(.*?)\s*\(([^)]+)\)\s*$", " ".join(cleaned.strip().split()))
+    if m:
+        outer, inner = m.group(1).strip(), m.group(2).strip()
+        # Drop pure year parentheses like (2024)
+        if not inner.isdigit() and outer and inner:
+            orig_low = (original_title or "").strip().lower()
+            outer_is_orig = bool(orig_low and outer.lower() == orig_low)
+            if outer_is_orig or _uzbek_vs_english_score(inner) > _uzbek_vs_english_score(outer):
+                cleaned = inner
+            else:
+                cleaned = outer
     without_parens = re.sub(r"\s*\([^)]*\)\s*", " ", cleaned)
     without_slash = re.split(r"\s*/\s*", without_parens)[0]
     final_clean = " ".join(without_slash.strip().split())
     return final_clean or " ".join(cleaned.strip().split())
+
+
+def _looks_untranslated_english(title: str, original_title: Optional[str] = None) -> bool:
+    clean = _sanitize_font_text(title).strip()
+    if not clean:
+        return False
+    if _UZBEK_MARKERS_RE.search(clean) and not _ENGLISH_STOP_RE.search(clean):
+        return False
+    if _ENGLISH_STOP_RE.search(clean):
+        return True
+    if original_title and clean.lower() == _sanitize_font_text(original_title).strip().lower():
+        # Multi-word identical English/foreign title (or obvious English word) should be translated
+        if " " in clean:
+            return True
+    return False
 
 
 def _is_vertical_title_box(title_box: Optional[list[int]], img_w: int, img_h: int) -> bool:
@@ -802,8 +859,11 @@ def _build_main_title_mask(
             box_w = max(int(sw * 0.22), int((title_box[3] - title_box[1]) * sw / 1000 * 0.82))
         max_h_frac = 0.30 if len(lines_fmt) >= 2 else 0.24
         box_h = max(int(sh * 0.038), min(int(sh * max_h_frac), int((title_box[2] - title_box[0]) * sh / 1000)))
-        if len(lines_fmt) >= 2 and not respect_box_bounds:
+        if len(lines_fmt) >= 2 and not respect_box_bounds and not (is_top and title_box[2] <= 380):
             box_h = max(box_h, int(sh * 0.135))
+        elif is_top and title_box[2] <= 380:
+            # Keep top stacked titles cleanly inside original box ceiling above character heads below
+            box_h = min(box_h, max(int(sh * 0.08), int((title_box[2] - title_box[0]) * sh * 0.88 / 1000)))
         scale_fit = min(box_w / tight_w, box_h / tight_h)
         target_w = max(1, int(tight_w * scale_fit))
         if font_style in ("gothic", "blockbuster", "ornate") and letter_spacing in ("tight", "normal") and len(lines_fmt) == 1:
@@ -1176,7 +1236,8 @@ def render_uzbek_title_on_poster(
     shaded = np.clip(shaded_f, 8, 255).astype(np.uint8)
 
     comp_hi = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-    if not ((is_vert and bevel_style == "flat") or is_emblem):
+    is_dark_flat_ink = (sum(c1) / 3.0) < 95.0 and bevel_style == "flat"
+    if not ((is_vert and bevel_style == "flat") or is_emblem or is_dark_flat_ink):
         drop = mask_hi.filter(ImageFilter.GaussianBlur(radius=9 if (sum(c1) / 3.0) > 175.0 else 6))
         dr_arr = np.zeros((sh, sw, 4), dtype=np.uint8)
         dr_arr[6:, :, 3] = np.clip(np.asarray(drop)[:-6, :] * 0.94, 0, 255).astype(np.uint8)
@@ -1267,9 +1328,9 @@ async def _verify_rendered_poster_quality(image_bytes: bytes, expected_title: st
     clean_expected = _clean_poster_display_title(expected_title).upper().strip()
     prompt = (
         f'Inspect the visual layout & cleanliness of this localized movie poster ("{clean_expected}"). '
-        "Do NOT critique Uzbek spelling or apostrophes; inspect ONLY layout, legibility, background cleanliness, and character faces. "
+        "Do NOT critique Uzbek spelling or apostrophes; inspect ONLY visual defects. "
         'Return ONLY JSON: {"score": 1-10, "overlap_face": true/false, "broken_text": true/false, "reason": "..."}. '
-        "score < 7 if title overlaps a main character face, has big ugly blurry smear blobs from incomplete text removal, leaves old foreign title words behind, or is severely off-center/cut off."
+        "Set broken_text=true and score <= 5 if ANY big ugly white/pink/colored paint blotch, blurry smear blob behind letters, ghost outline of old letters, smeared foliage/sky, or uncleaned foreign words remain, OR if text overlaps a face or is illegible/low contrast."
     )
     parsed = await _call_gemini_vision_json(prompt, image_bytes, max_tokens=256)
     if not parsed:
@@ -1297,11 +1358,24 @@ async def localize_poster_and_upload(
     code: Optional[str] = None,
     topic_chat_id: Optional[int | str] = None,
     topic_id: Optional[int] = None,
+    original_title: Optional[str] = None,
 ) -> Optional[str]:
-    """Fetch clean or source poster, render Uzbek title, save in Telegram channel/topic."""
+    """Fetch clean or source poster, translate untranslated English title if needed, render Uzbek title, save in Telegram."""
     if manual_poster_url and "/api/v1/posters/tg/" in manual_poster_url:
         return manual_poster_url
-    clean_title = _clean_poster_display_title(title)
+    clean_title = _clean_poster_display_title(title, original_title=original_title)
+    if _looks_untranslated_english(clean_title, original_title=original_title):
+        try:
+            from app.infrastructure.external.translator import translator_service
+
+            uz_title, _is_ok = await translator_service.translate_title_to_uzbek(
+                clean_title, original_title=original_title or clean_title, en_title=original_title or clean_title
+            )
+            cleaned_uz = _clean_poster_display_title(uz_title)
+            if cleaned_uz and not _looks_untranslated_english(cleaned_uz, original_title=original_title):
+                clean_title = cleaned_uz
+        except Exception as tr_exc:
+            logger.debug("Poster English title translation skipped (%s): %s", clean_title, tr_exc)
 
     orig_bytes: Optional[bytes] = None
     style: Optional[dict[str, Any]] = None
