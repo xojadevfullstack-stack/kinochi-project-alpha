@@ -103,13 +103,15 @@ async def transcribe_clip_uz_subtitles(
             "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
         }
         async with httpx.AsyncClient(timeout=25.0) as client:
-            for model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3-flash-preview"):
+            from scraper.smm_scene_finder import extract_gemini_response_text
+
+            for model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.5-transcribe"):
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
                 try:
                     resp = await client.post(url, json=payload)
                     if resp.status_code != 200:
                         continue
-                    txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    txt = extract_gemini_response_text(resp.json())
                     m = re.search(r"(\[[\s\S]*\])", txt)
                     items = json.loads(m.group(1) if m else txt)
                     if not isinstance(items, list):
@@ -187,11 +189,14 @@ async def create_smart_smm_clip(
                 eff_ratio = float(scene_hint["target_ratio"])
 
         await _emit_progress(progress_cb, 15, "Video segment yuklanmoqda...")
-        if start_sec is None and scene_hint is None and (tmdb_id or original_title):
+        if start_sec is None and (scene_hint is None or scene_hint.get("is_heuristic")) and (tmdb_id or original_title):
             best_probe: Optional[tuple[float, float]] = None
             last_probe_ratio = eff_ratio
             effective_dur = 120.0
-            for probe_ratio in (0.24, 0.42, 0.58, 0.72, 0.82):
+            probe_ratios: List[float] = [0.24, 0.42, 0.58, 0.72, 0.82]
+            if scene_hint and scene_hint.get("target_ratio") and all(abs(float(scene_hint["target_ratio"]) - r) > 0.05 for r in probe_ratios):
+                probe_ratios.append(round(float(scene_hint["target_ratio"]), 3))
+            for probe_ratio in probe_ratios:
                 _, total_dur = await download_sparse_clip_source(
                     client, storage_msg, raw_path, target_ratio=probe_ratio, chunk_mb=None
                 )
@@ -238,11 +243,11 @@ async def create_smart_smm_clip(
         else:
             chunk_floor = effective_dur * eff_ratio
             chunk_ceil = min(effective_dur - 10.0, chunk_floor + duration_sec + 38.0)
-            if scene_hint and scene_hint.get("peak_sec") and scene_hint.get("srt_end_sec"):
+            if scene_hint and scene_hint.get("peak_sec") and scene_hint.get("srt_end_sec") and not scene_hint.get("is_heuristic"):
                 mapped_peak = effective_dur * (float(scene_hint["peak_sec"]) / float(scene_hint["srt_end_sec"]))
                 max_start = max(chunk_floor, chunk_ceil - duration_sec)
-                scan_start = min(max_start, max(chunk_floor, mapped_peak - min(12.0, duration_sec * 0.45)))
-                scan_end = min(chunk_ceil, max(scan_start + duration_sec + 10.0, mapped_peak + duration_sec + 8.0))
+                scan_start = min(max_start, max(chunk_floor, mapped_peak - min(22.0, duration_sec * 0.75)))
+                scan_end = min(chunk_ceil, max(scan_start + duration_sec + 12.0, mapped_peak + duration_sec + 10.0))
             else:
                 scan_start = max(0.0, chunk_floor - 10.0)
                 scan_end = min(chunk_ceil, chunk_floor + duration_sec + 35.0)

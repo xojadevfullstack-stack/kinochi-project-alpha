@@ -77,4 +77,77 @@ def test_heuristic_srt_prefers_action_exclamations_before_epilogue():
 
     pick = find_heuristic_srt_peak(blocks, 1200.0)
     assert pick is not None
+    assert pick.get("is_heuristic") is True
     assert 670.0 <= pick["peak_sec"] <= 740.0, f"Should pick battle shouts (670..740s), not epilogue ({pick['peak_sec']}s)"
+
+
+def test_gemma4_response_helpers_and_config():
+    from scraper.smm_scene_finder import build_gemini_generation_config, extract_gemini_response_text
+
+    payload = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {"text": "* Thinking step...", "thought": True},
+                        {"text": '```json\n{"start_sec": 1050, "peak_sec": 1080}\n```'},
+                    ]
+                }
+            }
+        ]
+    }
+    extracted = extract_gemini_response_text(payload)
+    assert '"start_sec": 1050' in extracted
+    assert "Thinking" not in extracted
+    assert build_gemini_generation_config("gemini-3.1-flash-lite", temperature=0.1) == {
+        "temperature": 0.1,
+        "responseMimeType": "application/json",
+    }
+    assert build_gemini_generation_config("gemma-4-26b-a4b-it", temperature=0.1) == {"temperature": 0.1}
+
+
+@pytest.mark.asyncio
+async def test_ask_scene_timecode_and_vision_fall_back_to_gemma4_when_gemini_429():
+    import httpx
+    from unittest.mock import patch
+    from scraper.smm_scene_finder import _ask_gemini_scene_timecode
+    from scraper.smm_scene_scorer import _MODEL_COOLDOWN_UNTIL, check_frames_for_ads_or_nsfw
+
+    _MODEL_COOLDOWN_UNTIL.clear()
+
+    async def fake_post(self, url, json=None, **kwargs):
+        if "gemma-4-26b-a4b-it" in url:
+            assert "responseMimeType" not in (json.get("generationConfig") or {})
+            data = {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "* Reasoning...", "thought": True},
+                                {
+                                    "text": (
+                                        '```json\n{"start_sec": 1050, "peak_sec": 1080, '
+                                        '"backup_peak_sec": 600, "visual_cue": "Titan clash", '
+                                        '"hook_uz": "Titan boshqa Titanga tashlandi!", '
+                                        '"excitement_score": 9, "cue_match": 9, "is_clean": true, '
+                                        '"has_ad_banner": false, "is_nsfw_or_gore": false, '
+                                        '"is_credits": false, "blur_boxes": [], "reason": "Battle"}\n```'
+                                    )
+                                },
+                            ]
+                        }
+                    }
+                ]
+            }
+            return httpx.Response(200, json=data)
+        return httpx.Response(429, json={"error": {"code": 429, "message": "quota"}})
+
+    with patch.object(httpx.AsyncClient, "post", new=fake_post):
+        srt_pick = await _ask_gemini_scene_timecode("Attack on Titan", 1440.0, "[1080s] Fight!", api_key="k-test")
+        vis = await check_frames_for_ads_or_nsfw(["ZmFrZQ=="], api_key="k-test", visual_cue="Titan clash")
+
+    assert srt_pick is not None
+    assert srt_pick["peak_sec"] == 1080
+    assert srt_pick["hook_uz"] == "Titan boshqa Titanga tashlandi!"
+    assert vis["vision_used"] is True
+    assert vis["excitement_score"] == 9

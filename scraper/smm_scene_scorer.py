@@ -329,7 +329,11 @@ async def check_frames_for_ads_or_nsfw(
     visual_cue: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Ask Gemini Vision to inspect safety, watermark boxes, excitement, and optional iconic cue match."""
-    from scraper.smm_scene_finder import iter_gemini_api_keys
+    from scraper.smm_scene_finder import (
+        build_gemini_generation_config,
+        extract_gemini_response_text,
+        iter_gemini_api_keys,
+    )
 
     keys = iter_gemini_api_keys(api_key)
     if not keys or not frames_b64:
@@ -349,21 +353,29 @@ async def check_frames_for_ads_or_nsfw(
         "3) Set is_clean=true ONLY if there is no NSFW/gore, no end credits, and no gambling ad banner (corner site watermarks can be blurred safely). Even in ANIME or animation, visible blood splatters, severed limbs, gore, brutal torture, or explicit nudity MUST set is_nsfw_or_gore=true and is_clean=false. Ignore dialogue subtitles and normal movie props.\n"
         "4) For Instagram Recommendations, set ig_recommendable=false if frames depict suicide/self-harm/depression, fistfights/shootings/heavy violence, sexually provocative/revealing/sheer clothing, or alcohol/tobacco/vape/drugs/weapons.\n"
         "5) Score excitement_score STRICTLY: 8-10 ONLY for active fighting, battle clashes, explosions, superpower bursts, intense confrontation, or shocking twist reveal; 1-3 for calm talking, standing, sitting, or walking!\n"
-        'Return STRICT JSON: {"is_clean": bool, "has_ad_banner": bool, "is_nsfw_or_gore": bool, "is_credits": bool, "ig_recommendable": bool, "excitement_score": 1-10, "cue_match": 1-10, "blur_boxes": [{"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.1, "kind": "watermark"}], "reason": "short"}'
+        'Return STRICT JSON ONLY: {"is_clean": bool, "has_ad_banner": bool, "is_nsfw_or_gore": bool, "is_credits": bool, "ig_recommendable": bool, "excitement_score": 1-10, "cue_match": 1-10, "blur_boxes": [{"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.1, "kind": "watermark"}], "reason": "short"}'
     )
     parts: List[Dict[str, Any]] = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": b}} for b in frames_b64[:2]]
-    payload = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}}
     now_mono = time.monotonic()
+    vision_models = (
+        "gemini-3.1-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash-lite",
+        "gemma-4-26b-a4b-it",
+        "gemma-4-31b-it",
+    )
     for key in keys:
-        for model in ("gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.5-flash-lite"):
+        for model in vision_models:
             if _MODEL_COOLDOWN_UNTIL.get(model, 0.0) > now_mono:
                 continue
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+            payload = {"contents": [{"parts": parts}], "generationConfig": build_gemini_generation_config(model)}
             try:
-                async with httpx.AsyncClient(timeout=12.0) as client:
+                async with httpx.AsyncClient(timeout=15.0) as client:
                     resp = await client.post(url, json=payload)
                 if resp.status_code == 200:
-                    text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    text = extract_gemini_response_text(resp.json())
                     parsed = parse_scene_vision_response(text)
                     if parsed.get("vision_used"):
                         return parsed

@@ -5,12 +5,86 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
 logger = logging.getLogger(__name__)
-_GEMINI_SCENE_MODELS = ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3-flash-preview")
+_GEMINI_SCENE_MODELS = (
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it",
+)
+_SCENE_MODEL_COOLDOWN: Dict[str, float] = {}
+
+
+def extract_gemini_response_text(resp_json: Dict[str, Any]) -> str:
+    """Return final non-thought text part from Gemini or Gemma 4 responses."""
+    candidates = resp_json.get("candidates") or []
+    if not candidates or not isinstance(candidates[0], dict):
+        return ""
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    non_thought = [
+        str(p.get("text") or "")
+        for p in parts
+        if isinstance(p, dict) and not p.get("thought") and p.get("text")
+    ]
+    if non_thought:
+        return non_thought[-1]
+    all_texts = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")]
+    return all_texts[-1] if all_texts else ""
+
+
+def build_gemini_generation_config(model: str, temperature: Optional[float] = None) -> Dict[str, Any]:
+    """Build generationConfig compatible with Gemini JSON mode and Gemma 4 models."""
+    cfg: Dict[str, Any] = {}
+    if temperature is not None:
+        cfg["temperature"] = temperature
+    if "gemma" not in (model or "").lower():
+        cfg["responseMimeType"] = "application/json"
+    return cfg
+
+
+async def _post_scene_llm_json(
+    prompt: str,
+    api_key: Optional[str] = None,
+    temperature: float = 0.1,
+    timeout: float = 22.0,
+) -> Optional[Dict[str, Any]]:
+    """Query scene LLM models across keys with 429 cooldown and Gemma 4 fallback."""
+    keys = iter_gemini_api_keys(api_key)
+    if not keys:
+        return None
+    now_mono = time.monotonic()
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for key in keys:
+            for model in _GEMINI_SCENE_MODELS:
+                if _SCENE_MODEL_COOLDOWN.get(model, 0.0) > now_mono:
+                    continue
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+                payload = {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": build_gemini_generation_config(model, temperature=temperature),
+                }
+                try:
+                    resp = await client.post(url, json=payload)
+                    if resp.status_code == 429:
+                        _SCENE_MODEL_COOLDOWN[model] = time.monotonic() + 120.0
+                        continue
+                    if resp.status_code in (401, 403):
+                        break
+                    if resp.status_code != 200:
+                        continue
+                    txt = extract_gemini_response_text(resp.json())
+                    m = re.search(r"\{[\s\S]*\}", txt)
+                    if m:
+                        return json.loads(m.group(0))
+                except Exception as exc:
+                    logger.debug("Scene LLM %s skipped: %s", model, exc)
+    return None
 
 
 def iter_gemini_api_keys(api_key: Optional[str] = None) -> List[str]:
@@ -59,6 +133,7 @@ def find_heuristic_srt_peak(blocks: List[Tuple[float, float, str]], srt_end: flo
         "reason_uz": "SRT dialog cho'qqisi",
         "hook_uz": "",
         "yt_title_uz": "",
+        "is_heuristic": True,
     }
 
 
@@ -186,9 +261,8 @@ async def _ask_gemini_scene_timecode(
     episode_number: Optional[int] = None,
     api_key: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Ask Gemini Flash-Lite for the most viral/plot-twist/climax timecode and visual cue."""
-    key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
-    if not key or not digest:
+    """Ask Gemini/Gemma for the most viral fight, action, or plot-twist timecode and visual cue."""
+    if not digest:
         return None
     ep_tag = f" Season {season_number} Episode {episode_number}" if season_number and episode_number else ""
     prompt = (
@@ -200,21 +274,7 @@ async def _ask_gemini_scene_timecode(
         'Return STRICT JSON ONLY: {"start_sec": int, "peak_sec": int, "backup_peak_sec": int, "visual_cue": "short visual description", "reason_uz": "1 short Uzbek sentence", "hook_uz": "3-6 word Uzbek hook", "yt_title_uz": "short Uzbek YT title"}\n\n'
         f"SUBTITLE DIGEST:\n{digest}"
     )
-    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}}
-    async with httpx.AsyncClient(timeout=25.0) as client:
-        for model in _GEMINI_SCENE_MODELS:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-            try:
-                resp = await client.post(url, json=payload)
-                if resp.status_code != 200:
-                    continue
-                txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                match = re.search(r"\{[\s\S]*\}", txt)
-                if match:
-                    return json.loads(match.group(0))
-            except Exception as exc:
-                logger.debug("Gemini SRT scene finder %s fallback: %s", model, exc)
-    return None
+    return await _post_scene_llm_json(prompt, api_key=api_key, temperature=0.1, timeout=25.0)
 
 
 async def _ask_gemini_known_scene_target(
@@ -225,53 +285,37 @@ async def _ask_gemini_known_scene_target(
     genres: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Use Gemini film knowledge to locate the most iconic/viral act ratio when SRT is unavailable."""
-    key = next(iter(iter_gemini_api_keys(api_key)), "")
+    """Use Gemini/Gemma film knowledge to locate the most iconic battle/twist ratio when SRT is unavailable."""
     clean_title = (title or "").strip()
-    if not key or not clean_title:
+    if not clean_title:
         return None
     ep_tag = f" Season {season_number} Episode {episode_number}" if season_number and episode_number else ""
     prompt = (
         f"You are a viral short-form film editor. For '{clean_title}'{ep_tag} (type={content_type}, genres={genres or 'unknown'}), "
-        "ONLY if you genuinely know this title's plot, pick its SINGLE MOST ICONIC / SHOCKING / HIGH-RETENTION scene "
-        "(gripping dialogue confrontation, plot twist, or iconic climax — NOT opening titles and NOT end credits).\n"
+        "ONLY if you genuinely know this title's plot, pick its SINGLE MOST ICONIC FIGHT, EXPLOSION, OR SHOCKING PLOT-TWIST climax "
+        "(NEVER quiet walking/talking, NOT opening titles and NOT end credits).\n"
         "Estimate `target_ratio` (0.18 to 0.85 where that scene occurs in the full runtime) and `backup_ratio` (0.20 to 0.78).\n"
         "If you are NOT sure what movie/episode this is, return {\"known\": false}.\n"
         'Return STRICT JSON ONLY: {"known": true, "target_ratio": 0.72, "backup_ratio": 0.45, "visual_cue": "short English visual cue", "reason_uz": "short Uzbek reason", "hook_uz": "4-7 word Uzbek intrigue hook WITHOUT title spoiler", "yt_title_uz": "short Uzbek YT title"}'
     )
-    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}}
-    async with httpx.AsyncClient(timeout=18.0) as client:
-        for model in _GEMINI_SCENE_MODELS:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-            try:
-                resp = await client.post(url, json=payload)
-                if resp.status_code != 200:
-                    continue
-                txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                m = re.search(r"\{[\s\S]*\}", txt)
-                if not m:
-                    continue
-                data = json.loads(m.group(0))
-                if not data or data.get("known") is False:
-                    return None
-                ratio = max(0.18, min(0.85, float(data.get("target_ratio") or 0)))
-                backup_raw = data.get("backup_ratio")
-                backup = max(0.18, min(0.80, float(backup_raw))) if backup_raw else None
-                hook_uz = sanitize_hook_text(str(data.get("hook_uz") or ""), movie_title=clean_title)
-                yt_title_uz = sanitize_hook_text(str(data.get("yt_title_uz") or ""), movie_title=clean_title, max_chars=58)
-                return {
-                    "peak_sec": 0.0,
-                    "srt_end_sec": 0.0,
-                    "target_ratio": round(ratio, 4),
-                    "backup_ratio": round(backup, 4) if backup is not None else None,
-                    "visual_cue": str(data.get("visual_cue") or "").strip(),
-                    "reason_uz": str(data.get("reason_uz") or "AI ikon-sahna tanlovi").strip(),
-                    "hook_uz": hook_uz,
-                    "yt_title_uz": yt_title_uz or hook_uz,
-                }
-            except Exception as exc:
-                logger.debug("Gemini known scene lookup %s skipped: %s", model, exc)
-    return None
+    data = await _post_scene_llm_json(prompt, api_key=api_key, temperature=0.1, timeout=20.0)
+    if not data or data.get("known") is False:
+        return None
+    ratio = max(0.18, min(0.85, float(data.get("target_ratio") or 0)))
+    backup_raw = data.get("backup_ratio")
+    backup = max(0.18, min(0.80, float(backup_raw))) if backup_raw else None
+    hook_uz = sanitize_hook_text(str(data.get("hook_uz") or ""), movie_title=clean_title)
+    yt_title_uz = sanitize_hook_text(str(data.get("yt_title_uz") or ""), movie_title=clean_title, max_chars=58)
+    return {
+        "peak_sec": 0.0,
+        "srt_end_sec": 0.0,
+        "target_ratio": round(ratio, 4),
+        "backup_ratio": round(backup, 4) if backup is not None else None,
+        "visual_cue": str(data.get("visual_cue") or "").strip(),
+        "reason_uz": str(data.get("reason_uz") or "AI ikon-sahna tanlovi").strip(),
+        "hook_uz": hook_uz,
+        "yt_title_uz": yt_title_uz or hook_uz,
+    }
 
 
 async def generate_scene_hook_uz(
@@ -282,34 +326,19 @@ async def generate_scene_hook_uz(
     api_key: Optional[str] = None,
 ) -> str:
     """Craft a punchy 4-7 word Uzbek curiosity hook from actual clip dialogue & visual context."""
-    key = next(iter(iter_gemini_api_keys(api_key)), "")
     dialog_txt = " | ".join(str(p[2]).strip() for p in (dialog_phrases or []) if len(p) >= 3 and str(p[2]).strip())[:360]
-    if not key or (not dialog_txt and not (scene_reason or "").strip()):
+    if not dialog_txt and not (scene_reason or "").strip():
         return ""
     prompt = (
         "Write ONE gripping, spoiler-free 4-7 word Uzbek curiosity hook for a vertical movie clip.\n"
         "NEVER mention the movie title, actor names, emojis, or hashtags. Make viewers stop scrolling.\n"
         f"Genres: {genres or ''}\nScene description: {(scene_reason or '')[:220]}\nClip dialogue: {dialog_txt}\n"
-        'Return STRICT JSON: {"hook_uz": "4-7 word Uzbek hook"}'
+        'Return STRICT JSON ONLY: {"hook_uz": "4-7 word Uzbek hook"}'
     )
-    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}}
-    async with httpx.AsyncClient(timeout=12.0) as client:
-        for model in _GEMINI_SCENE_MODELS:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-            try:
-                resp = await client.post(url, json=payload)
-                if resp.status_code != 200:
-                    continue
-                txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                m = re.search(r"\{[\s\S]*\}", txt)
-                if m:
-                    raw_h = str(json.loads(m.group(0)).get("hook_uz") or "")
-                    clean = sanitize_hook_text(raw_h, movie_title=title)
-                    if clean:
-                        return clean
-            except Exception:
-                continue
-    return ""
+    data = await _post_scene_llm_json(prompt, api_key=api_key, temperature=0.4, timeout=15.0)
+    if not data:
+        return ""
+    return sanitize_hook_text(str(data.get("hook_uz") or ""), movie_title=title)
 
 
 async def find_viral_scene_target(
@@ -360,7 +389,12 @@ async def find_viral_scene_target(
         return None
     max_safe_peak = max(120.0, srt_end - 45.0)
     peak = min(peak, max_safe_peak)
-    anchor_sec = max(60.0, peak - 35.0)
+    try:
+        ai_start = float(pick.get("start_sec") or 0)
+    except (TypeError, ValueError):
+        ai_start = 0.0
+    anchor_base = ai_start if (60.0 <= ai_start <= peak and (peak - ai_start) <= 45.0) else (peak - 30.0)
+    anchor_sec = max(60.0, anchor_base - 8.0)
     backup_ratio: Optional[float] = None
     try:
         backup_peak = float(pick.get("backup_peak_sec") or 0)
@@ -379,4 +413,5 @@ async def find_viral_scene_target(
         "reason_uz": str(pick.get("reason_uz") or "").strip(),
         "hook_uz": hook_uz,
         "yt_title_uz": yt_title_uz or hook_uz,
+        "is_heuristic": bool(pick.get("is_heuristic", False)),
     }
