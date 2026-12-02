@@ -856,9 +856,12 @@ async def process_publish_job(
             bot_username=bot_handle, hook_text=getattr(job, "hook_text", None) or "",
             duration_sec=getattr(job, "duration_sec", None),
             clip_mode=getattr(job, "clip_mode", None),
+            copyright_shield_applied=bool(cfg.copyright_shield),
         )
         for plat, res in results.items():
-            is_policy_skip = (not res.success) and str(res.error or "").startswith("Instagram tavsiya qoidasi:")
+            is_policy_skip = (not res.success) and any(
+                k in str(res.error or "") for k in ("tavsiya qoidasi:", "Reels 90s dan oshsa", "watermark")
+            )
             status_map[plat] = {
                 "enabled": True,
                 "status": "published" if res.success else ("skipped" if is_policy_skip else "failed"),

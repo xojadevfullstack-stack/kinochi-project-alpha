@@ -47,7 +47,7 @@ class YouTubeShortsPublisher(BaseSocialPublisher):
                 deep_link = f"https://t.me/{bot_handle.lstrip('@')}?start={movie_code}"
                 hook = (kwargs.get("yt_title") or kwargs.get("hook_text") or "").strip()
                 raw_title = (
-                    f"{hook[:55]} | Kino kodi #{movie_code} #Shorts"
+                    f"{hook[:45].rstrip()} | Kino kodi #{movie_code} #Shorts"
                     if hook
                     else f"Oxirigacha kuting! 😱 | Kino kodi #{movie_code} | {bot_handle} #Shorts"
                 )
@@ -55,10 +55,17 @@ class YouTubeShortsPublisher(BaseSocialPublisher):
                 base_desc = caption if deep_link in (caption or "") else f"{caption}\n\n🎬 Kinoni ko'rish: {deep_link}".strip()
                 if "izoh" not in base_desc.lower():
                     base_desc = f"{base_desc}\n💬 Nomini topganlar izohga yozsin!"
-                yt_tags = "#kino #tarjimakinolar #uzbekkino #kinokod #shorts #mediaplus"
+                yt_tags = "#kino #tarjimakinolar #uzbekkino #shorts"
                 yt_desc = base_desc if "#tarjimakinolar" in base_desc else f"{base_desc}\n\n{yt_tags}".strip()
                 meta = {
-                    "snippet": {"title": yt_title, "description": yt_desc, "categoryId": "24"},
+                    "snippet": {
+                        "title": yt_title,
+                        "description": yt_desc,
+                        "tags": ["kino", "uzbekkino", "tarjimakinolar", "shorts"],
+                        "categoryId": "24",
+                        "defaultLanguage": "uz",
+                        "defaultAudioLanguage": "uz",
+                    },
                     "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
                 }
                 i_resp = await client.post(

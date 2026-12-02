@@ -10,13 +10,13 @@ _ADULT_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 _BANNED_SPAM_TERMS = re.compile(
-    r"(?:1xbet|mostbet|melbet|pin-?up|linebet|betwinner|bepul\s+(?:yuklab\s+olish|ko['ʻ’]?chirish)|skachat|pirat\w*|https?://\S*bit\.ly/\S*)",
+    r"(?:1xbet|mostbet|melbet|pin-?up|linebet|betwinner|kazin\w*|stavka|bukmeker|bepul\s+(?:yuklab\s+olish|ko['ʻ’]?chirish)|skachat|pirat\w*|camrip|hdrezka|uzmovi|asilmedia|https?://\S*bit\.ly/\S*)",
     re.IGNORECASE,
 )
 _HTML_TAG_RE = re.compile(r"</?(?:b|i|code|strong|em|a|u|s|pre)[^>]*>", re.IGNORECASE)
 _URL_RE = re.compile(r"https?://\S+|t\.me/\S+", re.IGNORECASE)
 _ENGAGEMENT_BAIT_LINE = re.compile(
-    r"(?:izohga|kommentga|comment).{0,30}['\"ʻ’]?\+['\"ʻ’]?|['\"ʻ’]\+['\"ʻ’]\s*qoldiring",
+    r"(?:(?:izohga|kommentga|comment).{0,30}['\"ʻ’]?\+['\"ʻ’]?|['\"ʻ’]\+['\"ʻ’]\s*qoldiring|(?:like|layk)\s*bos\w*|obuna\s*bo['ʻ’]?lmasangiz|follow4follow|\bf4f\b)",
     re.IGNORECASE,
 )
 
@@ -29,11 +29,12 @@ _PLATFORM_MAX_BYTES = {
 }
 _PLATFORM_DURATION_LIMITS = {
     "youtube": (3.0, 59.5),
-    "tiktok": (3.0, 180.0),
-    "instagram": (3.0, 180.0),
-    "facebook": (3.0, 180.0),
+    "tiktok": (5.0, 180.0),
+    "instagram": (3.0, 89.5),
+    "facebook": (3.0, 89.5),
     "telegram": (1.0, 300.0),
 }
+_PLATFORM_MAX_HASHTAGS = {"instagram": 5, "facebook": 5, "tiktok": 5, "youtube": 5}
 _CAPTION_MAX_LEN = {
     "telegram": 1024,
     "tiktok": 2200,
@@ -69,6 +70,16 @@ def sanitize_caption_for_platform(platform: str, caption: str) -> str:
         text = _URL_RE.sub("", text)
     elif plat == "youtube":
         text = re.sub(r"https?://(?!t\.me/)\S+", "", text, flags=re.IGNORECASE)
+    max_tags = _PLATFORM_MAX_HASHTAGS.get(plat)
+    if max_tags:
+        seen_tags = 0
+
+        def _cap_tag(m: re.Match[str]) -> str:
+            nonlocal seen_tags
+            seen_tags += 1
+            return m.group(0) if seen_tags <= max_tags else ""
+
+        text = re.sub(r"#\w+", _cap_tag, text)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text[: _CAPTION_MAX_LEN.get(plat, 2200)]
@@ -84,18 +95,26 @@ def check_publish_gate(
     has_unblurred_ad: bool = False,
     clip_mode: Optional[str] = None,
     ig_recommendable: bool = True,
+    has_watermark: bool = False,
+    copyright_shield_applied: bool = True,
 ) -> Tuple[bool, Optional[str]]:
-    """Validate technical and policy limits before dispatching a clip to a platform."""
+    """Validate technical, Best Practice, and anti-strike rules before publishing."""
     plat = (platform or "").strip().lower()
     if is_18_plus:
         return False, "18+ kontent ijtimoiy tarmoqlarda taqiqlangan"
     if has_unblurred_ad:
         return False, "Tozalanmagan qimor/reklama banneri aniqlandi"
+    if has_watermark and plat != "telegram":
+        return False, "Begona watermark/reklama logotipi tavsiya algoritmi tomonidan bloklanadi"
     if plat == "instagram":
         if clip_mode and (clip_mode or "").strip().lower() == "scene":
             return False, "Instagram tavsiya qoidasi: xom 'scene' o'rniga ovozli rubrika talab qilinadi"
         if not ig_recommendable:
             return False, "Instagram tavsiya qoidasi: zo'ravonlik/alkogol/tamaki/provokatsion kadr cheklandi"
+    elif plat == "facebook" and not ig_recommendable:
+        return False, "Facebook tavsiya qoidasi: zo'ravonlik/alkogol/tamaki/provokatsion kadr cheklandi"
+    if plat in {"youtube", "tiktok", "facebook"} and (clip_mode or "").strip().lower() == "scene" and not copyright_shield_applied:
+        return False, "Copyright Strike xavfi: xom 'scene' uchun copyright_shield himoyasi shart"
 
     if duration_sec is not None and duration_sec > 0:
         min_s, max_s = _PLATFORM_DURATION_LIMITS.get(plat, (1.0, 300.0))
@@ -104,6 +123,8 @@ def check_publish_gate(
         if duration_sec > max_s:
             if plat == "youtube":
                 return False, f"YouTube Shorts 60s dan oshsa global Content ID blok xavfi bor ({duration_sec:.1f}s > 59.5s)"
+            if plat in {"instagram", "facebook"}:
+                return False, f"{plat.title()} Reels 90s dan oshsa tavsiya oqimidan tushib qoladi ({duration_sec:.1f}s > 89.5s)"
             return False, f"{plat} davomiylik limitidan oshdi ({duration_sec:.1f}s > {max_s:.0f}s)"
 
     size = file_size_bytes

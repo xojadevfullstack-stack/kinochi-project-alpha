@@ -37,6 +37,8 @@ class MultiPlatformDispatcher:
         has_unblurred_ad = bool(kwargs.pop("has_unblurred_ad", False))
         clip_mode = kwargs.pop("clip_mode", None)
         ig_recommendable = bool(kwargs.pop("ig_recommendable", True))
+        has_watermark = bool(kwargs.pop("has_watermark", False))
+        copyright_shield_applied = bool(kwargs.pop("copyright_shield_applied", True))
 
         outcomes: Dict[str, PublishResult] = {}
         active_targets = []
@@ -52,6 +54,8 @@ class MultiPlatformDispatcher:
                 has_unblurred_ad=has_unblurred_ad,
                 clip_mode=clip_mode,
                 ig_recommendable=ig_recommendable,
+                has_watermark=has_watermark,
+                copyright_shield_applied=copyright_shield_applied,
             )
             if not allowed:
                 outcomes[p] = PublishResult(platform=p, success=False, error=gate_err or "Policy gate rejected")

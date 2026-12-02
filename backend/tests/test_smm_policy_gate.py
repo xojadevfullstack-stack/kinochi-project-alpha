@@ -438,3 +438,72 @@ async def test_dispatcher_blocks_raw_scene_on_instagram_but_allows_rubric(tmp_pa
     res_rubric = await disp.publish_all(str(clip), caption="Kod: #1042", movie_code="1042", platforms=["instagram"], clip_mode="bilasizmi")
     assert res_rubric["instagram"].success is True
     ig_pub.publish.assert_awaited_once()
+
+
+def test_best_practices_meta_90s_tiktok_5s_watermark_and_hashtag_cap(tmp_path):
+    import re
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"mp4")
+
+    # Meta Reels Best Practices: > 90s loses Recommendations eligibility on both IG and FB
+    ok_ig, err_ig = check_publish_gate("instagram", str(clip), "Kod #1042", duration_sec=95.0, clip_mode="tavsiya")
+    assert ok_ig is False and err_ig and "90" in err_ig
+    ok_fb, err_fb = check_publish_gate("facebook", str(clip), "Kod #1042", duration_sec=95.0, clip_mode="tavsiya")
+    assert ok_fb is False and err_fb and "90" in err_fb
+
+    # Meta Facebook parity on non-recommendable violent/alcohol frames
+    ok_fb_nsfw, err_fb_nsfw = check_publish_gate("facebook", str(clip), "Kod #1042", duration_sec=30.0, clip_mode="tavsiya", ig_recommendable=False)
+    assert ok_fb_nsfw is False and err_fb_nsfw and "Facebook tavsiya qoidasi" in err_fb_nsfw
+
+    # TikTok For You min 5s, watermark ban, and YouTube copyright_shield check on raw scene
+    ok_tt_short, _ = check_publish_gate("tiktok", str(clip), "Kod #1042", duration_sec=3.5)
+    assert ok_tt_short is False
+    ok_tt_wm, err_wm = check_publish_gate("tiktok", str(clip), "Kod #1042", duration_sec=28.0, has_watermark=True)
+    assert ok_tt_wm is False and err_wm and "watermark" in err_wm.lower()
+    ok_yt_raw, err_cs = check_publish_gate("youtube", str(clip), "Kod #1042", duration_sec=28.0, clip_mode="scene", copyright_shield_applied=False)
+    assert ok_yt_raw is False and err_cs and "copyright" in err_cs.lower()
+
+    # Caption Best Practices: strip follow/like bait & cap hashtags to <= 5 on IG/TikTok/YT
+    noisy = "Zo'r film! #1042\nLike bosing va obuna bo'ling!\n#kino #triller #ekshn #fantastika #uzbek #top #rek"
+    ig_clean = sanitize_caption_for_platform("instagram", noisy)
+    assert "like bosing" not in ig_clean.lower()
+    assert "#1042" in ig_clean
+    assert len(re.findall(r"#\w+", ig_clean)) <= 5
+
+
+@pytest.mark.asyncio
+async def test_youtube_shorts_best_practices_title_length_and_hashtag_limit(tmp_path):
+    import re
+    from unittest.mock import patch
+    from scraper.smm_publishers.youtube_tiktok_pub import YouTubeShortsPublisher
+
+    clip = tmp_path / "yt.mp4"
+    clip.write_bytes(b"mp4-video")
+    posted = {}
+
+    async def fake_post(self, url, data=None, json=None, **kwargs):
+        if "oauth2.googleapis.com" in url:
+            r = MagicMock(status_code=200)
+            r.json.return_value = {"access_token": "tok"}
+            return r
+        posted["snippet"] = json["snippet"]
+        r = MagicMock(status_code=200, headers={"location": "https://upload.yt/1"})
+        return r
+
+    async def fake_put(self, url, **kwargs):
+        r = MagicMock(status_code=200)
+        r.json.return_value = {"id": "yt123"}
+        return r
+
+    pub = YouTubeShortsPublisher(client_id="cid", client_secret="csec", refresh_token="rtok")
+    with (
+        patch("httpx.AsyncClient.post", new=fake_post),
+        patch("httpx.AsyncClient.put", new=fake_put),
+    ):
+        res = await pub.publish(str(clip), "Ajoyib sahna #1042", "1042", hook_text="Bu sahnada hamma narsa bir soniyada o'zgarib ketadi va haqiqat ochiladi")
+
+    assert res.success is True
+    assert len(posted["snippet"]["title"]) <= 75 and "#Shorts" in posted["snippet"]["title"]
+    assert posted["snippet"]["defaultLanguage"] == "uz"
+    assert len(re.findall(r"#\w+", posted["snippet"]["description"])) <= 5
+
