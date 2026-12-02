@@ -103,3 +103,87 @@ def test_smm_stats_endpoints_require_admin_and_return_summary(admin_client, clie
     assert "totals" in body
     assert "platforms" in body
     assert body["platforms"]["instagram"]["connected"] is False
+
+
+def test_extract_movie_code_from_caption():
+    from app.core.smm_stats import _extract_movie_code_from_caption
+
+    assert _extract_movie_code_from_caption("🎬 Zo'r sahna\n🔑 Kino kodi: #3968\n#kino #uzbekkino") == "3968"
+    assert _extract_movie_code_from_caption("🎬 Kod: PJH3KH\n#kino") == "PJH3KH"
+    assert _extract_movie_code_from_caption("#kino #uzbekkino #serial") is None
+
+
+@pytest.mark.asyncio
+async def test_sync_make_router_stats_updates_fb_and_ig_by_movie_code(db_session, monkeypatch):
+    from app.core.smm_stats import sync_smm_social_stats
+
+    monkeypatch.setenv("MAKE_FACEBOOK_WEBHOOK_URL", "https://hook.eu2.make.com/fb_test")
+    monkeypatch.setenv("MAKE_WEBHOOK_URL", "https://hook.eu2.make.com/ig_test")
+    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
+    monkeypatch.delenv("BOT_TOKEN", raising=False)
+
+    job = SmmClipJobModel(
+        clip_number=42,
+        media_type="movie",
+        movie_code="3968",
+        title="Spider-Man",
+        status="completed",
+        platforms_status={
+            "facebook": {"enabled": True, "status": "published", "post_id": "Accepted", "error": None},
+            "instagram": {"enabled": True, "status": "published", "post_id": "Accepted", "error": None},
+        },
+    )
+    db_session.add(job)
+    await db_session.commit()
+
+    async def fake_fetch_make(url: str, platform: str, limit: int = 20):
+        if platform == "facebook":
+            return True, [
+                {
+                    "post_id": "fb_post_991",
+                    "caption": "🎬 Sahna\n🔑 Kino kodi: #3968\n#kino",
+                    "views": 540,
+                    "likes": 31,
+                    "comments": 4,
+                    "shares": 7,
+                }
+            ]
+        return False, []  # Simulate Make returning plain "Accepted" on IG (Router not added yet)
+
+    try:
+        with patch("app.core.smm_stats.fetch_make_platform_stats", side_effect=fake_fetch_make):
+            summary = await sync_smm_social_stats(db_session, force=True, include_make=True)
+
+        await db_session.refresh(job)
+        assert job.platforms_status["facebook"]["post_id"] == "fb_post_991"
+        assert job.platforms_status["facebook"]["stats"]["views"] == 540
+        assert job.platforms_status["facebook"]["stats"]["likes"] == 31
+        assert summary["platforms"]["facebook"]["connected"] is True
+        assert summary["platforms"]["facebook"]["views"] == 540
+        assert summary["platforms"]["instagram"]["connected"] is False
+    finally:
+        await db_session.delete(job)
+        await db_session.commit()
+
+
+def test_make_stats_ingest_endpoint_auth_and_update(client):
+    from app.core.config import settings
+
+    unauth = client.post(
+        "/api/v1/smm/stats/make-ingest",
+        json={"platform": "instagram", "items": []},
+    )
+    assert unauth.status_code in (401, 403)
+
+    ok = client.post(
+        "/api/v1/smm/stats/make-ingest",
+        headers={"X-Bot-Secret": settings.BOT_API_SECRET},
+        json={
+            "platform": "instagram",
+            "items": [
+                {"post_id": "ig_777", "movie_code": "3968", "views": 910, "likes": 45, "comments": 3, "shares": 2}
+            ],
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.json()["updated"] >= 0

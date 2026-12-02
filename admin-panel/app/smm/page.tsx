@@ -147,12 +147,13 @@ export default function SmmStudioPage() {
     }
   };
 
-  const syncSocialStats = async () => {
+  const syncSocialStats = async (includeMake = false) => {
     setSyncingStats(true);
     try {
-      const res = await fetchApi("/smm/stats/sync?force=true", { method: "POST" });
+      const qs = includeMake ? "force=true&include_make=true" : "force=true";
+      const res = await fetchApi(`/smm/stats/sync?${qs}`, { method: "POST" });
       if (res) setSocialStats(res);
-      setNotice("Ijtimoiy tarmoq statistikasi yangilandi");
+      setNotice(includeMake ? "Statistika (Make IG/FB bilan) yangilandi" : "Ijtimoiy tarmoq statistikasi yangilandi");
       await loadAll(filter);
     } catch (e: unknown) {
       setNotice(e instanceof Error ? e.message : "Statistikani yangilashda xatolik");
@@ -479,13 +480,23 @@ export default function SmmStudioPage() {
                 {socialStats.last_synced_at ? ` (Yangilangan: ${new Date(socialStats.last_synced_at).toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit" })})` : ""}
               </p>
             </div>
-            <button
-              onClick={syncSocialStats}
-              disabled={syncingStats}
-              className="px-3 py-1.5 rounded-lg bg-[#E50914] hover:bg-red-700 disabled:opacity-50 text-xs font-semibold text-white"
-            >
-              {syncingStats ? "Yangilanmoqda..." : "Statistikani yangilash"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => syncSocialStats(true)}
+                disabled={syncingStats}
+                title="Make.com Router sozlangan bo'lsa IG va FB ni ham yangilaydi"
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 text-xs font-semibold text-white"
+              >
+                Make (IG/FB) yangila
+              </button>
+              <button
+                onClick={() => syncSocialStats(false)}
+                disabled={syncingStats}
+                className="px-3 py-1.5 rounded-lg bg-[#E50914] hover:bg-red-700 disabled:opacity-50 text-xs font-semibold text-white"
+              >
+                {syncingStats ? "Yangilanmoqda..." : "Statistikani yangilash"}
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
             {ALL_PLATFORMS.map((plat) => {

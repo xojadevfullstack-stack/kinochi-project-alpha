@@ -152,6 +152,119 @@ async def fetch_youtube_video_stats(video_ids: list[str], api_key: str) -> dict[
     return out
 
 
+_NOISE_HASHTAGS = {"kino", "uzbekkino", "tarjimakinolar", "kinokod", "mediaplus", "serial", "fakt"}
+
+
+def _extract_movie_code_from_caption(caption: str | None) -> str | None:
+    """Extract our unique Kinochi movie/series code from a Meta/Telegram caption."""
+    text = str(caption or "")
+    m_labeled = re.search(r"(?:Kino\s+kodi|Kod)\s*:\s*#?([A-Za-z0-9_]{2,16})", text, flags=re.IGNORECASE)
+    if m_labeled:
+        return m_labeled.group(1)
+    for tag in re.findall(r"#([A-Za-z0-9_]{3,12})\b", text):
+        if tag.lower() not in _NOISE_HASHTAGS and (tag.isdigit() or any(ch.isdigit() for ch in tag) or tag.isupper()):
+            return tag
+    return None
+
+
+async def fetch_make_platform_stats(webhook_url: str, platform: str, limit: int = 20) -> tuple[bool, list[dict[str, Any]]]:
+    """Trigger Make Router branch (`action=stats`) and parse returned JSON items."""
+    url = (webhook_url or "").strip()
+    if not url:
+        return False, []
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, json={"action": "stats", "platform": platform, "limit": limit})
+        if resp.status_code >= 400:
+            logger.warning("Make %s stats webhook HTTP %s: %s", platform, resp.status_code, resp.text[:200])
+            return False, []
+        raw_text = (resp.text or "").strip()
+        if not raw_text or raw_text.lower() == "accepted":
+            return False, []
+        data = resp.json()
+        if isinstance(data, list):
+            return True, [x for x in data if isinstance(x, dict)]
+        if isinstance(data, dict):
+            for key in ("items", "posts", "data", "media"):
+                if isinstance(data.get(key), list):
+                    return True, [x for x in data[key] if isinstance(x, dict)]
+            if any(k in data for k in ("post_id", "id", "media_id", "movie_code", "caption", "views")):
+                return True, [data]
+        return True, []
+    except Exception as exc:
+        logger.warning("Make %s stats webhook failed: %s", platform, exc)
+        return False, []
+
+
+def _normalize_external_stat_item(item: dict[str, Any], now_iso: str) -> tuple[str | None, str | None, dict[str, Any]]:
+    """Normalize diverse Make/Meta JSON field names into unified SMM stat metrics."""
+    post_id = item.get("post_id") or item.get("media_id") or item.get("id")
+    code = item.get("movie_code") or _extract_movie_code_from_caption(
+        item.get("caption") or item.get("message") or item.get("description")
+    )
+    views = int(item.get("views") or item.get("video_views") or item.get("plays") or item.get("reach") or 0)
+    likes = int(item.get("likes") or item.get("reactions") or item.get("like_count") or 0)
+    comments = int(item.get("comments") or item.get("comments_count") or 0)
+    shares = int(item.get("shares") or item.get("shares_count") or 0)
+    saves = int(item.get("saves") or item.get("saved") or 0)
+    stats = {"views": views, "likes": likes, "comments": comments, "shares": shares, "saves": saves, "synced_at": now_iso}
+    return (str(post_id).strip() if post_id else None), (str(code).strip() if code else None), stats
+
+
+def _match_and_apply_external_items(
+    jobs: list[SmmClipJobModel],
+    platform: str,
+    items: list[dict[str, Any]],
+    now_iso: str,
+) -> int:
+    """Match Make/Meta items to jobs by post_id first, then newest job matching movie_code."""
+    if not items:
+        return 0
+    by_pid: dict[str, SmmClipJobModel] = {}
+    by_code: dict[str, SmmClipJobModel] = {}
+    for job in sorted(jobs, key=lambda j: j.id, reverse=True):
+        st = (job.platforms_status or {}).get(platform)
+        if isinstance(st, dict):
+            pid = str(st.get("post_id") or "").strip()
+            if pid and pid.lower() != "accepted":
+                by_pid.setdefault(pid, job)
+        by_code.setdefault(str(job.movie_code).strip(), job)
+
+    updated = 0
+    for item in items:
+        pid, code, stats = _normalize_external_stat_item(item, now_iso)
+        target = (by_pid.get(pid) if pid else None) or (by_code.get(code) if code else None)
+        if not target:
+            continue
+        ps = {k: (dict(v) if isinstance(v, dict) else v) for k, v in (target.platforms_status or {}).items()}
+        entry = dict(ps.get(platform) or {"enabled": True, "status": "published", "error": None})
+        if pid and (not entry.get("post_id") or str(entry.get("post_id")).lower() == "accepted"):
+            entry["post_id"] = pid
+        entry["stats"] = stats
+        ps[platform] = entry
+        target.platforms_status = ps
+        flag_modified(target, "platforms_status")
+        updated += 1
+    return updated
+
+
+async def apply_make_stats_ingest(
+    db: AsyncSession,
+    platform: str,
+    items: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Persist pushed Make.com Facebook/Instagram metrics and return updated count."""
+    jobs = (
+        await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "completed"))
+    ).scalars().all()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    updated = _match_and_apply_external_items(list(jobs), platform, items, now_iso)
+    await db.flush()
+    summary = _aggregate_jobs_summary(list(jobs), last_synced_at=now_iso)
+    await set_cache(_STATS_CACHE_KEY, summary, ttl_seconds=_STATS_CACHE_TTL_SEC)
+    return {"updated": updated, "summary": summary}
+
+
 def _build_platform_connection_meta() -> dict[str, tuple[bool, str | None]]:
     """Report honest API connection availability without fabricating metrics."""
     zernio_ok = bool((os.getenv("ZERNIO_API_KEY") or "").strip())
@@ -161,8 +274,8 @@ def _build_platform_connection_meta() -> dict[str, tuple[bool, str | None]]:
         "tiktok": (zernio_ok, None if zernio_ok else "ZERNIO_API_KEY ulanmagan"),
         "telegram": (tg_ok, None if tg_ok else "Telegram kanal/bot ulanmagan"),
         "youtube": (yt_ok, None if yt_ok else "YOUTUBE_API_KEY ulanmagan"),
-        "instagram": (False, "Meta token ulanmagan"),
-        "facebook": (False, "Meta token ulanmagan"),
+        "instagram": (False, "Meta / Make Router ulanmagan"),
+        "facebook": (False, "Meta / Make Router ulanmagan"),
     }
 
 
@@ -171,6 +284,7 @@ def _aggregate_jobs_summary(
     *,
     last_synced_at: str | None = None,
     tg_connected_override: bool | None = None,
+    make_connected: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     """Aggregate stored per-clip platform statistics without performing external calls."""
     conn_meta = _build_platform_connection_meta()
@@ -214,6 +328,12 @@ def _aggregate_jobs_summary(
                 if synced and (not latest_sync or str(synced) > str(latest_sync)):
                     latest_sync = str(synced)
 
+    for plat in ("facebook", "instagram"):
+        override_val = (make_connected or {}).get(plat)
+        if override_val is True or platforms[plat]["posts_with_stats"] > 0:
+            platforms[plat]["connected"] = True
+            platforms[plat]["reason"] = None
+
     totals = {
         "views": sum(p["views"] for p in platforms.values()),
         "likes": sum(p["likes"] for p in platforms.values()),
@@ -233,8 +353,13 @@ async def summarize_smm_social_stats(db: AsyncSession) -> dict[str, Any]:
     return _aggregate_jobs_summary(list(jobs))
 
 
-async def sync_smm_social_stats(db: AsyncSession, *, force: bool = False) -> dict[str, Any]:
-    """Sync live SMM clip metrics from Zernio (TikTok), Telegram embed, and optional YouTube."""
+async def sync_smm_social_stats(
+    db: AsyncSession,
+    *,
+    force: bool = False,
+    include_make: bool = False,
+) -> dict[str, Any]:
+    """Sync live SMM clip metrics from Zernio, Telegram embed, optional YouTube, and Make Router."""
     if not force:
         cached = await get_cache(_STATS_CACHE_KEY)
         if isinstance(cached, dict) and "totals" in cached:
@@ -309,11 +434,24 @@ async def sync_smm_social_stats(db: AsyncSession, *, force: bool = False) -> dic
             job.platforms_status = ps
             flag_modified(job, "platforms_status")
 
+    make_connected: dict[str, bool] = {}
+    router_enabled_env = os.getenv("MAKE_STATS_ROUTER_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+    if include_make or router_enabled_env:
+        fb_hook = (os.getenv("MAKE_FACEBOOK_STATS_WEBHOOK_URL") or os.getenv("MAKE_FACEBOOK_WEBHOOK_URL") or "").strip()
+        ig_hook = (os.getenv("MAKE_INSTAGRAM_STATS_WEBHOOK_URL") or os.getenv("MAKE_WEBHOOK_URL") or "").strip()
+        for plat, hook in (("facebook", fb_hook), ("instagram", ig_hook)):
+            if hook:
+                ok_make, m_items = await fetch_make_platform_stats(hook, plat)
+                make_connected[plat] = ok_make
+                if ok_make and m_items:
+                    _match_and_apply_external_items(list(jobs), plat, m_items, now_iso)
+
     await db.flush()
     summary = _aggregate_jobs_summary(
         list(jobs),
         last_synced_at=now_iso,
         tg_connected_override=bool(tg_username),
+        make_connected=make_connected,
     )
     await set_cache(_STATS_CACHE_KEY, summary, ttl_seconds=_STATS_CACHE_TTL_SEC)
     return summary

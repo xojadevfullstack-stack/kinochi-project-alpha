@@ -286,3 +286,8 @@
 ## On-Demand Metrics Sync with Honest Unconnected States
 - Concept: **Read-Through DB Snapshot + Cooldown On-Demand Sync (`GET /smm/stats` + `POST /smm/stats/sync`)** — Har sahifa ochilishida 5 ta tashqi API ga so'rov yubormasdan oxirgi sinxronlangan metrikalarni JSONB ichida keshlash, tokeni yo'q tarmoqlarda esa soxta `0` o'rniga aniq `"Ulanmagan"` sababini ko'rsatish ishonchlilik va tezlikni saqlaydi.
 - Analogy: Do'kon kassasida har soniyada barcha filiallarga qo'ng'iroq qilmasdan, so'nggi hisob varaqasini ko'rib turish va kerak bo'lganda bitta "Yangilash" tugmasi bilan aloqa bor filiallardan raqam olish, yopiq filialni esa "yopiq" deb yozish kabi.
+
+
+## Dual-Use Webhook Router & Code-Based Metric Attribution
+- Concept: **In-Place Webhook Branching (`action == "stats"`) + Caption Code Regex Reconciliation** — Bepul avtomatlashtirish limitini (`2 ta senariy`) saqlab qolish uchun mavjud yuklash webhookiga `Router` qo'shish va javobdan `#movie_code` orqali eski `"Accepted"` postlarni haqiqiy ID hamda metrikalarga bog'lash yangi integratsiyani nol xarajatda ulaydi.
+- Analogy: Bitta kuryer liniyasidan ham posilka jo'natish, ham `"hisobot"` buyrug'i kelganda javonlardagi qoldiqni sanab qaytarish — yangi ofis ochish shart emas.

@@ -7,7 +7,7 @@ import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse
@@ -99,16 +99,35 @@ async def get_smm_social_stats(
     return await summarize_smm_social_stats(db)
 
 
+class MakeStatsIngestRequest(BaseModel):
+    platform: Literal["facebook", "instagram"]
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
 @router.post("/stats/sync")
 async def sync_smm_social_stats_endpoint(
     force: bool = Query(False),
+    include_make: bool = Query(False),
     db: AsyncSession = Depends(get_db_session),
     _admin: dict = Depends(get_current_admin),
 ):
-    """Sync live SMM clip statistics from Zernio (TikTok), Telegram, and optional YouTube."""
+    """Sync live SMM clip statistics from Zernio, Telegram, optional YouTube, and Make Router."""
     from app.core.smm_stats import sync_smm_social_stats
 
-    return await sync_smm_social_stats(db, force=force)
+    return await sync_smm_social_stats(db, force=force, include_make=include_make)
+
+
+@router.post("/stats/make-ingest")
+async def ingest_make_social_stats(
+    payload: MakeStatsIngestRequest,
+    x_bot_secret: str | None = Header(default=None, alias="X-Bot-Secret"),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Receive Facebook/Instagram post metrics pushed directly from a Make HTTP module."""
+    _verify_bot_secret(x_bot_secret)
+    from app.core.smm_stats import apply_make_stats_ingest
+
+    return await apply_make_stats_ingest(db, payload.platform, payload.items)
 
 
 @router.put("/settings")
