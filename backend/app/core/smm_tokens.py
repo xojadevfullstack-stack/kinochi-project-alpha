@@ -206,6 +206,29 @@ async def get_all_smm_tokens_status(*, force: bool = False) -> dict[str, Any]:
         _check_zernio_status(),
         _check_telegram_bot_status(),
     )
+    ig_via_make = bool((os.getenv("MAKE_WEBHOOK_URL") or "").strip())
+    fb_via_make = bool((os.getenv("MAKE_FACEBOOK_WEBHOOK_URL") or "").strip())
+    if ig_via_make and not ig_st["valid"]:
+        ig_st = {
+            "configured": True,
+            "valid": True,
+            "status": "active",
+            "never_expires": False,
+            "expires_at": None,
+            "days_left": None,
+            "detail": "Make.com orqali ishlaydi (Meta token shart emas)",
+        }
+    if fb_via_make and not fb_st["valid"]:
+        fb_st = {
+            "configured": True,
+            "valid": True,
+            "status": "active",
+            "never_expires": False,
+            "expires_at": None,
+            "days_left": None,
+            "detail": "Make.com orqali ishlaydi (Meta token shart emas)",
+        }
+
     make_st = _check_make_webhooks_status()
 
     tokens = [

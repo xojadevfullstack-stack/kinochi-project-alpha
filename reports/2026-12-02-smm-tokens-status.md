@@ -16,8 +16,8 @@
 ```text
 ruff check backend/app/core/smm_tokens.py backend/app/api/v1/smm.py backend/tests/test_smm_tokens.py: All checks passed!
 alembic heads: j0e1f2a3b4c5 (head)
-pytest tests/test_smm_tokens.py tests/test_smm_stats.py tests/test_smm_api.py tests/test_smm_clip_numbering.py tests/test_smm_pipeline_and_telegram_pub.py tests/test_alembic.py -v: 45 passed, 2 warnings in 11.36s
-pytest bot/tests/ -q: 116 passed in 10.97s
+pytest tests/test_smm_tokens.py tests/test_smm_stats.py tests/test_smm_api.py tests/test_smm_clip_numbering.py tests/test_smm_pipeline_and_telegram_pub.py tests/test_alembic.py -v: 46 passed, 2 warnings in 12.76s
+pytest bot/tests/ -q: 116 passed
 npm --prefix admin-panel run build: Compiled successfully, 23 routes, Exit 0
 ```
 

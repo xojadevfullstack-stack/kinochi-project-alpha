@@ -78,3 +78,28 @@ def test_smm_tokens_status_endpoint_requires_admin_and_never_leaks_secrets(admin
     assert "zernio_super_secret_xyz" not in raw
     assert "meta_super_secret_xyz" not in raw
     assert r.json()["has_expiring_warning"] is True
+
+
+@pytest.mark.asyncio
+async def test_get_all_smm_tokens_status_uses_make_when_old_meta_token_expired(monkeypatch):
+    from app.core.smm_tokens import get_all_smm_tokens_status
+
+    monkeypatch.setenv("MAKE_WEBHOOK_URL", "https://hook.us2.make.com/ig_mock")
+    monkeypatch.setenv("MAKE_FACEBOOK_WEBHOOK_URL", "https://hook.us2.make.com/fb_mock")
+    monkeypatch.setenv("META_ACCESS_TOKEN", "old_expired_meta")
+    monkeypatch.setenv("FACEBOOK_ACCESS_TOKEN", "old_expired_fb")
+    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    monkeypatch.delenv("YOUTUBE_REFRESH_TOKEN", raising=False)
+
+    with (
+        patch("app.core.smm_tokens._fetch_meta_debug_json", new=AsyncMock(return_value=(400, {"error": {"message": "Expired"}}))),
+        patch("app.core.smm_tokens._check_telegram_bot_status", new=AsyncMock(return_value={"configured": True, "valid": True, "status": "active", "never_expires": True, "expires_at": None, "days_left": None, "detail": "Faol"})),
+    ):
+        res = await get_all_smm_tokens_status(force=True)
+
+    by_key = {t["key"]: t for t in res["tokens"]}
+    assert by_key["meta_ig"]["status"] == "active"
+    assert by_key["meta_fb"]["status"] == "active"
+    assert "Make.com" in by_key["meta_ig"]["detail"]
+    assert res["has_expiring_warning"] is False
