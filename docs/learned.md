@@ -300,3 +300,7 @@
 ## Non-Secret Token Expiry Introspection
 - Concept: **Read-Only Token Introspection (`GET /smm/tokens-status`)** — Tashqi API tokenlarini (`Meta /debug_token`, `YouTube OAuth`, `Zernio`, `Telegram getMe`) server ichida tekshirib frontendga faqat `valid`, `status`, `expires_at` va `days_left` qaytarish hech qachon maxfiy kalitni brauzerga chiqarmasdan muddat tugashini oldindan ko'rish imkonini beradi.
 - Analogy: Passportni begonalarga qo'liga bermasdan faqat uning "haqiqiy, amal qilish muddati 60 kun qoldi" degan ma'lumotnomasini ko'rsatish kabi.
+
+## Regex Word-Boundary (`\b`) & Zero-Quota Metadata Audit
+- Concept: **Explicit Underscore Boundary (`(?:^|[\W_])`) & Metadata-First Audit** — Regex'da `_` belgisi `\w` (so'z harfi) hisoblanadi, shuning uchun `Yigitlar_1_2_1080` yoki `_S2_12_1920x1080` nomlarida `\b` ishlamaydi; katalog auditida esa avval Telegram Storage metama'lumoti (0 AI kvota) bilan barcha anomaliyalarni ajratib, so'ng Vision ni faqat noaniq raqamli fayllarga qaratish bepul limitni tejaydi.
+- Analogy: Pasportlardagi ism-familiyani o'qishda tire va pastki chiziqni ajratuvchi deb belgilamaslik harflarni birlashtirib yuborganidek; arxivni tekshirishda esa avval jild muqovasidagi yozuvlarni ko'rib chiqib, faqat muqovasi raqamli jildlargagina lupa bilan qarash kabi.

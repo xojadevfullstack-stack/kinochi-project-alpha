@@ -19,38 +19,63 @@ def detect_filename_episode_anomaly(filename: Optional[str], expected_season: in
         return None
 
     fn = str(filename).strip()
-    # Strip extension
+    # Strip extension and resolution tokens (e.g. 1920x1080, 1280x720) so they never mimic S/E codes
     base_name = os.path.splitext(fn)[0].strip()
+    clean_name = re.sub(
+        r"(?:^|[\W_])\d{3,4}[xх](?:240|360|480|720|1080|1440|2160)(?=$|[\W_])",
+        " ",
+        base_name,
+        flags=re.IGNORECASE,
+    ).strip()
 
     # 1. Exact number filename like '6.mp4' or '06.mp4'
-    if base_name.isdigit():
-        num = int(base_name)
+    if clean_name.isdigit():
+        num = int(clean_name)
         if num != expected_episode:
             return f"Filename is purely episode number '{num}', but expected episode is '{expected_episode}'"
         return None
 
     # 2. Uzbek/Russian pattern '{6-qism}', '6-qism', '6 qism', '6 seriya', '6 серия'
-    qism_match = re.search(r"(\d+)\s*(?:-?\s*qism|-?\s*seriya|серия|\bep\b|\be\b)", base_name, re.IGNORECASE)
+    qism_match = re.search(r"(\d+)\s*(?:-?\s*qism|-?\s*seriya|серия|\bep\b|\be\b)", clean_name, re.IGNORECASE)
     if qism_match:
         detected_ep = int(qism_match.group(1))
         if detected_ep != expected_episode:
             return f"Filename indicates episode '{detected_ep}' ({qism_match.group(0)}), but expected episode is '{expected_episode}'"
         return None
 
-    # 3. Standard S01E06 or 1x06 pattern
-    se_match = re.search(r"s(\d+)\s*e(\d+)|(\d+)x(\d+)", base_name, re.IGNORECASE)
+    # 3. Standard S01E06 / S2_12 / 1x06 / Title_1_2_1080 patterns
+    se_match = re.search(
+        r"s(\d+)[\s_-]*e(\d+)|(?:^|[\W_])s(\d+)[_-](\d{1,3})(?=$|[\W_])|(?:^|[\W_])(\d{1,2})x(\d{1,3})(?=$|[\W_])",
+        clean_name,
+        re.IGNORECASE,
+    )
     if se_match:
-        if se_match.group(1) and se_match.group(2):
+        if se_match.group(2):
             ep_found = int(se_match.group(2))
-        else:
+        elif se_match.group(4):
             ep_found = int(se_match.group(4))
+        else:
+            ep_found = int(se_match.group(6))
         if ep_found != expected_episode:
             return f"Filename S/E code indicates episode '{ep_found}', but expected episode is '{expected_episode}'"
         return None
 
+    pair_match = re.search(r"(?:^|[\s_-])(\d{1,2})_(\d{1,3})(?=[\s_-]|$)", clean_name)
+    if pair_match:
+        s_found, ep_found = int(pair_match.group(1)), int(pair_match.group(2))
+        if s_found == expected_season:
+            if ep_found == expected_episode:
+                return None
+            return f"Filename contains number '{ep_found}', mismatching expected episode '{expected_episode}'"
+
+    # 3b. Trailing Telegram duplicate counter '(1)' when expected episode is already in stem (e.g. '115(1)', 'Hunter22(1)')
+    dup_stripped = re.sub(r"\s*\(\d{1,2}\)\s*$", "", clean_name).strip()
+    if dup_stripped != clean_name and re.search(rf"(?<!\d)0*{expected_episode}(?!\d)", dup_stripped):
+        return None
+
     # 4. Trailing number like 'mob psixo(1s) 6' or 'Кибер 6 Тг(1)' or 'Oshi_no_ko_06'
     # Match number separated by space, underscore, or parenthesis
-    trailing_match = re.search(r"(?:[\s_\(\[\{]|^)(\d{1,3})(?:[\s_\)\]\}]|$)", base_name)
+    trailing_match = re.search(r"(?:[\s_\(\[\{]|^)(\d{1,3})(?:[\s_\)\]\}]|$)", clean_name)
     if trailing_match:
         detected_num = int(trailing_match.group(1))
         # Ignore release years (1900-2099)
