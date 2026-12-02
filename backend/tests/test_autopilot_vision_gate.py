@@ -293,6 +293,70 @@ def test_process_manager_updates_progress_on_episode_lines():
     assert pm.progress["percentage"] == 60.0
 
 
+def test_detect_text_episode_anomaly_catches_prefix_ranges_and_caption():
+    from scraper.autopilot_vision_gate import detect_filename_episode_anomaly, detect_text_episode_anomaly
+
+    # Prefix formats across Telegram/site scrapers
+    assert detect_filename_episode_anomaly("Qism 75.mp4", expected_season=1, expected_episode=18) is not None
+    assert detect_filename_episode_anomaly("Episode 18.mp4", expected_season=1, expected_episode=17) is not None
+    assert detect_filename_episode_anomaly("Ep06.mp4", expected_season=1, expected_episode=1) is not None
+    assert detect_filename_episode_anomaly("Episode 18 1080p.mp4", expected_season=1, expected_episode=18) is None
+    assert detect_filename_episode_anomaly("Black_Clover_75_720p_x265.mp4", expected_season=1, expected_episode=75) is None
+
+    # Multi-episode combined packs must not pass as single episode
+    assert detect_filename_episode_anomaly("Qora klever 17-18 qism.mp4", expected_season=1, expected_episode=17) is not None
+    assert detect_filename_episode_anomaly("1-2 ep.mp4", expected_season=1, expected_episode=1) is not None
+
+    # Caption mismatch caught even when filename is generic
+    assert detect_text_episode_anomaly("video.mp4", "Qora klever 75-qism", expected_season=1, expected_episode=18) is not None
+    assert detect_text_episode_anomaly("video.mp4", "Qora klever 18-qism", expected_season=1, expected_episode=18) is None
+
+
+@pytest.mark.asyncio
+async def test_verify_autopilot_media_vision_rejects_ep_mismatch_even_when_title_unknown():
+    from unittest.mock import AsyncMock, MagicMock
+    from scraper.autopilot_vision_gate import verify_autopilot_media_vision
+
+    mock_client = MagicMock()
+    mock_verifier = MagicMock()
+    mock_verifier.extract_frames_from_message = AsyncMock(return_value=["dummy_b64"])
+    mock_verifier.verify_content = AsyncMock(return_value={
+        "is_match": True,
+        "confidence": "HIGH",
+        "detected_title": "Unknown",
+        "detected_season": 1,
+        "detected_episode": 75,
+        "reason": "Episode 75 title card visible",
+    })
+    mock_msg = MagicMock()
+    mock_msg.media = MagicMock()
+
+    ok, err = await verify_autopilot_media_vision(
+        client=mock_client,
+        verifier=mock_verifier,
+        storage_msg=mock_msg,
+        title="Qora klever",
+        kind="series",
+        season_number=1,
+        episode_number=18,
+    )
+    assert ok is False
+    assert err and "Vision Episode Mismatch" in err
+
+
+def test_detect_duplicate_episode_signature_blocks_same_mp4_for_two_episodes():
+    from scraper.autopilot_vision_gate import detect_duplicate_episode_signature
+
+    seen: dict = {}
+    assert detect_duplicate_episode_signature(seen, file_size=250_000_000, duration=1420, episode_number=17) is None
+    # Same file size + duration for same episode (retry) is allowed
+    assert detect_duplicate_episode_signature(seen, file_size=250_000_000, duration=1420, episode_number=17) is None
+    # Same MP4 assigned to Episode 18 must be flagged
+    dup_err = detect_duplicate_episode_signature(seen, file_size=250_000_000, duration=1420, episode_number=18)
+    assert dup_err is not None and "17" in dup_err
+
+
+
 
 
 

@@ -78,7 +78,9 @@ from scraper.admission_gate import (
     promote_to_published,
 )
 from scraper.autopilot_vision_gate import (
+    detect_duplicate_episode_signature,
     detect_filename_episode_anomaly,
+    detect_text_episode_anomaly,
     verify_autopilot_media_vision,
     should_trigger_vision_check,
 )
@@ -1891,9 +1893,23 @@ class TelethonModeratorPipeline:
                         caption=v_cap,
                     )
                     if cons_ok:
-                        fn_anom = detect_filename_episode_anomaly(v_fname, expected_season=s_num, expected_episode=ep_num)
+                        fn_anom = detect_text_episode_anomaly(v_fname, v_cap, expected_season=s_num, expected_episode=ep_num)
                         if fn_anom:
                             cons_ok, cons_reason = False, fn_anom
+                    if cons_ok:
+                        sig_store = getattr(self, "_ep_sig_guard", None)
+                        if sig_store is None:
+                            sig_store = {}
+                            self._ep_sig_guard = sig_store
+                        run_sigs = sig_store.setdefault((str(series_id or title).lower(), int(s_num)), {})
+                        dup_sig = detect_duplicate_episode_signature(
+                            run_sigs,
+                            getattr(getattr(ep_video_msg, "file", None), "size", None),
+                            extract_message_duration(ep_video_msg),
+                            ep_num,
+                        )
+                        if dup_sig:
+                            cons_ok, cons_reason = False, dup_sig
                     if not cons_ok:
                         logger.warning(f"⚠️ [4d ZIDDIYAT]: {cons_reason} -> needs_review")
                         QueueManager().update_status(item.id, "needs_review", error_message=cons_reason)
@@ -2530,9 +2546,23 @@ class TelethonModeratorPipeline:
             caption=v_cap,
         )
         if cons_ok:
-            fn_anom = detect_filename_episode_anomaly(v_fname, expected_season=exp_season, expected_episode=current_ep)
+            fn_anom = detect_text_episode_anomaly(v_fname, v_cap, expected_season=exp_season, expected_episode=current_ep)
             if fn_anom:
                 cons_ok, cons_reason = False, fn_anom
+        if cons_ok:
+            sig_store = getattr(self, "_ep_sig_guard", None)
+            if sig_store is None:
+                sig_store = {}
+                self._ep_sig_guard = sig_store
+            run_sigs = sig_store.setdefault((str(title or "").lower(), int(exp_season)), {})
+            dup_sig = detect_duplicate_episode_signature(
+                run_sigs,
+                getattr(getattr(v_msg, "file", None), "size", None),
+                extract_message_duration(v_msg),
+                current_ep,
+            )
+            if dup_sig:
+                cons_ok, cons_reason = False, dup_sig
         if not cons_ok:
             logger.warning(f"⚠️ [{log_tag}] [4d ZIDDIYAT] S{exp_season}:E{current_ep}: {cons_reason}")
             return "rejected"

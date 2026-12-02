@@ -19,10 +19,10 @@ def detect_filename_episode_anomaly(filename: Optional[str], expected_season: in
         return None
 
     fn = str(filename).strip()
-    # Strip extension and resolution tokens (e.g. 1920x1080, 1280x720) so they never mimic S/E codes
+    # Strip extension, resolution, fps and codec tokens so they never mimic S/E codes
     base_name = os.path.splitext(fn)[0].strip()
     clean_name = re.sub(
-        r"(?:^|[\W_])\d{3,4}[xх](?:240|360|480|720|1080|1440|2160)(?=$|[\W_])",
+        r"(?:^|[\W_])(?:\d{3,4}[xх](?:240|360|480|720|1080|1440|2160)|(?:240|360|480|720|1080|1440|2160)p|4k|60fps|x264|x265|hevc2?|10bit)(?=$|[\W_])",
         " ",
         base_name,
         flags=re.IGNORECASE,
@@ -35,10 +35,25 @@ def detect_filename_episode_anomaly(filename: Optional[str], expected_season: in
             return f"Filename is purely episode number '{num}', but expected episode is '{expected_episode}'"
         return None
 
-    # 2. Uzbek/Russian pattern '{6-qism}', '6-qism', '6 qism', '6 seriya', '6 серия'
-    qism_match = re.search(r"(\d+)\s*(?:-?\s*qism|-?\s*seriya|серия|\bep\b|\be\b)", clean_name, re.IGNORECASE)
+    # 1b. Combined multi-episode pack like '17-18 qism' or '1-2 ep'
+    range_match = re.search(
+        r"\b(\d{1,3})\s*[-–]\s*(\d{1,3})\s*(?:-?\s*qism|-?\s*seriya|серия|\bep(?:isode)?)\b",
+        clean_name,
+        re.IGNORECASE,
+    )
+    if range_match:
+        lo, hi = int(range_match.group(1)), int(range_match.group(2))
+        if lo < hi <= lo + 25:
+            return f"Filename is a multi-episode range ({lo}-{hi}), expected single episode '{expected_episode}'"
+
+    # 2. Uzbek/Russian/English suffix or prefix pattern ('6-qism', 'Qism 6', 'Episode 18', 'Ep06', 'Серия 17')
+    qism_match = re.search(
+        r"(\d{1,3})\s*(?:-?\s*qism|-?\s*seriya|серия|\bep\b|\be\b)|(?:\bqism|\bseriya|серия|\bepisode|\bep)\s*[-:.# ]*\s*(\d{1,3})\b",
+        clean_name,
+        re.IGNORECASE,
+    )
     if qism_match:
-        detected_ep = int(qism_match.group(1))
+        detected_ep = int(qism_match.group(1) or qism_match.group(2))
         if detected_ep != expected_episode:
             return f"Filename indicates episode '{detected_ep}' ({qism_match.group(0)}), but expected episode is '{expected_episode}'"
         return None
@@ -87,6 +102,45 @@ def detect_filename_episode_anomaly(filename: Optional[str], expected_season: in
                 elif detected_num != expected_episode and detected_num > 0:
                     return f"Filename contains number '{detected_num}', mismatching expected episode '{expected_episode}'"
 
+    return None
+
+
+def detect_text_episode_anomaly(
+    filename: Optional[str],
+    caption: Optional[str],
+    expected_season: int,
+    expected_episode: int,
+) -> Optional[str]:
+    """Check both media filename and message caption for mismatched episode numbers across all sources."""
+    for label, raw in (("filename", filename), ("caption", caption)):
+        if not raw:
+            continue
+        err = detect_filename_episode_anomaly(raw, expected_season=expected_season, expected_episode=expected_episode)
+        if err:
+            return f"[{label}] {err}" if label == "caption" else err
+    return None
+
+
+def detect_duplicate_episode_signature(
+    seen_sigs: Dict[Tuple[int, int], int],
+    file_size: Optional[int],
+    duration: Optional[int],
+    episode_number: int,
+) -> Optional[str]:
+    """Reject identical donor MP4 (file_size + duration) uploaded twice under different episode slots."""
+    try:
+        sz = int(file_size or 0)
+        dur = int(duration or 0)
+        ep = int(episode_number)
+    except (ValueError, TypeError):
+        return None
+    if sz < 100_000 or dur < 60:
+        return None
+    sig = (sz, dur)
+    prev_ep = seen_sigs.get(sig)
+    if prev_ep is not None and prev_ep != ep:
+        return f"Duplicate episode media: ({sz} bytes, {dur}s) matches Episode {prev_ep}, rejected for Episode {ep}"
+    seen_sigs[sig] = ep
     return None
 
 
@@ -184,7 +238,7 @@ async def verify_autopilot_media_vision(
             logger.warning(f"🛑 VisionGate Rejected: {err_msg}")
             return False, err_msg
 
-        if confidence in ("HIGH", "MEDIUM") and not is_inconclusive_title and kind == "series":
+        if confidence in ("HIGH", "MEDIUM") and kind == "series":
             if episode_number is not None and det_episode is not None:
                 try:
                     if int(det_episode) != int(episode_number):
@@ -196,7 +250,7 @@ async def verify_autopilot_media_vision(
                         return False, err_msg
                 except (ValueError, TypeError):
                     pass
-            if season_number is not None and det_season is not None and (episode_number is None or int(episode_number) <= 26):
+            if not is_inconclusive_title and season_number is not None and det_season is not None and (episode_number is None or int(episode_number) <= 26):
                 try:
                     if int(det_season) != int(season_number):
                         err_msg = (
