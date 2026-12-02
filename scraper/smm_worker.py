@@ -858,6 +858,7 @@ async def process_publish_job(
             clip_mode=getattr(job, "clip_mode", None),
             copyright_shield_applied=bool(cfg.copyright_shield),
         )
+        pub_iso = datetime.now(timezone.utc).isoformat()
         for plat, res in results.items():
             is_policy_skip = (not res.success) and any(
                 k in str(res.error or "") for k in ("tavsiya qoidasi:", "Reels 90s dan oshsa", "watermark")
@@ -867,6 +868,7 @@ async def process_publish_job(
                 "status": "published" if res.success else ("skipped" if is_policy_skip else "failed"),
                 "post_id": res.post_id,
                 "error": res.error,
+                **({"published_at": pub_iso} if res.success else {}),
             }
             if not res.success and not is_policy_skip:
                 await send_admin_alert(

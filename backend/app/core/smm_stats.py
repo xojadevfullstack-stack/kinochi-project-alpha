@@ -382,20 +382,30 @@ def _aggregate_jobs_summary(
 
     latest_sync = last_synced_at
     for job in jobs:
-        # Use scheduled_at/created_at (never updated_at, which gets overwritten on every metrics sync)
-        raw_dt = getattr(job, "scheduled_at", None) or getattr(job, "created_at", None) or datetime.now(timezone.utc)
-        if raw_dt.tzinfo is None:
-            raw_dt = raw_dt.replace(tzinfo=timezone.utc)
-        j_date = raw_dt.astimezone(tz_local).date()
-        if start_date is not None and (j_date < start_date or j_date > today_local):
-            continue
-        date_key = j_date.isoformat()
-        observed_dates.add(date_key)
+        job_dt = getattr(job, "scheduled_at", None) or getattr(job, "created_at", None) or datetime.now(timezone.utc)
+        if job_dt.tzinfo is None:
+            job_dt = job_dt.replace(tzinfo=timezone.utc)
+        job_date = job_dt.astimezone(tz_local).date()
 
         ps = job.platforms_status or {}
         for plat, state in ps.items():
             if plat not in platforms or not isinstance(state, dict):
                 continue
+            p_date = job_date
+            pub_raw = state.get("published_at")
+            if pub_raw:
+                try:
+                    p_dt = datetime.fromisoformat(str(pub_raw).replace("Z", "+00:00"))
+                    if p_dt.tzinfo is None:
+                        p_dt = p_dt.replace(tzinfo=timezone.utc)
+                    p_date = p_dt.astimezone(tz_local).date()
+                except ValueError:
+                    p_date = job_date
+            if start_date is not None and (p_date < start_date or p_date > today_local):
+                continue
+            date_key = p_date.isoformat()
+            observed_dates.add(date_key)
+
             bucket = daily_buckets[plat].setdefault(
                 date_key,
                 {"date": date_key, "views": 0, "likes": 0, "comments": 0, "shares": 0, "posts": 0},

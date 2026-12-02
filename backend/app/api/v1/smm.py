@@ -208,20 +208,22 @@ async def _bg_publish_job(job_id: int) -> None:
         return
     try:
         _ensure_repo_root_on_path()
+        from app.core.quota_budget import get_render_media_lock
         from app.infrastructure.db.session import async_session_factory
         from scraper.smm_worker import process_publish_job
 
-        async with async_session_factory() as db:
-            cfg = await _get_or_create_settings(db)
-            job = (await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.id == job_id))).scalar_one_or_none()
-            if not job:
-                return
-            target = (job.clip_path or f"uploads/smm/clip_{job.id}.mp4").strip()
-            if not os.path.exists(target) and getattr(job, "clip_storage_message_id", None):
-                await _restore_clip_from_telegram(target, int(job.clip_storage_message_id))
-            base_url = os.getenv("PUBLIC_API_BASE_URL", "https://kinochi-project-alpha-9g6j.onrender.com").strip()
-            await process_publish_job(db, job, cfg, base_public_url=base_url)
-            await db.commit()
+        async with get_render_media_lock():
+            async with async_session_factory() as db:
+                cfg = await _get_or_create_settings(db)
+                job = (await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.id == job_id))).scalar_one_or_none()
+                if not job:
+                    return
+                target = (job.clip_path or f"uploads/smm/clip_{job.id}.mp4").strip()
+                if not os.path.exists(target) and getattr(job, "clip_storage_message_id", None):
+                    await _restore_clip_from_telegram(target, int(job.clip_storage_message_id))
+                base_url = os.getenv("PUBLIC_API_BASE_URL", "https://kinochi-project-alpha-9g6j.onrender.com").strip()
+                await process_publish_job(db, job, cfg, base_public_url=base_url)
+                await db.commit()
     except Exception as exc:
         logger.warning("Background immediate publish failed for job #%s: %s", job_id, exc)
 

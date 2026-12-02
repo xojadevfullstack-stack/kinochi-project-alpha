@@ -277,6 +277,7 @@ async def test_smm_stats_supports_period_days_and_per_platform_daily_trend(admin
         created_at=old_dt,
         platforms_status={
             "tiktok": {"enabled": True, "status": "published", "post_id": "tt_old", "stats": {"views": 400, "likes": 30}},
+            "telegram": {"enabled": True, "status": "published", "post_id": "tg_pub_today", "published_at": now.isoformat(), "stats": {"views": 25, "likes": 2}},
         },
     )
     db_session.add_all([j_today, j_old])
@@ -300,7 +301,8 @@ async def test_smm_stats_supports_period_days_and_per_platform_daily_trend(admin
         r_1 = admin_client.get("/api/v1/smm/stats?days=1")
         assert r_1.status_code == 200
         d1 = r_1.json()
-        assert d1["platforms"]["telegram"]["views"] == 50
+        # Both j_today (50) and j_old's telegram post published today (25) count under Bugun
+        assert d1["platforms"]["telegram"]["views"] == 75
         assert len(d1["platforms"]["telegram"]["daily_trend"]) == 1
     finally:
         await db_session.delete(j_today)
