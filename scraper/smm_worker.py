@@ -593,6 +593,31 @@ async def _check_job_media_eligibility(db: AsyncSession, job: SmmClipJobModel) -
     return is_media_smm_eligible(is_18_plus=is_adult, genres=genres, title=title)
 
 
+async def _fetch_storage_message_safe(tg_client: Any, storage_chat_id: int | str, storage_msg_id: int) -> Any:
+    """Fetch Storage message with 1 reconnect + retry when idle Telethon socket hits TL/network error."""
+    last_exc: Optional[Exception] = None
+    for attempt in range(3):
+        try:
+            msg = await tg_client.get_messages(storage_chat_id, ids=storage_msg_id)
+            if msg is not None or attempt == 2:
+                return msg
+        except Exception as exc:
+            last_exc = exc
+            if attempt < 2 and hasattr(tg_client, "disconnect") and hasattr(tg_client, "connect"):
+                try:
+                    await tg_client.disconnect()
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(tg_client.connect(), timeout=15.0)
+                except Exception:
+                    pass
+        await asyncio.sleep(1.0 * (attempt + 1))
+    if last_exc:
+        raise last_exc
+    return None
+
+
 async def process_generating_job(
     db: AsyncSession,
     job: SmmClipJobModel,
@@ -629,7 +654,7 @@ async def process_generating_job(
     try:
         scene_meta = await _resolve_scene_meta(db, job) if job.start_sec <= 0 else {}
         poster_url = await _resolve_media_poster_url(db, job)
-        storage_msg = await tg_client.get_messages(storage_chat_id, ids=storage_msg_id)
+        storage_msg = await _fetch_storage_message_safe(tg_client, storage_chat_id, storage_msg_id)
         mode = (getattr(job, "clip_mode", "scene") or "scene").strip().lower()
         meta: Optional[dict[str, Any]] = None
         if mode in RUBRIC_MODES or mode == "facts":

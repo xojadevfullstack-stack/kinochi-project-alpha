@@ -102,3 +102,35 @@ async def test_pick_top_series_episode_uses_ai_director_for_climax_episode(db_se
     await db_session.execute(delete(SeasonModel))
     await db_session.execute(delete(SeriesModel))
     await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_fetch_storage_message_safe_reconnects_and_retries_on_tl_or_socket_error():
+    from scraper.smm_worker import _fetch_storage_message_safe
+
+    calls = {"n": 0}
+    fake_msg = object()
+
+    class FakeClient:
+        def __init__(self):
+            self.disconnected = 0
+            self.connected = 0
+
+        async def disconnect(self):
+            self.disconnected += 1
+
+        async def connect(self):
+            self.connected += 1
+
+        async def get_messages(self, chat_id, ids=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ValueError("Constructor ID 7ad15240")
+            return fake_msg
+
+    client = FakeClient()
+    res = await _fetch_storage_message_safe(client, -1003762157591, 1761)
+    assert res is fake_msg
+    assert calls["n"] == 2
+    assert client.disconnected == 1
+    assert client.connected == 1
