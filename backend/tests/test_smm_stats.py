@@ -200,3 +200,49 @@ def test_extract_make_items_unwraps_nested_facebook_bundles():
     assert len(out) == 2
     assert out[0]["post_id"] == "1321_111"
     assert out[1]["likes"] == 7
+
+
+def test_extract_make_items_parses_malformed_double_encoded_fb_string():
+    from app.core.smm_stats import _extract_make_items
+
+    raw_str = (
+        '{"items": '
+        '{"likes":2,"views":0,"shares":1,"caption":"🔑 Kino kodi: #1149","post_id":"1321_1","comments":0}, '
+        '{"likes":5,"views":0,"shares":0,"caption":"🔑 Kino kodi: #1272","post_id":"1321_2","comments":1}'
+        "}"
+    )
+    out = _extract_make_items(raw_str)
+    assert len(out) == 2
+    assert out[0]["post_id"] == "1321_1"
+    assert out[0]["likes"] == 2
+    assert out[1]["post_id"] == "1321_2"
+    assert out[1]["comments"] == 1
+
+
+@pytest.mark.asyncio
+async def test_match_merges_multi_bundle_metrics_without_overwriting_or_cloning(db_session):
+    from app.core.smm_stats import _match_and_apply_external_items
+
+    j1 = SmmClipJobModel(clip_number=1, media_type="movie", movie_code="1020", title="M1", status="completed", platforms_status={})
+    j2 = SmmClipJobModel(clip_number=2, media_type="movie", movie_code="1075", title="M2", status="completed", platforms_status={})
+    db_session.add_all([j1, j2])
+    await db_session.commit()
+
+    # 2 bundles per post where later bundle has 0s: should keep non-zero views/likes from earlier bundle
+    items = [
+        {"post_id": "ig_1", "caption": "🔑 Kino kodi: #1020", "views": 18, "likes": 1, "comments": 0, "shares": 0, "saves": 0},
+        {"post_id": "ig_1", "caption": "🔑 Kino kodi: #1020", "views": 0, "likes": 0, "comments": 0, "shares": 0, "saves": 2},
+        {"post_id": "ig_2", "caption": "🔑 Kino kodi: #1075", "views": 44, "likes": 3, "comments": 1, "shares": 0, "saves": 0},
+        {"post_id": "ig_2", "caption": "🔑 Kino kodi: #1075", "views": 0, "likes": 0, "comments": 0, "shares": 1, "saves": 0},
+    ]
+    try:
+        updated = _match_and_apply_external_items([j1, j2], "instagram", items, "2026-12-03T00:00:00+00:00")
+        assert updated == 2
+        assert j1.platforms_status["instagram"]["stats"]["views"] == 18
+        assert j1.platforms_status["instagram"]["stats"]["saves"] == 2
+        assert j2.platforms_status["instagram"]["stats"]["views"] == 44
+        assert j2.platforms_status["instagram"]["stats"]["shares"] == 1
+    finally:
+        await db_session.delete(j1)
+        await db_session.delete(j2)
+        await db_session.commit()

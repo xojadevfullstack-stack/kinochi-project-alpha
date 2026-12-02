@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime, timezone
+import json
 import logging
 import os
 import re
@@ -168,7 +169,34 @@ def _extract_movie_code_from_caption(caption: str | None) -> str | None:
 
 
 def _extract_make_items(payload: Any) -> list[dict[str, Any]]:
-    """Flatten Make.com JSON responses, including nested `[{"items": [...]}]` wrappers."""
+    """Flatten Make.com JSON responses, including strings and malformed unbracketed objects."""
+    if isinstance(payload, str):
+        text = payload.strip()
+        if not text:
+            return []
+        try:
+            return _extract_make_items(json.loads(text))
+        except Exception:
+            decoder = json.JSONDecoder()
+            parsed: list[dict[str, Any]] = []
+            idx = 0
+            while idx < len(text):
+                brace = text.find("{", idx)
+                if brace == -1:
+                    break
+                # Skip outer wrapper `{"items": ...` so raw_decode finds inner post dicts
+                if brace == 0 and re.match(r'^\{\s*"(?:items|posts|data|media)"\s*:', text):
+                    idx = text.find(":", brace) + 1
+                    continue
+                try:
+                    obj, end_idx = decoder.raw_decode(text, brace)
+                    if isinstance(obj, dict):
+                        parsed.extend(_extract_make_items(obj))
+                    idx = max(end_idx, brace + 1)
+                except Exception:
+                    idx = brace + 1
+            return parsed
+
     out: list[dict[str, Any]] = []
     if isinstance(payload, list):
         for elem in payload:
@@ -176,7 +204,7 @@ def _extract_make_items(payload: Any) -> list[dict[str, Any]]:
         return out
     if isinstance(payload, dict):
         for key in ("items", "posts", "data", "media"):
-            if isinstance(payload.get(key), list):
+            if isinstance(payload.get(key), (list, str)):
                 out.extend(_extract_make_items(payload[key]))
                 return out
         if any(k in payload for k in ("post_id", "id", "media_id", "movie_code", "caption", "views", "likes")):
@@ -198,7 +226,11 @@ async def fetch_make_platform_stats(webhook_url: str, platform: str, limit: int 
         raw_text = (resp.text or "").strip()
         if not raw_text or raw_text.lower() == "accepted":
             return False, []
-        return True, _extract_make_items(resp.json())
+        try:
+            body: Any = resp.json()
+        except Exception:
+            body = raw_text
+        return True, _extract_make_items(body)
     except Exception as exc:
         logger.warning("Make %s stats webhook failed: %s", platform, exc)
         return False, []
@@ -238,12 +270,35 @@ def _match_and_apply_external_items(
                 by_pid.setdefault(pid, job)
         by_code.setdefault(str(job.movie_code).strip(), job)
 
-    updated = 0
+    merged: dict[int, tuple[SmmClipJobModel, str | None, dict[str, Any]]] = {}
     for item in items:
         pid, code, stats = _normalize_external_stat_item(item, now_iso)
         target = (by_pid.get(pid) if pid else None) or (by_code.get(code) if code else None)
         if not target:
             continue
+        if target.id not in merged:
+            merged[target.id] = (target, pid, dict(stats))
+            continue
+        _, prev_pid, prev_stats = merged[target.id]
+        for metric in ("views", "likes", "comments", "shares", "saves"):
+            prev_stats[metric] = max(int(prev_stats.get(metric) or 0), int(stats.get(metric) or 0))
+        if not prev_pid and pid:
+            merged[target.id] = (target, pid, prev_stats)
+
+    # Anti-clone guard: if >= 5 distinct posts report the exact same non-zero views
+    # (caused by Make insights using a hardcoded sample post ID), discard cloned views.
+    nz_views = [st["views"] for _, _, st in merged.values() if st["views"] > 0]
+    if len(nz_views) >= 5 and len(set(nz_views)) == 1:
+        logger.warning(
+            "Make %s insights returned identical views=%s across %s posts (likely hardcoded Post ID); discarding cloned views",
+            platform,
+            nz_views[0],
+            len(nz_views),
+        )
+        for _, _, st in merged.values():
+            st["views"] = 0
+
+    for target, pid, stats in merged.values():
         ps = {k: (dict(v) if isinstance(v, dict) else v) for k, v in (target.platforms_status or {}).items()}
         entry = dict(ps.get(platform) or {"enabled": True, "status": "published", "error": None})
         if pid and (not entry.get("post_id") or str(entry.get("post_id")).lower() == "accepted"):
@@ -252,8 +307,7 @@ def _match_and_apply_external_items(
         ps[platform] = entry
         target.platforms_status = ps
         flag_modified(target, "platforms_status")
-        updated += 1
-    return updated
+    return len(merged)
 
 
 async def apply_make_stats_ingest(
