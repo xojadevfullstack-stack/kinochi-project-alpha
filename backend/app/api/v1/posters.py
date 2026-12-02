@@ -129,6 +129,43 @@ async def get_telegram_poster(request: Request, file_id: str) -> Response:
     )
 
 
+async def _safe_topic_id_if_unique(
+    db: Any,
+    media_type: str,
+    media_id: int,
+    topic_id: Optional[int],
+) -> Optional[int]:
+    """Return topic_id only if no other movie or series claims the same forum topic."""
+    if not topic_id:
+        return None
+    try:
+        from sqlalchemy import select
+        from app.infrastructure.db.models.movie import MovieModel
+        from app.infrastructure.db.models.series import SeriesModel
+        from app.infrastructure.db.models.source import SourceModel
+
+        m_stmt = select(MovieModel.id).where(MovieModel.source_topic_id == int(topic_id))
+        if media_type == "movie":
+            m_stmt = m_stmt.where(MovieModel.id != int(media_id))
+        if (await db.execute(m_stmt.limit(1))).scalar_one_or_none() is not None:
+            logger.warning("Skipping poster topic mirror for %s #%s: topic_id=%s collides with another movie", media_type, media_id, topic_id)
+            return None
+
+        s_stmt = (
+            select(SeriesModel.id)
+            .join(SourceModel, SeriesModel.source_id == SourceModel.id)
+            .where(SourceModel.topic_id == int(topic_id))
+        )
+        if media_type == "series":
+            s_stmt = s_stmt.where(SeriesModel.id != int(media_id))
+        if (await db.execute(s_stmt.limit(1))).scalar_one_or_none() is not None:
+            logger.warning("Skipping poster topic mirror for %s #%s: topic_id=%s collides with another series", media_type, media_id, topic_id)
+            return None
+    except Exception as exc:
+        logger.debug("Topic uniqueness check failed (%s #%s topic=%s): %s", media_type, media_id, topic_id, exc)
+    return int(topic_id)
+
+
 def should_localize_poster(tmdb_id: Optional[int], poster_url: Optional[str]) -> bool:
     """Return True when media has a TMDb ID or external poster_url not yet stored on /posters/tg/."""
     clean_url = (poster_url or "").strip()
@@ -174,6 +211,7 @@ async def run_poster_localization_task(
                 topic_id = getattr(src, "topic_id", None) if src else None
                 code = None
 
+            safe_topic_id = await _safe_topic_id_if_unique(db, media_type, int(obj.id), topic_id)
             new_url = await localize_poster_and_upload(
                 title=obj.title,
                 tmdb_id=getattr(obj, "tmdb_id", None),
@@ -181,7 +219,7 @@ async def run_poster_localization_task(
                 manual_poster_url=getattr(obj, "poster_url", None),
                 code=code,
                 topic_chat_id=topic_chat_id,
-                topic_id=topic_id,
+                topic_id=safe_topic_id,
                 original_title=getattr(obj, "original_title", None),
             )
             if new_url and new_url != obj.poster_url:
@@ -327,6 +365,7 @@ async def backfill_one_unlocalized_poster(
         if await _is_backfill_skipped(skip_key):
             continue
         await _inc_backfill_daily_count(day_key)
+        safe_topic_id = await _safe_topic_id_if_unique(db, media_type, int(obj.id), topic_id)
         new_url = await localize_poster_and_upload(
             title=obj.title,
             tmdb_id=getattr(obj, "tmdb_id", None),
@@ -334,7 +373,7 @@ async def backfill_one_unlocalized_poster(
             manual_poster_url=getattr(obj, "poster_url", None),
             code=code,
             topic_chat_id=topic_chat_id,
-            topic_id=topic_id,
+            topic_id=safe_topic_id,
             original_title=getattr(obj, "original_title", None),
         )
         if new_url and new_url != obj.poster_url:

@@ -339,6 +339,58 @@ def test_backfill_default_daily_limit_is_conservative():
     assert posters_mod._DEFAULT_BACKFILL_DAILY_LIMIT == 5
 
 
+@pytest.mark.asyncio
+async def test_backfill_skips_colliding_media_topic_id(monkeypatch):
+    from unittest.mock import AsyncMock
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from app.api.v1 import posters as posters_mod
+    from app.infrastructure.db.models import MovieModel, SeriesModel, SourceModel
+    from app.infrastructure.db.session import Base
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(engine, expire_on_commit=False)
+
+    posters_mod._BACKFILL_SKIP_CACHE.clear()
+    posters_mod._BACKFILL_DAY_COUNTS.clear()
+    monkeypatch.setenv("POSTER_BACKFILL_DAILY_LIMIT", "5")
+    captured_topic_ids = []
+
+    async def fake_localize(title, **kwargs):
+        captured_topic_ids.append(kwargs.get("topic_id"))
+        return f"https://kinochi.example/api/v1/posters/tg/{title}"
+
+    monkeypatch.setattr("app.core.cache.get_cache", AsyncMock(return_value=None))
+    monkeypatch.setattr("app.core.cache.set_cache", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.core.cache.delete_cache_pattern", AsyncMock(return_value=0))
+    monkeypatch.setattr("app.infrastructure.external.poster_localizer.localize_poster_and_upload", fake_localize)
+
+    async with Session() as db:
+        src = SourceModel(name="Taxtlar o'yini", type="superguruh", chat_id=-1003847632555, topic_id=2855)
+        db.add(src)
+        await db.flush()
+        db.add(SeriesModel(title="Taxtlar o'yini", source_id=src.id, poster_url="https://kinochi.example/api/v1/posters/tg/ok"))
+        db.add(
+            MovieModel(
+                title="Qashqirlar makoni: Vatan",
+                code="FTSFLK",
+                tmdb_id=479893,
+                poster_url="https://image.tmdb.org/t/p/w500/vatan.jpg",
+                source_chat_id=-1003847632555,
+                source_topic_id=2855,
+            )
+        )
+        await db.commit()
+
+        res = await posters_mod.backfill_one_unlocalized_poster(db, allow_in_testing=True)
+        await db.commit()
+        assert res["localized"] == 1
+        assert captured_topic_ids == [None]
+
+    await engine.dispose()
+
+
 
 
 
