@@ -13,7 +13,12 @@ import tempfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from scraper.smm_clipper import build_clip_cover_image, build_scene_uz_ass, compute_clip_window, download_sparse_clip_source, render_vertical_clip, resolve_ffmpeg_bin
-from scraper.smm_scene_finder import fallback_hook_for_genres, find_viral_scene_target, sanitize_hook_text
+from scraper.smm_scene_finder import (
+    fallback_hook_for_genres,
+    find_viral_scene_target,
+    generate_scene_hook_uz,
+    sanitize_hook_text,
+)
 from scraper.smm_scene_scorer import select_best_scene_start
 
 logger = logging.getLogger(__name__)
@@ -168,7 +173,7 @@ async def create_smart_smm_clip(
     try:
         scene_hint: Optional[Dict[str, Any]] = None
         eff_ratio = target_ratio
-        if start_sec is None and tmdb_id:
+        if start_sec is None and (tmdb_id or original_title):
             await _emit_progress(progress_cb, 10, "Qiziq sahna taymkodi qidirilmoqda...")
             scene_hint = await find_viral_scene_target(
                 tmdb_id=tmdb_id,
@@ -176,19 +181,56 @@ async def create_smart_smm_clip(
                 content_type=content_type,
                 season_number=season_number,
                 episode_number=episode_number,
+                genres=genres,
             )
             if scene_hint and scene_hint.get("target_ratio"):
                 eff_ratio = float(scene_hint["target_ratio"])
 
         await _emit_progress(progress_cb, 15, "Video segment yuklanmoqda...")
-        _, total_dur = await download_sparse_clip_source(
-            client,
-            storage_msg,
-            raw_path,
-            target_ratio=eff_ratio,
-            chunk_mb=None,
-        )
-        effective_dur = total_dur or 120.0
+        if start_sec is None and scene_hint is None and (tmdb_id or original_title):
+            best_probe: Optional[tuple[float, float]] = None
+            last_probe_ratio = eff_ratio
+            effective_dur = 120.0
+            for probe_ratio in (0.32, 0.58, 0.78):
+                _, total_dur = await download_sparse_clip_source(
+                    client, storage_msg, raw_path, target_ratio=probe_ratio, chunk_mb=None
+                )
+                effective_dur = total_dur or effective_dur
+                last_probe_ratio = probe_ratio
+                p_floor = effective_dur * probe_ratio
+                p_ceil = min(effective_dur - 10.0, p_floor + duration_sec + 35.0)
+                try:
+                    probe_res = await asyncio.wait_for(
+                        select_best_scene_start(
+                            raw_path,
+                            clip_duration=duration_sec,
+                            scan_start_sec=max(0.0, p_floor - 5.0),
+                            scan_end_sec=p_ceil,
+                            check_vision=False,
+                            compare_candidates=1,
+                        ),
+                        timeout=30.0,
+                    )
+                    p_score = float(probe_res.get("score") or 0.0)
+                except Exception:
+                    p_score = 0.0
+                if best_probe is None or p_score > best_probe[0]:
+                    best_probe = (p_score, probe_ratio)
+            eff_ratio = best_probe[1] if best_probe else eff_ratio
+            if abs(eff_ratio - last_probe_ratio) > 0.01:
+                _, total_dur = await download_sparse_clip_source(
+                    client, storage_msg, raw_path, target_ratio=eff_ratio, chunk_mb=None
+                )
+                effective_dur = total_dur or effective_dur
+        else:
+            _, total_dur = await download_sparse_clip_source(
+                client,
+                storage_msg,
+                raw_path,
+                target_ratio=eff_ratio,
+                chunk_mb=None,
+            )
+            effective_dur = total_dur or 120.0
         await _emit_progress(progress_cb, 45, "AI sahna va reklama tahlili...")
         if start_sec is not None:
             chosen_start, clip_dur = compute_clip_window(effective_dur, duration_sec=duration_sec, start_sec=start_sec)
@@ -265,12 +307,18 @@ async def create_smart_smm_clip(
                     low_ram=low_ram,
                 )
         await _emit_progress(progress_cb, 70, "9:16 vertikal klipp render qilinmoqda...")
+        dialog_phrases = await transcribe_clip_uz_subtitles(raw_path, chosen_start, clip_dur)
         effective_hook = (
             sanitize_hook_text(hook_text or "", movie_title=original_title or "")
             or (scene_hint or {}).get("hook_uz")
+            or await generate_scene_hook_uz(
+                title=original_title or "",
+                dialog_phrases=dialog_phrases,
+                scene_reason=str(score_meta.get("reason") or ""),
+                genres=genres,
+            )
             or fallback_hook_for_genres(genres)
         )
-        dialog_phrases = await transcribe_clip_uz_subtitles(raw_path, chosen_start, clip_dur)
         afd, tmp_ass = tempfile.mkstemp(suffix=".ass")
         os.close(afd)
         ass_path = build_scene_uz_ass(

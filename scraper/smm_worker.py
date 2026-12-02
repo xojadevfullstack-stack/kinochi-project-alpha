@@ -116,7 +116,7 @@ async def _pick_top_series_episode(db: AsyncSession) -> Optional[SmmClipJobModel
             EpisodeModel.code.notin_(used_codes),
         )
         .order_by(ep_score.desc(), EpisodeModel.id.asc())
-        .limit(5)
+        .limit(15)
     )
     rows = (await db.execute(stmt)).all()
     for ep, season, ser in rows:
@@ -145,6 +145,7 @@ async def auto_pick_catalog_movie(
     db: AsyncSession,
     now_local: Optional[datetime] = None,
     include_series: Optional[bool] = None,
+    rubric_only: bool = False,
 ) -> Optional[SmmClipJobModel]:
     """Select weekly rubric media on prime evening slots (Mon/Wed/Fri/Sun) or alternate movies & top series."""
     if now_local is not None:
@@ -164,6 +165,10 @@ async def auto_pick_catalog_movie(
                     media_type="movie",
                     clip_mode=rubric,
                 )
+            if rubric_only:
+                return None
+    if rubric_only:
+        return None
     eff_series = (now_local is not None) if include_series is None else include_series
     if eff_series:
         last_scene_type = (
@@ -190,7 +195,7 @@ async def auto_pick_catalog_movie(
         )
     )
     quality_gate = or_(
-        MovieModel.imdb_rating >= 6.4,
+        MovieModel.imdb_rating >= 7.3,
         (MovieModel.imdb_rating.is_(None) & or_(MovieModel.release_year.is_(None), MovieModel.release_year >= 2024)),
     )
     genres_l = func.lower(func.coalesce(MovieModel.genres, ""))
@@ -209,30 +214,37 @@ async def auto_pick_catalog_movie(
         genres_l.contains("sarguzasht"),
     )
     gem_score = (
-        func.coalesce(MovieModel.imdb_rating, 0.0) * 10.0
+        func.coalesce(MovieModel.imdb_rating, 0.0) * 12.0
+        + case((MovieModel.imdb_rating >= 7.8, 30.0), else_=0.0)
         + case((MovieModel.release_year >= 2023, 25.0), else_=0.0)
         + case((high_retention, 18.0), else_=0.0)
-        + func.coalesce(MovieModel.view_count, 0) * 2.0
+        + func.coalesce(MovieModel.view_count, 0) * 4.0
     )
+    base_where = [
+        MovieModel.publish_status == "published",
+        or_(MovieModel.is_18_plus.is_(False), MovieModel.is_18_plus.is_(None)),
+        has_storage,
+        MovieModel.id.notin_(used_ids),
+        func.coalesce(MovieModel.short_code, MovieModel.code).notin_(used_codes),
+        MovieModel.code.notin_(used_codes),
+    ]
     stmt = (
         select(MovieModel)
-        .where(
-            MovieModel.publish_status == "published",
-            or_(MovieModel.is_18_plus.is_(False), MovieModel.is_18_plus.is_(None)),
-            quality_gate,
-            has_storage,
-            MovieModel.id.notin_(used_ids),
-            func.coalesce(MovieModel.short_code, MovieModel.code).notin_(used_codes),
-            MovieModel.code.notin_(used_codes),
-        )
-        .order_by(
-            gem_score.desc(),
-            func.coalesce(MovieModel.release_year, 0).desc(),
-            MovieModel.id.desc(),
-        )
+        .where(*base_where, quality_gate)
+        .order_by(gem_score.desc(), func.coalesce(MovieModel.release_year, 0).desc(), MovieModel.id.desc())
         .limit(1)
     )
     movie = (await db.execute(stmt)).scalar_one_or_none()
+    if not movie:
+        fallback_gate = or_(MovieModel.imdb_rating.is_(None), MovieModel.imdb_rating >= 6.4, MovieModel.release_year >= 2023)
+        movie = (
+            await db.execute(
+                select(MovieModel)
+                .where(*base_where, fallback_gate)
+                .order_by(gem_score.desc(), func.coalesce(MovieModel.release_year, 0).desc(), MovieModel.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
     if not movie:
         return None
     eligible, _ = is_media_smm_eligible(bool(getattr(movie, "is_18_plus", False)), movie.genres, movie.title)
@@ -837,7 +849,7 @@ async def run_smm_worker_tick(
                 if select_daily_slot_mode(now_local, completed_today=existing_rubrics) in RUBRIC_MODES:
                     need_prime_rubric = True
             if int(buffered) == 0 or need_prime_rubric:
-                gen_job = await auto_pick_catalog_movie(db, now_local=now_local)
+                gen_job = await auto_pick_catalog_movie(db, now_local=now_local, rubric_only=(int(buffered) > 0 and need_prime_rubric))
     if gen_job and tg_client and storage_chat_id:
         updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
         if updated_gen.status != "failed":
