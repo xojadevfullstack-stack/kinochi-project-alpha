@@ -270,3 +270,7 @@
 ## Platform-Scoped Recommendation Tiering (`ig_recommendable` + `skipped` Status)
 - Concept: **Two-Tier Compliance (`Community Standards` vs Stricter `Recommendation Eligibility`) + Non-Alerting Platform Skip (`skipped`)** — Telegram va YouTube qoidalaridan o'tgan oddiy jang/otishma yoki ovozsiz `scene` klipi Instagram'ning *"Tavsiyalarga chiqish qoidalari"* (Engagement bait taqiqi, real qiymat qo'shish, zo'ravonlik/alkogol/tamaki cheklovi) dan yiqilib butun profil reachini yopib qo'ymasligi uchun aynan IG eshigida `skipped` holatiga olinadi.
 - Analogy: Umumiy bozorga (`Telegram`) kirishi mumkin bo'lgan mahsulotni qat'iy ko'rgazma vitrinasi (`Instagram Explore/Reels`) ga qo'ymaslik — lekin buning uchun do'kon egasiga har soatda soxta avariya signali chalmaslik.
+
+## Fail-Closed Vision Style/Quality Gates & Median-Border Inpainting
+- Concept: **Strict Vision Availability Sentinel (`_vision_ok=False` -> `None`) + Median-Border Morphology Padding (`copyMakeBorder`)** — Kvotasi (`429`) tugagan Vision tahlilida sukut saqlab standart shablondan (`_DEFAULT_STYLE`) foydalanish va hakamni `True` qaytarish asl matn ustidan ustma-ust yozuv bosib chiqaradi; Vision javob bermaganda fail-closed to'xtatish (`None`/`False`) va morfologik tozalashda rasm chetini ROI median foni bilan o'rash chekka teguvchi harflarni xavfsiz tozalaydi.
+- Analogy: Rassom chiroq o'chib qolganida taxminan ko'r-ko'rona bo'yoq surmasdan ishni to'xtatib turishi, hamda devor burchagini tozalaganda devordan tashqarini oq emas, devor rangi bilan bir xil deb olish kabi.

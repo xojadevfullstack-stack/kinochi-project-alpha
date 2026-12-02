@@ -1442,5 +1442,92 @@ def test_clean_poster_display_title_normalizes_chainsaw_man_to_arra_odam():
     assert _clean_poster_display_title("Binzopila odam: Reze hikoyasi") == "Arra odam: Reze hikoyasi"
 
 
+@pytest.mark.asyncio
+async def test_localize_aborts_fail_closed_when_vision_quota_unavailable(monkeypatch):
+    """When Gemini Vision returns None (e.g. 429), localizer must abort instead of stamping _DEFAULT_STYLE."""
+    from app.infrastructure.external import poster_localizer
+
+    uploaded = []
+
+    async def fake_upload(**kwargs):
+        uploaded.append(kwargs)
+        return "https://kinochi.example/tg/should_not_exist"
+
+    monkeypatch.setattr(poster_localizer.settings, "CLOUDFLARE_ACCOUNT_ID", "")
+    monkeypatch.setattr(poster_localizer.settings, "GEMINI_API_KEY", "fake-key")
+    monkeypatch.setattr(poster_localizer.tmdb_client, "get_textless_poster", AsyncMock(return_value=None))
+    monkeypatch.setattr(poster_localizer, "_download_image_bytes", AsyncMock(return_value=_make_sample_jpeg(400, 600)))
+    monkeypatch.setattr(poster_localizer, "_call_gemini_vision_json", AsyncMock(return_value=None))
+    monkeypatch.setattr(poster_localizer, "upload_poster_to_telegram", fake_upload)
+
+    res = await poster_localizer.localize_poster_and_upload(
+        title="Ovoz shakli",
+        tmdb_id=378064,
+        content_type="movie",
+        manual_poster_url="https://image.tmdb.org/t/p/w500/orig_silent.jpg",
+    )
+    assert res is None
+    assert uploaded == []
+
+
+@pytest.mark.asyncio
+async def test_verify_quality_and_residual_check_fail_closed_with_api_key(monkeypatch):
+    from app.infrastructure.external import poster_localizer
+
+    monkeypatch.setattr(poster_localizer.settings, "GEMINI_API_KEY", "fake-key")
+    monkeypatch.setattr(poster_localizer, "_call_gemini_vision_json", AsyncMock(return_value=None))
+
+    assert await poster_localizer._verify_rendered_poster_quality(_make_sample_jpeg(300, 450), "Ov qilish") is False
+    assert await poster_localizer._detect_residual_text_boxes(_make_sample_jpeg(300, 450)) is None
+
+
+@pytest.mark.asyncio
+async def test_localize_aborts_when_english_title_stays_untranslated(monkeypatch):
+    from app.infrastructure.external import poster_localizer
+    from app.infrastructure.external import translator
+
+    monkeypatch.setattr(poster_localizer.settings, "CLOUDFLARE_ACCOUNT_ID", "")
+    monkeypatch.setattr(poster_localizer.tmdb_client, "get_textless_poster", AsyncMock(return_value=None))
+    monkeypatch.setattr(poster_localizer, "_download_image_bytes", AsyncMock(return_value=_make_sample_jpeg(400, 600)))
+    monkeypatch.setattr(
+        poster_localizer,
+        "analyze_poster_style",
+        AsyncMock(return_value={"placement": "top", "font_style": "modern", "title_box": [120, 80, 220, 920]}),
+    )
+    monkeypatch.setattr(translator.translator_service, "translate_title_to_uzbek", AsyncMock(return_value=("Hello World", False)))
+    mock_upload = AsyncMock(return_value="https://kinochi.example/tg/bad")
+    monkeypatch.setattr(poster_localizer, "upload_poster_to_telegram", mock_upload)
+
+    res = await poster_localizer.localize_poster_and_upload(
+        title="Hello World",
+        original_title="HELLO WORLD",
+        tmdb_id=604605,
+        content_type="movie",
+        manual_poster_url="https://image.tmdb.org/t/p/w500/hello.jpg",
+    )
+    assert res is None
+    mock_upload.assert_not_called()
+
+
+def test_inpaint_boxes_cleans_overhanging_side_tips_and_thick_edge_glyphs():
+    from PIL import ImageDraw
+    from app.infrastructure.external.poster_localizer import _inpaint_boxes
+
+    img = Image.new("RGB", (500, 750), (15, 15, 20))
+    draw = ImageDraw.Draw(img)
+    # Glyph extending slightly outside tight normalized box [240..760] on left/right (e.g. 'W...ski')
+    draw.rectangle((108, 250, 128, 300), fill=(245, 245, 245))
+    draw.rectangle((372, 250, 392, 300), fill=(245, 245, 245))
+    # Huge thick edge-touching block glyph (~56px tall) at top corners
+    draw.rectangle((0, 15, 58, 72), fill=(250, 250, 250))
+
+    cleaned = _inpaint_boxes(img, [[330, 240, 410, 760], [15, 10, 105, 990]])
+    arr = np.asarray(cleaned)
+    assert arr[275, 118].mean() < 60, "Left overhanging serif was not cleaned"
+    assert arr[275, 382].mean() < 60, "Right overhanging tail was not cleaned"
+    assert arr[40, 25].mean() < 65, "Edge-touching giant letter block was not cleaned"
+
+
+
 
 

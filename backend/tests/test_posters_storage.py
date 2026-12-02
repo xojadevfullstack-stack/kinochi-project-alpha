@@ -333,5 +333,12 @@ async def test_upload_poster_to_telegram_mirrors_to_posters_topic_in_supergroup(
     assert calls[2]["chat_id"] == -1003847632555 and calls[2]["message_thread_id"] == 9998
 
 
+def test_backfill_default_daily_limit_is_conservative():
+    from app.api.v1 import posters as posters_mod
+
+    assert posters_mod._DEFAULT_BACKFILL_DAILY_LIMIT == 5
+
+
+
 
 

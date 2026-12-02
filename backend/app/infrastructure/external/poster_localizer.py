@@ -138,7 +138,7 @@ async def _call_gemini_vision_json(
 ) -> Optional[dict[str, Any]]:
     """Run a Gemini Vision JSON query across fallback flash-lite models."""
     api_key = (settings.GEMINI_API_KEY or "").strip()
-    if not api_key or not image_bytes:
+    if not api_key or api_key.startswith("dummy") or not image_bytes:
         return None
     b64 = base64.b64encode(image_bytes).decode("ascii")
     payload = {
@@ -216,7 +216,7 @@ async def analyze_poster_style(image_bytes: bytes, title: str) -> dict[str, Any]
     )
     parsed = await _call_gemini_vision_json(prompt, image_bytes, max_tokens=1024)
     if not parsed:
-        return dict(_DEFAULT_STYLE)
+        return {**_DEFAULT_STYLE, "_vision_ok": False}
     has_title = bool(parsed.get("has_visible_title", True))
     raw_tbox = parsed.get("title_box") if (has_title and isinstance(parsed.get("title_box"), list) and len(parsed.get("title_box")) == 4) else None
     tbox = raw_tbox
@@ -280,6 +280,7 @@ async def analyze_poster_style(image_bytes: bytes, title: str) -> dict[str, Any]
         "title_motifs": motifs,
         "line_layout": _normalize_str_list(parsed.get("line_layout")),
         "badges_to_remove": _normalize_str_list(parsed.get("badges_to_remove"), ignore_none=True),
+        "_vision_ok": True,
     }
 
 
@@ -464,16 +465,18 @@ def _inpaint_boxes(rgb_img: Image.Image, boxes: list[list[int]]) -> Image.Image:
     bgr = cv2.cvtColor(np.array(rgb_img), cv2.COLOR_RGB2BGR)
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
     mask = np.zeros((h, w), dtype=np.uint8)
-    stroke_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (43, 43))
-    close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
+    stroke_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (61, 61))
+    close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (13, 13))
     dilate_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
 
     for box in valid:
         ymin, xmin, ymax, xmax = [max(0, min(1000, int(v))) for v in box]
-        y1 = max(0, int(ymin * h / 1000) - 4)
-        y2 = min(h, int(ymax * h / 1000) + 4)
-        x1 = max(0, int(xmin * w / 1000) - 6)
-        x2 = min(w, int(xmax * w / 1000) + 6)
+        pad_x = max(18, int((xmax - xmin) * w / 1000 * 0.08))
+        pad_y = max(8, int((ymax - ymin) * h / 1000 * 0.06))
+        y1 = max(0, int(ymin * h / 1000) - pad_y)
+        y2 = min(h, int(ymax * h / 1000) + pad_y)
+        x1 = max(0, int(xmin * w / 1000) - pad_x)
+        x2 = min(w, int(xmax * w / 1000) + pad_x)
         if y2 <= y1 + 4 or x2 <= x1 + 4:
             continue
         if (y2 - y1) < 38:
@@ -481,13 +484,18 @@ def _inpaint_boxes(rgb_img: Image.Image, boxes: list[list[int]]) -> Image.Image:
             continue
         roi_lab = lab[y1:y2, x1:x2]
         roi_l = roi_lab[:, :, 0]
-        # Combine L, a, b morphology so colored glyphs (pink/magenta U in AURA, cyan glow) are fully caught
+        roi_h, roi_w = roi_l.shape
+        pb = 30
+        # Combine L, a, b morphology with median border padding so edge-touching & wide colored glyphs are fully caught
         th_max = np.zeros_like(roi_l)
         bh_max = np.zeros_like(roi_l)
         for ch_idx in range(3):
             ch = roi_lab[:, :, ch_idx]
-            th_max = np.maximum(th_max, cv2.morphologyEx(ch, cv2.MORPH_TOPHAT, stroke_kernel))
-            bh_max = np.maximum(bh_max, cv2.morphologyEx(ch, cv2.MORPH_BLACKHAT, stroke_kernel))
+            ch_pad = cv2.copyMakeBorder(ch, pb, pb, pb, pb, cv2.BORDER_CONSTANT, value=int(np.median(ch)))
+            th_p = cv2.morphologyEx(ch_pad, cv2.MORPH_TOPHAT, stroke_kernel)[pb : pb + roi_h, pb : pb + roi_w]
+            bh_p = cv2.morphologyEx(ch_pad, cv2.MORPH_BLACKHAT, stroke_kernel)[pb : pb + roi_h, pb : pb + roi_w]
+            th_max = np.maximum(th_max, th_p)
+            bh_max = np.maximum(bh_max, bh_p)
         edges = cv2.Canny(roi_l, 50, 140)
         stroke = ((th_max > 25) | (bh_max > 25) | (edges > 0)).astype(np.uint8) * 255
         stroke = cv2.morphologyEx(stroke, cv2.MORPH_CLOSE, close_kernel)
@@ -496,7 +504,7 @@ def _inpaint_boxes(rgb_img: Image.Image, boxes: list[list[int]]) -> Image.Image:
         contours, _ = cv2.findContours(stroke, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
         for cnt in contours:
             area = cv2.contourArea(cnt)
-            if 12 <= area <= roi_area * 0.28:
+            if 12 <= area <= roi_area * 0.45:
                 cv2.drawContours(stroke, [cnt], -1, 255, thickness=-1)
         stroke = cv2.dilate(stroke, dilate_kernel)
         mask[y1:y2, x1:x2] = np.maximum(mask[y1:y2, x1:x2], stroke)
@@ -1455,8 +1463,13 @@ def render_uzbek_title_on_poster(
     return out_buf.getvalue()
 
 
-async def _detect_residual_text_boxes(image_bytes: bytes) -> list[list[int]]:
-    """Verify whether a supposedly textless TMDb image actually contains leftover titles/credits to erase."""
+def _has_live_gemini_key() -> bool:
+    raw = (settings.GEMINI_API_KEY or "").strip()
+    return bool(raw and not raw.startswith("dummy"))
+
+
+async def _detect_residual_text_boxes(image_bytes: bytes) -> Optional[list[list[int]]]:
+    """Verify whether a supposedly textless TMDb image contains leftover titles/credits (None when Vision fails)."""
     prompt = (
         "Check strictly if ANY visible poster title text, Japanese/foreign title logos, taglines, or director credits exist on this poster. "
         "IGNORE small street/building signs, shop signs, book labels, or scene props inside the background artwork/photo. "
@@ -1465,7 +1478,9 @@ async def _detect_residual_text_boxes(image_bytes: bytes) -> list[list[int]]:
         "Coordinates must be normalized 0-1000 enclosing ONLY poster overlay text."
     )
     parsed = await _call_gemini_vision_json(prompt, image_bytes, max_tokens=256)
-    if not parsed or not parsed.get("has_text"):
+    if parsed is None:
+        return None if _has_live_gemini_key() else []
+    if not parsed.get("has_text"):
         return []
     raw_boxes = parsed.get("boxes")
     if not isinstance(raw_boxes, list):
@@ -1474,7 +1489,7 @@ async def _detect_residual_text_boxes(image_bytes: bytes) -> list[list[int]]:
 
 
 async def _verify_rendered_poster_quality(image_bytes: bytes, expected_title: str) -> bool:
-    """Fail-closed Vision visual quality gate (no false-positive Uzbek spelling rejections on exact Pillow renders)."""
+    """Fail-closed Vision visual quality gate (blocks upload on defects or Vision failure when key is set)."""
     clean_expected = _clean_poster_display_title(expected_title).upper().strip()
     prompt = (
         f'Inspect the visual layout & cleanliness of this localized movie poster ("{clean_expected}"). '
@@ -1484,6 +1499,9 @@ async def _verify_rendered_poster_quality(image_bytes: bytes, expected_title: st
     )
     parsed = await _call_gemini_vision_json(prompt, image_bytes, max_tokens=256)
     if not parsed:
+        if _has_live_gemini_key():
+            logger.warning("Poster auto-localization blocked (%s): Vision quality gate unavailable", clean_expected)
+            return False
         return True
     try:
         score = float(parsed.get("score", 8))
@@ -1526,6 +1544,9 @@ async def localize_poster_and_upload(
                 clean_title = cleaned_uz
         except Exception as tr_exc:
             logger.debug("Poster English title translation skipped (%s): %s", clean_title, tr_exc)
+        if _looks_untranslated_english(clean_title, original_title=original_title):
+            logger.warning("Poster localization aborted (%s): Uzbek title remained untranslated", clean_title)
+            return None
 
     orig_bytes: Optional[bytes] = None
     style: Optional[dict[str, Any]] = None
@@ -1534,6 +1555,9 @@ async def localize_poster_and_upload(
         orig_bytes = await _download_image_bytes(manual_poster_url)
         if orig_bytes:
             style = await analyze_poster_style(orig_bytes, title=clean_title)
+            if not style.get("_vision_ok", True):
+                logger.warning("Poster localization aborted (%s): Vision style analysis unavailable", clean_title)
+                return None
             cf_bytes = await edit_poster_with_cloudflare(orig_bytes, title=clean_title, style=style)
             if cf_bytes:
                 return await upload_poster_to_telegram(
@@ -1552,6 +1576,9 @@ async def localize_poster_and_upload(
             orig_bytes = await _download_image_bytes(manual_poster_url)
         if orig_bytes and style is None:
             style = await analyze_poster_style(orig_bytes, title=clean_title)
+            if not style.get("_vision_ok", True):
+                logger.warning("Poster localization aborted (%s): Vision style analysis unavailable", clean_title)
+                return None
         if (style or {}).get("layout_mode") == "emblem_inner":
             source_url = None
             is_textless = False
@@ -1575,7 +1602,8 @@ async def localize_poster_and_upload(
             alt_url = await tmdb_client.get_textless_poster(int(tmdb_id), content_type=content_type, reference_bytes=None)
             if alt_url:
                 alt_bytes = await _download_image_bytes(alt_url)
-                if alt_bytes and not await _detect_residual_text_boxes(alt_bytes):
+                alt_res = await _detect_residual_text_boxes(alt_bytes) if alt_bytes else None
+                if alt_bytes and alt_res == []:
                     source_url = alt_url
                     is_textless = True
                     used_alt_textless = True
@@ -1615,10 +1643,16 @@ async def localize_poster_and_upload(
 
     if style is None or (style_bytes is not orig_bytes and not used_alt_textless):
         style = await analyze_poster_style(style_bytes, title=clean_title)
+    if not style.get("_vision_ok", True):
+        logger.warning("Poster localization aborted (%s): Vision style analysis unavailable", clean_title)
+        return None
     # Never leave mislabeled foreign text on a TMDb "null" poster even when style came from manual_poster_url
     needs_clean = (not is_textless) or bool(style_bytes is raw_bytes and style.get("title_box"))
     if is_textless and style_bytes is not raw_bytes and not used_alt_textless:
         residual = await _detect_residual_text_boxes(raw_bytes)
+        if residual is None:
+            logger.warning("Poster localization aborted (%s): residual text check unavailable", clean_title)
+            return None
         if residual:
             needs_clean = True
             style = {**style, "extra_boxes": [*(style.get("extra_boxes") or []), *residual]}
