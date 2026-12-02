@@ -295,3 +295,8 @@
 ## Free-Tier Quota Budgeter & Render Media Mutex
 - Bepul tariflarda (Gemini, Cloudflare Workers AI, Render 512MB/0.1 vCPU) kunlik Redis byudjet (`quota_budget.py`) va `get_render_media_lock()` orqali FFmpeg hamda OpenCV ni navbat bilan o'tkazish `429`/`503`/OOM to'xtashlarini oldini oladi.
 - Analogy: Tor ko'prikda ikki yuk mashinasini birga kirgazmasdan svetofor (`Lock`) va kunlik suv hisoblagichi (`Budget`) qo'yish kabi — hamma narsa belgilangan muddatgacha uzluksiz yetib boradi.
+
+
+## Non-Secret Token Expiry Introspection
+- Concept: **Read-Only Token Introspection (`GET /smm/tokens-status`)** — Tashqi API tokenlarini (`Meta /debug_token`, `YouTube OAuth`, `Zernio`, `Telegram getMe`) server ichida tekshirib frontendga faqat `valid`, `status`, `expires_at` va `days_left` qaytarish hech qachon maxfiy kalitni brauzerga chiqarmasdan muddat tugashini oldindan ko'rish imkonini beradi.
+- Analogy: Passportni begonalarga qo'liga bermasdan faqat uning "haqiqiy, amal qilish muddati 60 kun qoldi" degan ma'lumotnomasini ko'rsatish kabi.

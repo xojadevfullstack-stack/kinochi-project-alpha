@@ -59,6 +59,24 @@ type SmmSocialStatsSummary = {
   last_synced_at?: string | null;
 };
 
+type TokenHealthItem = {
+  key: string;
+  label: string;
+  configured: boolean;
+  valid: boolean;
+  status: "active" | "expiring" | "expired" | "missing" | "error";
+  never_expires: boolean;
+  expires_at?: string | null;
+  days_left?: number | null;
+  detail: string;
+};
+
+type TokensStatusResponse = {
+  checked_at: string;
+  has_expiring_warning: boolean;
+  tokens: TokenHealthItem[];
+};
+
 type SmmJob = {
   id: number;
   clip_number?: number | null;
@@ -116,6 +134,8 @@ export default function SmmStudioPage() {
   const [progress, setProgress] = useState<SmmProgressSnapshot | null>(null);
   const [socialStats, setSocialStats] = useState<SmmSocialStatsSummary | null>(null);
   const [syncingStats, setSyncingStats] = useState(false);
+  const [tokensStatus, setTokensStatus] = useState<TokensStatusResponse | null>(null);
+  const [checkingTokens, setCheckingTokens] = useState(false);
   const [filter, setFilter] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
@@ -161,6 +181,23 @@ export default function SmmStudioPage() {
       setSyncingStats(false);
     }
   };
+
+  const loadTokenStatus = async (force = false) => {
+    setCheckingTokens(true);
+    try {
+      const res = await fetchApi(`/smm/tokens-status${force ? "?force=true" : ""}`);
+      if (res) setTokensStatus(res);
+      if (force) setNotice("Tokenlar holati va muddatlari yangilandi");
+    } catch (e: unknown) {
+      if (force) setNotice(e instanceof Error ? e.message : "Tokenlarni tekshirishda xatolik");
+    } finally {
+      setCheckingTokens(false);
+    }
+  };
+
+  useEffect(() => {
+    loadTokenStatus(false);
+  }, []);
 
   useEffect(() => {
     loadAll(filter);
@@ -516,6 +553,67 @@ export default function SmmStudioPage() {
                     </div>
                   ) : (
                     <div className="text-[11px] text-text-secondary">{st?.reason || "API ulanmagan"}</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {tokensStatus && (
+        <div className={`glass-panel rounded-2xl p-4 space-y-3 border ${tokensStatus.has_expiring_warning ? "border-[#E50914]/60" : "border-white/10"}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                Tokenlar va Muddatlar
+                {tokensStatus.has_expiring_warning && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#E50914] text-white font-semibold">
+                    Muddati tugagan / yaqin token bor
+                  </span>
+                )}
+              </h2>
+              <p className="text-[11px] text-text-secondary">
+                Oxirgi tekshiruv: {new Date(tokensStatus.checked_at).toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit" })}
+              </p>
+            </div>
+            <button
+              onClick={() => loadTokenStatus(true)}
+              disabled={checkingTokens}
+              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 text-xs font-semibold text-white"
+            >
+              {checkingTokens ? "Tekshirilmoqda..." : "Tokenlarni tekshirish"}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {tokensStatus.tokens.map((tok) => {
+              const badgeCls =
+                tok.status === "active"
+                  ? "bg-emerald-500/15 text-emerald-400"
+                  : tok.status === "expiring" || tok.status === "expired" || tok.status === "error"
+                    ? "bg-[#E50914]/20 text-red-300"
+                    : "bg-white/10 text-text-secondary";
+              const badgeText =
+                tok.status === "active"
+                  ? "Faol"
+                  : tok.status === "expiring"
+                    ? `${tok.days_left ?? 0} kun qoldi`
+                    : tok.status === "expired"
+                      ? "Eskirgan"
+                      : tok.status === "error"
+                        ? "Xato"
+                        : "Kiritilmagan";
+              return (
+                <div key={tok.key} className="rounded-xl bg-black/35 border border-white/10 p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white truncate">{tok.label}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${badgeCls}`}>{badgeText}</span>
+                  </div>
+                  <div className="text-[11px] text-text-secondary break-words">{tok.detail}</div>
+                  {tok.expires_at && (
+                    <div className="text-[10px] text-white/75">
+                      Tugash sanasi: {new Date(tok.expires_at).toLocaleDateString("uz-UZ", { day: "2-digit", month: "short", year: "numeric" })}
+                    </div>
                   )}
                 </div>
               );

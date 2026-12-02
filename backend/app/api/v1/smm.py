@@ -99,6 +99,17 @@ async def get_smm_social_stats(
     return await summarize_smm_social_stats(db)
 
 
+@router.get("/tokens-status")
+async def get_smm_tokens_status_endpoint(
+    force: bool = Query(False),
+    _admin: dict = Depends(get_current_admin),
+):
+    """Inspect non-secret token health and expiration timestamps for SMM integrations."""
+    from app.core.smm_tokens import get_all_smm_tokens_status
+
+    return await get_all_smm_tokens_status(force=force)
+
+
 class MakeStatsIngestRequest(BaseModel):
     platform: Literal["facebook", "instagram"]
     items: list[dict[str, Any]] = Field(default_factory=list)
