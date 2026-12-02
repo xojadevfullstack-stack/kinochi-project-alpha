@@ -31,6 +31,7 @@ class SmmClipJobModel(Base):
     __tablename__ = "smm_clip_jobs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    clip_number: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     media_type: Mapped[str] = mapped_column(String(20), default="movie", server_default="movie", nullable=False)
     media_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     movie_code: Mapped[str] = mapped_column(String(32), nullable=False, index=True)

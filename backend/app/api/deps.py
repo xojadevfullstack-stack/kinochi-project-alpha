@@ -56,6 +56,9 @@ async def _ensure_user_adult_column_once(session: AsyncSession) -> None:
             await session.execute(
                 text("ALTER TABLE smm_clip_jobs ADD COLUMN IF NOT EXISTS hook_text TEXT")
             )
+            await session.execute(
+                text("ALTER TABLE smm_clip_jobs ADD COLUMN IF NOT EXISTS clip_number INTEGER")
+            )
             await session.commit()
     except Exception:
         await session.rollback()

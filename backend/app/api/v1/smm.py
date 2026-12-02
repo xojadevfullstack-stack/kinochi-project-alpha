@@ -234,6 +234,7 @@ async def get_smm_progress(db: AsyncSession = Depends(get_db_session), _admin: d
             "active_jobs": [
                 {
                     "id": j.id,
+                    "clip_number": getattr(j, "clip_number", None),
                     "media_type": j.media_type,
                     "movie_code": j.movie_code,
                     "title": j.title,

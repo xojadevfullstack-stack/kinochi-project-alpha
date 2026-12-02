@@ -262,6 +262,20 @@ async def auto_pick_catalog_movie(
     )
 
 
+async def assign_clip_number_if_missing(db: AsyncSession, job: SmmClipJobModel) -> int:
+    """Assign sequential clip_number (MAX+1) only once a clip is ready, avoiding PK gaps."""
+    existing_num = getattr(job, "clip_number", None)
+    if existing_num and int(existing_num) > 0:
+        return int(existing_num)
+    max_num = (
+        await db.execute(select(func.coalesce(func.max(SmmClipJobModel.clip_number), 0)))
+    ).scalar() or 0
+    next_num = int(max_num) + 1
+    job.clip_number = next_num
+    await db.flush()
+    return next_num
+
+
 async def enqueue_smm_clip_job(
     db: AsyncSession,
     movie_code: str,
@@ -615,6 +629,8 @@ async def process_generating_job(
     job.duration_sec = float(meta.get("duration_sec") or job.duration_sec or cfg.clip_duration_sec or 28.0)
     job.hook_text = meta.get("hook_text") or getattr(job, "hook_text", None)
     job.clip_path = f"uploads/smm/clip_{job.id}.mp4"
+    await assign_clip_number_if_missing(db, job)
+    clip_num = job.clip_number or job.id
     if meta.get("ig_recommendable") is False:
         pstat = dict(job.platforms_status or {})
         if "instagram" in pstat and isinstance(pstat["instagram"], dict):
@@ -629,7 +645,7 @@ async def process_generating_job(
     if storage_chat_id and os.path.exists(out_file):
         try:
             bot_token = os.getenv("BOT_TOKEN", "").strip()
-            cap_storage = f"🎬 SMM Clip #{job.id} (#{display_code})"
+            cap_storage = f"🎬 SMM Clip #{clip_num} (#{display_code})"
             if bot_token:
                 ok_up, msg_id_str, _ = await _post_telegram_video(
                     bot_token=bot_token,
@@ -668,6 +684,7 @@ async def process_generating_job(
     try:
         await send_admin_smm_preview(
             job_id=job.id,
+            clip_number=job.clip_number,
             title=job.title,
             movie_code=display_code,
             mode=cfg.mode,
@@ -681,6 +698,7 @@ async def process_generating_job(
     try:
         await send_smm_topic_clip(
             job_id=job.id,
+            clip_number=job.clip_number,
             title=job.title,
             movie_code=display_code,
             video_path=out_file,

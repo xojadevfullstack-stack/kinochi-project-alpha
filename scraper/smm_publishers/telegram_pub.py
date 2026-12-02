@@ -131,6 +131,7 @@ async def send_admin_smm_preview(
     start_sec: float = 0.0,
     bot_token: Optional[str] = None,
     admin_panel_url: str = "https://kinochi-project-alpha-qoqf.vercel.app/smm",
+    clip_number: Optional[int] = None,
 ) -> bool:
     """Send generated clip to admin Telegram ID(s): with control buttons in SEMI_AUTO, plain preview in FULL_AUTO."""
     token = (bot_token if bot_token is not None else os.getenv("BOT_TOKEN", "")).strip()
@@ -141,7 +142,8 @@ async def send_admin_smm_preview(
     is_semi = (mode or "SEMI_AUTO").upper() != "FULL_AUTO"
     badge = "🎬 <b>Yarim-Avtomat SMM Klipp</b>" if is_semi else "🤖 <b>100% Avtomat SMM Klipp</b>"
     safe_title = html.escape(title or "Kino")
-    header = f"{badge} (#{job_id})\n📌 <b>{safe_title}</b> | Kod: <b>#{movie_code}</b> | ⏱ {int(start_sec)}s\n\n"
+    display_num = clip_number if clip_number and int(clip_number) > 0 else job_id
+    header = f"{badge} (#{display_num})\n📌 <b>{safe_title}</b> | Kod: <b>#{movie_code}</b> | ⏱ {int(start_sec)}s\n\n"
     full_caption = f"{header}{caption or ''}".strip()
 
     markup = (
@@ -185,6 +187,7 @@ async def send_smm_topic_clip(
     topic_chat_id: Optional[str | int] = None,
     topic_id: Optional[int] = None,
     bot_token: Optional[str] = None,
+    clip_number: Optional[int] = None,
 ) -> bool:
     """Archive/mirror generated clip to the 'smm cliplar' forum topic in the source supergroup."""
     token = (bot_token if bot_token is not None else os.getenv("BOT_TOKEN", "")).strip()
@@ -199,7 +202,8 @@ async def send_smm_topic_clip(
 
     safe_title = html.escape(title or "Kino")
     safe_mode = html.escape((clip_mode or "scene").strip())
-    header = f"🎬 <b>Yangi SMM Klipp (#{job_id})</b> | <code>{safe_mode}</code>\n📌 <b>{safe_title}</b> | Kod: <b>#{movie_code}</b> | ⏱ {int(start_sec)}s\n\n"
+    display_num = clip_number if clip_number and int(clip_number) > 0 else job_id
+    header = f"🎬 <b>Yangi SMM Klipp (#{display_num})</b> | <code>{safe_mode}</code>\n📌 <b>{safe_title}</b> | Kod: <b>#{movie_code}</b> | ⏱ {int(start_sec)}s\n\n"
     full_caption = f"{header}{caption or ''}".strip()
     ok, _, _ = await _post_telegram_video(
         bot_token=token,

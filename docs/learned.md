@@ -278,3 +278,7 @@
 ## Fail-Closed Vision Style/Quality Gates & Median-Border Inpainting
 - Concept: **Strict Vision Availability Sentinel (`_vision_ok=False` -> `None`) + Median-Border Morphology Padding (`copyMakeBorder`)** — Kvotasi (`429`) tugagan Vision tahlilida sukut saqlab standart shablondan (`_DEFAULT_STYLE`) foydalanish va hakamni `True` qaytarish asl matn ustidan ustma-ust yozuv bosib chiqaradi; Vision javob bermaganda fail-closed to'xtatish (`None`/`False`) va morfologik tozalashda rasm chetini ROI median foni bilan o'rash chekka teguvchi harflarni xavfsiz tozalaydi.
 - Analogy: Rassom chiroq o'chib qolganida taxminan ko'r-ko'rona bo'yoq surmasdan ishni to'xtatib turishi, hamda devor burchagini tozalaganda devordan tashqarini oq emas, devor rangi bilan bir xil deb olish kabi.
+
+## Surrogate Primary Key vs Display Sequence (`job.id` vs `clip_number`)
+- Concept: **Decoupled Display Counter (`clip_number`) vs Immutable Internal PK (`id`)** — PostgreSQL `SERIAL` ustuni muvaffaqiyatsiz/o'chirilgan yozuvlar uchun bo'shliq qoldiradi; fayl nomlari va Telegram callback (`smm_approve:{job_id}`) uchun `id` ni saqlab qolib, foydalanuvchi ko'radigan tartib uchun alohida `clip_number` (`COALESCE(MAX(clip_number), 0) + 1`) ishlatish tartib sakrashini yo'qotadi.
+- Analogy: Kasalxonada arxiv kartochka raqami (`id`) o'chirilgan fayllar sabab #123 ga yetsa ham, qabulxonadagi haqiqiy navbat tabloda (#42) alohida sanalishi kabi.

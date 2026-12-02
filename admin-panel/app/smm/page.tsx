@@ -21,6 +21,7 @@ type PlatformState = { enabled: boolean; status: string; post_id?: string | null
 
 type SmmJob = {
   id: number;
+  clip_number?: number | null;
   media_type: "movie" | "series" | "episode";
   movie_code: string;
   title: string;
@@ -411,7 +412,10 @@ export default function SmmStudioPage() {
         {jobs.map((job) => (
           <div key={job.id} className="metric-card rounded-2xl p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold px-2 py-0.5 rounded bg-[#E50914] text-white">#{job.movie_code}</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold px-2 py-0.5 rounded bg-white/10 text-white">Klipp #{job.clip_number ?? job.id}</span>
+                <span className="text-xs font-bold px-2 py-0.5 rounded bg-[#E50914] text-white">#{job.movie_code}</span>
+              </div>
               <span className="text-xs text-text-secondary uppercase">{formatSmmStatusLabel(job.status)}</span>
             </div>
             <h3 className="text-sm font-semibold text-white truncate">{job.title}</h3>
