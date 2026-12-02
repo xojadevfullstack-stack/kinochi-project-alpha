@@ -2491,6 +2491,259 @@ class TelethonModeratorPipeline:
         print(f"  📥 '{item.title}' videosi botdan qabul qilindi. AI va Topic jarayoni...", flush=True)
         return await self._process_pipeline(item=item, video_msg=video_msg, target_bot=target_bot, card_msg=self._last_card_msg)
 
+    async def _save_and_publish_anime_episode(
+        self,
+        *,
+        item: QueueItem,
+        title: str,
+        thread_id: Optional[int],
+        series_id: int,
+        season_id: int,
+        target_season_num: Optional[int],
+        current_ep: int,
+        total_ep_count: int,
+        v_msg: Any,
+        storage_chat: Any,
+        downloaded_in_session: int,
+        log_tag: str = "ANITOOB",
+    ) -> str:
+        """Validate, save DB episode+translation atomically BEFORE uploading to forum topic."""
+        target_chat = AUTO_TOPIC_CHAT_ID or storage_chat
+        season_pfx = f"{target_season_num}-Mavsum, " if target_season_num else ""
+        ep_caption = f"🎬 <b>{html.escape(title)}</b>\n🔢 <b>{season_pfx}{current_ep}-Qism</b>"
+
+        storage_msg = v_msg
+        if storage_chat and str(storage_chat) != str(target_chat):
+            storage_msg = await self._upload_video_to_chat(
+                video_msg=v_msg, target_chat=storage_chat, reply_to=None, caption=ep_caption
+            )
+            if not storage_msg:
+                logger.warning(f"⚠️ [{log_tag}] {current_ep}-qism Storage kanalga yuklanmadi!")
+                return "retry_skip"
+
+        ep_bot_file_id = None
+        try:
+            from telethon.utils import pack_bot_file_id
+            if storage_msg and storage_msg.media:
+                ep_bot_file_id = pack_bot_file_id(storage_msg.media)
+        except Exception:
+            pass
+
+        ep_lang = getattr(item, "voiceover", None) or getattr(item, "language", None) or "O'zbekcha"
+        if str(ep_lang).strip().lower() in ("asosiy", "", "none"):
+            ep_lang = "O'zbekcha"
+
+        is_valid, defects = final_check("episode", {
+            "telegram_file_id": ep_bot_file_id,
+            "storage_channel_message_id": storage_msg.id,
+            "language": ep_lang,
+            "season_number": target_season_num,
+            "episode_number": current_ep,
+            "duration": extract_message_duration(storage_msg) or extract_message_duration(v_msg),
+        })
+        if is_valid:
+            v_ok, v_err = await verify_autopilot_media_vision(
+                client=self.client,
+                verifier=self.verifier,
+                storage_msg=storage_msg,
+                title=title,
+                kind="series",
+                season_number=target_season_num,
+                episode_number=current_ep,
+                num_frames=3,
+                chunk_size_mb=15,
+            )
+            if not v_ok:
+                is_valid = False
+                defects = [{"code": "vision_content_mismatch", "message": v_err}]
+                if self.notify_user:
+                    await self._notify(
+                        f"🛑 <b>Vision Gate Qism Chalkashligini Fosh Qildi!</b>\n"
+                        f"🎬 <b>Serial:</b> {title} (S{target_season_num}:E{current_ep})\n"
+                        f"⚠️ <b>Sabab:</b> {v_err}\n🚫 Ushbu qism bazaga kiritilmadi va rad etildi."
+                    )
+
+        ep_entity = None
+        try:
+            async with async_session_factory() as session:
+                from sqlalchemy import select as sa_select
+                from app.core.admission_gate import check_file_belongs_to_multiple_titles
+                from app.infrastructure.db.models import EpisodeTranslationModel
+
+                if is_valid:
+                    multi_defect = await check_file_belongs_to_multiple_titles(
+                        session=session,
+                        telegram_file_id=ep_bot_file_id,
+                        storage_channel_message_id=storage_msg.id,
+                    )
+                    if multi_defect:
+                        is_valid = False
+                        defects = [multi_defect]
+
+                if not is_valid:
+                    await record_rejection(
+                        session=session,
+                        media_type="episode",
+                        source=getattr(item, "source", "scraper"),
+                        source_key=f"ep_{series_id}_{current_ep}",
+                        title=f"{title} (S{target_season_num or 1}:E{current_ep})",
+                        payload={
+                            "telegram_file_id": ep_bot_file_id,
+                            "storage_channel_message_id": storage_msg.id,
+                            "language": ep_lang,
+                        },
+                        defects=defects,
+                        media_id=None,
+                    )
+                    await session.commit()
+                    return "rejected"
+
+                dup_ep_id = (
+                    await session.execute(
+                        sa_select(EpisodeModel.id)
+                        .where(EpisodeModel.season_id == season_id, EpisodeModel.episode_number == current_ep)
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if dup_ep_id:
+                    tr_exists = (
+                        await session.execute(
+                            sa_select(EpisodeTranslationModel.id)
+                            .where(EpisodeTranslationModel.episode_id == dup_ep_id)
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if tr_exists:
+                        logger.info(f"⏭ [{log_tag}] {current_ep}-qism bazada allaqachon bor, topic'ga yuklanmadi.")
+                        return "already_exists"
+                    ep_entity = await session.get(EpisodeModel, dup_ep_id)
+
+                series_repo = SeriesRepository(session)
+                series_service = SeriesService(repository=series_repo, telegram_api=telegram_client)
+                if not ep_entity:
+                    ep_entity = await series_service.create_episode(
+                        EpisodeCreate(season_id=season_id, episode_number=current_ep, title=f"{current_ep}-qism")
+                    )
+                await series_repo.add_episode_translation(
+                    episode_id=ep_entity.id,
+                    language=ep_lang,
+                    telegram_file_id=ep_bot_file_id,
+                    storage_channel_message_id=storage_msg.id,
+                )
+                s_obj = await session.get(SeriesModel, series_id)
+                if s_obj:
+                    if s_obj.publish_status == "pending":
+                        await promote_to_published(
+                            session,
+                            s_obj,
+                            source=getattr(item, "source", "scraper"),
+                            source_key=str(getattr(item, "source_id", series_id)),
+                        )
+                    s_obj.updated_at = datetime.utcnow()
+                await session.commit()
+
+                try:
+                    from app.api.v1.series_subscriptions import broadcast_new_episode_notification
+                    await broadcast_new_episode_notification(
+                        db=session,
+                        series_id=series_id,
+                        season_number=target_season_num,
+                        episode_number=current_ep,
+                        display_code=getattr(ep_entity, "code", None) or ep_entity.display_code,
+                    )
+                except Exception as sub_err:
+                    logger.warning(f"Error broadcasting episode notification: {sub_err}")
+        except Exception as db_err:
+            logger.warning(f"⚠️ [{log_tag}] {current_ep}-qism DB saqlashda xatolik (topic'ga yuklanmadi): {db_err}")
+            return "error"
+
+        topic_msg = await self._upload_video_to_chat(
+            video_msg=storage_msg, target_chat=target_chat, reply_to=thread_id, caption=ep_caption
+        )
+        print(f"  ✅ [{log_tag}] {current_ep}-qism saqlandi!", flush=True)
+        ep_code_val = getattr(ep_entity, "code", None) or ep_entity.display_code
+        season_pfx_conf = f"{target_season_num}-mavsum " if target_season_num else ""
+        confirm_text = (
+            f"🎬 <b>{html.escape(title)}</b> 🔢 <b>{season_pfx}{current_ep}-Qism</b>\n"
+            f"✅ <b>{season_pfx_conf}{current_ep}-qism</b> saqlandi va indekslandi.\n"
+            f"🔑 Qism kodi: <code>{ep_code_val}</code>\n"
+            f"📺 Serial kodi: <code>s_{series_id}</code>"
+        )
+        try:
+            await self.client.send_message(
+                target_chat, message=confirm_text, reply_to=(topic_msg.id if topic_msg else thread_id), parse_mode="html"
+            )
+        except Exception as conf_err:
+            logger.warning(f"Tasdiqlash xabari yuborilmadi: {conf_err}")
+        if log_tag == "ANITOOB":
+            await self._notify(
+                f"✅ <b>[Qism saqlandi]</b> {html.escape(title)}\n"
+                f"📌 <b>{season_pfx_conf}{current_ep}-qism</b> saqlandi va indekslandi.\n"
+                f"🔑 Qism kodi: <code>{ep_code_val}</code>\n"
+                f"📺 Serial kodi: <code>s_{series_id}</code>\n"
+                f"📊 Progress: {downloaded_in_session + 1}/{total_ep_count}"
+            )
+        return "saved"
+
+    async def _finalize_anime_series_status(
+        self,
+        *,
+        item: QueueItem,
+        thread_id: Optional[int],
+        series_id: Optional[int],
+        source: Any,
+        existing_series_id: Optional[int],
+        downloaded_in_session: int,
+        new_uploaded_in_session: int,
+        failed_ep_count: int,
+        existing_episodes_set: set[int],
+        total_ep_count: int,
+        max_episodes: Optional[int],
+        log_tag: str = "ANITOOB",
+    ) -> tuple[bool, str]:
+        """Clear cache and persist terminal QueueManager status so series never stays stuck in_progress."""
+        try:
+            await delete_cache_pattern("cache:series:*")
+            await delete_cache_pattern("cache:episode:*")
+        except Exception:
+            pass
+
+        if downloaded_in_session == 0:
+            logger.warning(f"⚠️ [{log_tag}] Hech qanday qism yuklanmadi (0/{total_ep_count}). Topic va baza tozalanmoqda...")
+            if thread_id and AUTO_TOPIC_CHAT_ID and not existing_series_id:
+                await self._delete_topic_safe(AUTO_TOPIC_CHAT_ID, thread_id)
+            async with async_session_factory() as del_sess:
+                if series_id and not existing_series_id:
+                    s_to_del = await del_sess.get(SeriesModel, series_id)
+                    if s_to_del:
+                        await del_sess.delete(s_to_del)
+                if source and getattr(source, "id", None) and not existing_series_id:
+                    src_to_del = await del_sess.get(SourceModel, source.id)
+                    if src_to_del:
+                        await del_sess.delete(src_to_del)
+                await del_sess.commit()
+            await QueueManager().update_status_async(item.id, "failed", error_message="Hech qanday qism yuklanmadi (0 qism)")
+            return False, "failed"
+
+        if max_episodes and new_uploaded_in_session > 0 and len(existing_episodes_set) < total_ep_count:
+            final_status = "queued"
+        elif new_uploaded_in_session == 0 and failed_ep_count > 0:
+            final_status = "failed"
+        elif new_uploaded_in_session == 0:
+            final_status = "already_exists"
+        else:
+            final_status = "published"
+
+        await QueueManager().update_status_async(
+            item.id,
+            final_status,
+            downloaded_episodes=downloaded_in_session,
+            episodes_count=total_ep_count,
+            error_message="Yangi qism saqlanmadi (rad etildi/xatolik)" if final_status == "failed" else None,
+        )
+        print(f"🎉 [{log_tag}] Serial yakunlandi! Jami {downloaded_in_session} ta qism (Status: {final_status}).", flush=True)
+        return (final_status != "failed"), final_status
+
     async def run_animeelar_anime(self, item: QueueItem, max_episodes: Optional[int] = None) -> bool:
         """
         Animeelar (@Animeelar_Bot) animesi bo'yicha to'liq moderator sikli:
@@ -2995,7 +3248,11 @@ class TelethonModeratorPipeline:
                     else:
                         season_id = target_season.id
                         existing_eps = await series_repo.get_episodes_by_season(season_id)
-                        existing_episodes_set = {ep.episode_number for ep in existing_eps}
+                        existing_episodes_set = {
+                            ep.episode_number
+                            for ep in existing_eps
+                            if not hasattr(ep, "translations") or ep.translations
+                        }
                         logger.info(f"🔄 Mavjud serial qayta tiklandi: ID={series_id}, S{target_season_num} qismlar: {sorted(list(existing_episodes_set))}")
                     if s_obj.source_id:
                         src_obj = await session.get(SourceModel, s_obj.source_id)
@@ -3148,6 +3405,8 @@ class TelethonModeratorPipeline:
 
         total_ep_count = ep_count
         downloaded_in_session = len(existing_episodes_set)
+        new_uploaded_in_session = 0
+        failed_ep_count = 0
         current_ep = 1
 
         latest_btn_msg = current_video_msg
@@ -3243,195 +3502,59 @@ class TelethonModeratorPipeline:
                 current_ep += 1
                 continue
 
-            season_pfx = f"{target_season_num}-Mavsum, " if target_season_num else ""
-            ep_caption = (
-                f"🎬 <b>{html.escape(title)}</b>\n"
-                f"🔢 <b>{season_pfx}{current_ep}-Qism</b>"
+            ep_outcome = await self._save_and_publish_anime_episode(
+                item=item,
+                title=title,
+                thread_id=thread_id,
+                series_id=series_id,
+                season_id=season_id,
+                target_season_num=target_season_num,
+                current_ep=current_ep,
+                total_ep_count=total_ep_count,
+                v_msg=v_msg,
+                storage_chat=storage_chat,
+                downloaded_in_session=downloaded_in_session,
+                log_tag="ANIMEELAR",
             )
-            topic_msg = await self._upload_video_to_chat(
-                video_msg=v_msg,
-                target_chat=target_chat,
-                reply_to=thread_id,
-                caption=ep_caption
-            )
-            storage_msg = topic_msg or v_msg
-            if storage_chat and str(storage_chat) != str(target_chat):
-                s_msg = await self._upload_video_to_chat(
-                    video_msg=topic_msg or v_msg,
-                    target_chat=storage_chat,
-                    reply_to=None,
-                    caption=ep_caption
-                )
-                if s_msg:
-                    storage_msg = s_msg
-
-            async with async_session_factory() as session:
-                series_repo = SeriesRepository(session)
-                series_service = SeriesService(repository=series_repo, telegram_api=telegram_client)
-                ep_entity = await series_service.create_episode(EpisodeCreate(
-                    season_id=season_id,
-                    episode_number=current_ep,
-                    title=f"{current_ep}-qism"
-                ))
-                ep_id = ep_entity.id
-
-                ep_bot_file_id = None
-                try:
-                    from telethon.utils import pack_bot_file_id
-                    if storage_msg and storage_msg.media:
-                        ep_bot_file_id = pack_bot_file_id(storage_msg.media)
-                except Exception:
-                    pass
-
-                ep_lang = getattr(item, "voiceover", None) or getattr(item, "language", None) or "O'zbekcha"
-                if str(ep_lang).strip().lower() in ("asosiy", "", "none"):
-                    ep_lang = "O'zbekcha"
-                try:
-                    await series_repo.add_episode_translation(
-                        episode_id=ep_id,
-                        language=ep_lang,
-                        telegram_file_id=ep_bot_file_id,
-                        storage_channel_message_id=storage_msg.id
-                    )
-                except ValueError as ve:
-                    logger.warning(f"⚠️ {current_ep}-qism tarjimasini biriktirishda xatolik: {ve}")
-                    current_ep += 1
-                    continue
-                is_valid, defects = final_check("episode", {
-                    "telegram_file_id": ep_bot_file_id,
-                    "storage_channel_message_id": storage_msg.id,
-                    "language": ep_lang,
-                    "season_number": target_season_num,
-                    "episode_number": current_ep,
-                    "duration": extract_message_duration(storage_msg) or extract_message_duration(v_msg),
-                })
-                if is_valid:
-                    v_ok, v_err = await verify_autopilot_media_vision(
-                        client=self.client,
-                        verifier=self.verifier,
-                        storage_msg=storage_msg,
-                        title=title,
-                        kind="series",
-                        season_number=target_season_num,
-                        episode_number=current_ep,
-                        num_frames=3,
-                        chunk_size_mb=15,
-                    )
-                    if not v_ok:
-                        is_valid = False
-                        defects = [{"code": "vision_content_mismatch", "message": v_err}]
-                        if self.notify_user:
-                            await self._notify(
-                                f"🛑 <b>Vision Gate Qism Chalkashligini Fosh Qildi!</b>\n"
-                                f"🎬 <b>Serial:</b> {title} (S{target_season_num}:E{current_ep})\n"
-                                f"⚠️ <b>Sabab:</b> {v_err}\n"
-                                f"🚫 Ushbu qism bazaga kiritilmadi va rad etildi."
-                            )
-
-                if is_valid:
-                    s_obj = await session.get(SeriesModel, series_id)
-                    if s_obj and s_obj.publish_status == "pending":
-                        await promote_to_published(
-                            session, s_obj,
-                            source=getattr(item, "source", "scraper"),
-                            source_key=str(getattr(item, "source_id", series_id))
-                        )
-                else:
-                    await record_rejection(
-                        session=session,
-                        media_type="episode",
-                        source=getattr(item, "source", "scraper"),
-                        source_key=f"ep_{series_id}_{current_ep}",
-                        title=f"{title} (S1:E{current_ep})",
-                        payload={"telegram_file_id": ep_bot_file_id, "storage_channel_message_id": storage_msg.id, "language": ep_lang},
-                        defects=defects,
-                        media_id=ep_id
-                    )
-                cur_s = await session.get(SeriesModel, series_id)
-                if cur_s:
-                    cur_s.updated_at = datetime.utcnow()
-                await session.commit()
-
-                # Obunachilarga yangi qism xabarnomasi
-                try:
-                    from app.api.v1.series_subscriptions import broadcast_new_episode_notification
-                    await broadcast_new_episode_notification(
-                        db=session,
-                        series_id=series_id,
-                        season_number=target_season_num,
-                        episode_number=current_ep,
-                        display_code=getattr(ep_entity, "code", None) or ep_entity.display_code
-                    )
-                except Exception as sub_err:
-                    logger.warning(f"Error broadcasting episode notification: {sub_err}")
+            if ep_outcome == "already_exists":
+                existing_episodes_set.add(current_ep)
+                downloaded_in_session = max(downloaded_in_session, len(existing_episodes_set))
+                current_ep += 1
+                continue
+            if ep_outcome in ("rejected", "error", "retry_skip"):
+                failed_ep_count += 1
+                current_ep += 1
+                continue
 
             downloaded_in_session += 1
+            new_uploaded_in_session += 1
             existing_episodes_set.add(current_ep)
             item.downloaded_episodes = downloaded_in_session
-            print(f"  ✅ [ANIMEELAR] {current_ep}-qism saqlandi!", flush=True)
-
-            # Topic ichiga tasdiqlash xabari
-            ep_code_val = getattr(ep_entity, "code", None) or ep_entity.display_code
-            season_pfx_conf = f"{target_season_num}-mavsum " if target_season_num else ""
-            confirm_text = (
-                f"🎬 <b>{html.escape(title)}</b> 🔢 <b>{season_pfx}{current_ep}-Qism</b>\n"
-                f"✅ <b>{season_pfx_conf}{current_ep}-qism</b> saqlandi va indekslandi.\n"
-                f"🔑 Qism kodi: <code>{ep_code_val}</code>\n"
-                f"📺 Serial kodi: <code>s_{series_id}</code>"
-            )
-            try:
-                reply_target = topic_video_msg.id if topic_video_msg else thread_id
-                await self.client.send_message(
-                    target_chat,
-                    message=confirm_text,
-                    reply_to=reply_target,
-                    parse_mode="html"
-                )
-            except Exception as conf_err:
-                logger.warning(f"Tasdiqlash xabari yuborilmadi: {conf_err}")
-
-            QueueManager().update_status(
+            await QueueManager().update_status_async(
                 item.id,
                 "published" if (downloaded_in_session >= total_ep_count and not max_episodes) else "in_progress",
                 downloaded_episodes=downloaded_in_session,
-                episodes_count=total_ep_count
+                episodes_count=total_ep_count,
             )
 
             current_ep += 1
             await asyncio.sleep(1.5)
 
-        try:
-            await delete_cache_pattern("cache:series:*")
-            await delete_cache_pattern("cache:episode:*")
-        except Exception:
-            pass
-
-        if downloaded_in_session == 0:
-            logger.warning(f"⚠️ [ANIMEELAR] Hech qanday qism yuklanmadi (0/{total_ep_count}). Topic va baza tozalanmoqda...")
-            if thread_id and AUTO_TOPIC_CHAT_ID and not existing_series_id:
-                await self._delete_topic_safe(AUTO_TOPIC_CHAT_ID, thread_id)
-            async with async_session_factory() as del_sess:
-                if series_id and not existing_series_id:
-                    s_to_del = await del_sess.get(SeriesModel, series_id)
-                    if s_to_del:
-                        await del_sess.delete(s_to_del)
-                if source and getattr(source, "id", None) and not existing_series_id:
-                    src_to_del = await del_sess.get(SourceModel, source.id)
-                    if src_to_del:
-                        await del_sess.delete(src_to_del)
-                await del_sess.commit()
-            QueueManager().update_status(item.id, "failed", error_message="Hech qanday qism yuklanmadi (0 qism)")
-            return False
-
-        final_status = "published" if (downloaded_in_session >= total_ep_count and not max_episodes) else "in_progress"
-        QueueManager().update_status(
-            item.id,
-            final_status,
-            downloaded_episodes=downloaded_in_session,
-            episodes_count=total_ep_count
+        ok_final, _ = await self._finalize_anime_series_status(
+            item=item,
+            thread_id=thread_id,
+            series_id=series_id,
+            source=None if existing_series_id else locals().get("source"),
+            existing_series_id=existing_series_id,
+            downloaded_in_session=downloaded_in_session,
+            new_uploaded_in_session=new_uploaded_in_session,
+            failed_ep_count=failed_ep_count,
+            existing_episodes_set=existing_episodes_set,
+            total_ep_count=total_ep_count,
+            max_episodes=max_episodes,
+            log_tag="ANIMEELAR",
         )
-        print(f"🎉 [ANIMEELAR] Serial yakunlandi! Jami {downloaded_in_session} ta qism saqlandi (Status: {final_status}).", flush=True)
-        return True
+        return ok_final
 
     async def run_anitoob_anime(self, item: QueueItem, max_episodes: Optional[int] = None) -> bool:
         """
@@ -4006,7 +4129,11 @@ class TelethonModeratorPipeline:
                     else:
                         season_id = target_season.id
                         existing_eps = await series_repo.get_episodes_by_season(season_id)
-                        existing_episodes_set = {ep.episode_number for ep in existing_eps}
+                        existing_episodes_set = {
+                            ep.episode_number
+                            for ep in existing_eps
+                            if not hasattr(ep, "translations") or ep.translations
+                        }
                         logger.info(f"🔄 Mavjud serial qayta tiklandi: ID={series_id}, S{target_season_num} qismlar: {sorted(list(existing_episodes_set))}")
                     if s_obj.source_id:
                         src_obj = await session.get(SourceModel, s_obj.source_id)
@@ -4158,6 +4285,8 @@ class TelethonModeratorPipeline:
 
         total_ep_count = ep_count
         downloaded_in_session = len(existing_episodes_set)
+        new_uploaded_in_session = 0
+        failed_ep_count = 0
         current_ep = 1
         consecutive_missing = 0
 
@@ -4405,206 +4534,65 @@ class TelethonModeratorPipeline:
                 except Exception as top_err:
                     logger.warning(f"Topic ochishda xatolik: {top_err}")
 
-            season_pfx = f"{target_season_num}-Mavsum, " if target_season_num else ""
-            ep_caption = (
-                f"🎬 <b>{html.escape(title)}</b>\n"
-                f"🔢 <b>{season_pfx}{current_ep}-Qism</b>"
+            ep_outcome = await self._save_and_publish_anime_episode(
+                item=item,
+                title=title,
+                thread_id=thread_id,
+                series_id=series_id,
+                season_id=season_id,
+                target_season_num=target_season_num,
+                current_ep=current_ep,
+                total_ep_count=total_ep_count,
+                v_msg=v_msg,
+                storage_chat=storage_chat,
+                downloaded_in_session=downloaded_in_session,
+                log_tag="ANITOOB",
             )
-            topic_msg = await self._upload_video_to_chat(
-                video_msg=v_msg,
-                target_chat=target_chat,
-                reply_to=thread_id,
-                caption=ep_caption
-            )
-            storage_msg = topic_msg or v_msg
-            if storage_chat and str(storage_chat) != str(target_chat):
-                s_msg = await self._upload_video_to_chat(
-                    video_msg=topic_msg or v_msg,
-                    target_chat=storage_chat,
-                    reply_to=None,
-                    caption=ep_caption
-                )
-                if s_msg:
-                    storage_msg = s_msg
-
-            async with async_session_factory() as session:
-                series_repo = SeriesRepository(session)
-                series_service = SeriesService(repository=series_repo, telegram_api=telegram_client)
-                ep_entity = await series_service.create_episode(EpisodeCreate(
-                    season_id=season_id,
-                    episode_number=current_ep,
-                    title=f"{current_ep}-qism"
-                ))
-                ep_id = ep_entity.id
-
-                ep_bot_file_id = None
-                try:
-                    from telethon.utils import pack_bot_file_id
-                    if storage_msg and storage_msg.media:
-                        ep_bot_file_id = pack_bot_file_id(storage_msg.media)
-                except Exception:
-                    pass
-
-                ep_lang = getattr(item, "voiceover", None) or getattr(item, "language", None) or "O'zbekcha"
-                if str(ep_lang).strip().lower() in ("asosiy", "", "none"):
-                    ep_lang = "O'zbekcha"
-                try:
-                    await series_repo.add_episode_translation(
-                        episode_id=ep_id,
-                        language=ep_lang,
-                        telegram_file_id=ep_bot_file_id,
-                        storage_channel_message_id=storage_msg.id
-                    )
-                except ValueError as ve:
-                    logger.warning(f"⚠️ {current_ep}-qism tarjimasini biriktirishda xatolik: {ve}")
-                    current_ep += 1
-                    continue
-                is_valid, defects = final_check("episode", {
-                    "telegram_file_id": ep_bot_file_id,
-                    "storage_channel_message_id": storage_msg.id,
-                    "language": ep_lang,
-                    "season_number": target_season_num,
-                    "episode_number": current_ep,
-                    "duration": extract_message_duration(storage_msg) or extract_message_duration(v_msg),
-                })
-                if is_valid:
-                    v_ok, v_err = await verify_autopilot_media_vision(
-                        client=self.client,
-                        verifier=self.verifier,
-                        storage_msg=storage_msg,
-                        title=title,
-                        kind="series",
-                        season_number=target_season_num,
-                        episode_number=current_ep,
-                        num_frames=3,
-                        chunk_size_mb=15,
-                    )
-                    if not v_ok:
-                        is_valid = False
-                        defects = [{"code": "vision_content_mismatch", "message": v_err}]
-                        if self.notify_user:
-                            await self._notify(
-                                f"🛑 <b>Vision Gate Qism Chalkashligini Fosh Qildi!</b>\n"
-                                f"🎬 <b>Serial:</b> {title} (S{target_season_num}:E{current_ep})\n"
-                                f"⚠️ <b>Sabab:</b> {v_err}\n"
-                                f"🚫 Ushbu qism bazaga kiritilmadi va rad etildi."
-                            )
-
-                if is_valid:
-                    s_obj = await session.get(SeriesModel, series_id)
-                    if s_obj and s_obj.publish_status == "pending":
-                        await promote_to_published(
-                            session, s_obj,
-                            source=getattr(item, "source", "scraper"),
-                            source_key=str(getattr(item, "source_id", series_id))
-                        )
-                else:
-                    await record_rejection(
-                        session=session,
-                        media_type="episode",
-                        source=getattr(item, "source", "scraper"),
-                        source_key=f"ep_{series_id}_{current_ep}",
-                        title=f"{title} (S1:E{current_ep})",
-                        payload={"telegram_file_id": ep_bot_file_id, "storage_channel_message_id": storage_msg.id, "language": ep_lang},
-                        defects=defects,
-                        media_id=ep_id
-                    )
-                cur_s = await session.get(SeriesModel, series_id)
-                if cur_s:
-                    cur_s.updated_at = datetime.utcnow()
-                await session.commit()
-
-                # Obunachilarga yangi qism xabarnomasi
-                try:
-                    from app.api.v1.series_subscriptions import broadcast_new_episode_notification
-                    await broadcast_new_episode_notification(
-                        db=session,
-                        series_id=series_id,
-                        season_number=target_season_num,
-                        episode_number=current_ep,
-                        display_code=getattr(ep_entity, "code", None) or ep_entity.display_code
-                    )
-                except Exception as sub_err:
-                    logger.warning(f"Error broadcasting episode notification: {sub_err}")
+            if ep_outcome == "already_exists":
+                existing_episodes_set.add(current_ep)
+                downloaded_in_session = max(downloaded_in_session, len(existing_episodes_set))
+                consecutive_missing = 0
+                current_ep += 1
+                continue
+            if ep_outcome in ("rejected", "error", "retry_skip"):
+                failed_ep_count += 1
+                current_ep += 1
+                continue
 
             downloaded_in_session += 1
+            new_uploaded_in_session += 1
             existing_episodes_set.add(current_ep)
             item.downloaded_episodes = downloaded_in_session
             consecutive_missing = 0
-            print(f"  ✅ [ANITOOB] {current_ep}-qism saqlandi!", flush=True)
-
-            # Topic ichiga tasdiqlash xabari
-            ep_code_val = getattr(ep_entity, "code", None) or ep_entity.display_code
-            season_pfx_conf = f"{target_season_num}-mavsum " if target_season_num else ""
-            confirm_text = (
-                f"🎬 <b>{html.escape(title)}</b> 🔢 <b>{season_pfx}{current_ep}-Qism</b>\n"
-                f"✅ <b>{season_pfx_conf}{current_ep}-qism</b> saqlandi va indekslandi.\n"
-                f"🔑 Qism kodi: <code>{ep_code_val}</code>\n"
-                f"📺 Serial kodi: <code>s_{series_id}</code>"
-            )
-            try:
-                reply_target = topic_msg.id if topic_msg else thread_id
-                await self.client.send_message(
-                    target_chat,
-                    message=confirm_text,
-                    reply_to=reply_target,
-                    parse_mode="html"
-                )
-            except Exception as conf_err:
-                logger.warning(f"Tasdiqlash xabari yuborilmadi: {conf_err}")
-
-            await self._notify(
-                f"✅ <b>[Qism saqlandi]</b> {html.escape(title)}\n"
-                f"📌 <b>{season_pfx_conf}{current_ep}-qism</b> saqlandi va indekslandi.\n"
-                f"🔑 Qism kodi: <code>{ep_code_val}</code>\n"
-                f"📺 Serial kodi: <code>s_{series_id}</code>\n"
-                f"📊 Progress: {downloaded_in_session}/{total_ep_count}"
-            )
-
-            QueueManager().update_status(
+            await QueueManager().update_status_async(
                 item.id,
                 "published" if (downloaded_in_session >= total_ep_count and not max_episodes) else "in_progress",
                 downloaded_episodes=downloaded_in_session,
-                episodes_count=total_ep_count
+                episodes_count=total_ep_count,
             )
 
             current_ep += 1
             await asyncio.sleep(1.0)
 
-        try:
-            await delete_cache_pattern("cache:series:*")
-            await delete_cache_pattern("cache:episode:*")
-        except Exception:
-            pass
-
-        if downloaded_in_session == 0:
-            logger.warning(f"⚠️ [ANITOOB] Hech qanday qism yuklanmadi (0/{total_ep_count}). Topic va baza tozalanmoqda...")
-            if thread_id and AUTO_TOPIC_CHAT_ID and not existing_series_id:
-                await self._delete_topic_safe(AUTO_TOPIC_CHAT_ID, thread_id)
-            async with async_session_factory() as del_sess:
-                if series_id and not existing_series_id:
-                    s_to_del = await del_sess.get(SeriesModel, series_id)
-                    if s_to_del:
-                        await del_sess.delete(s_to_del)
-                if source and getattr(source, "id", None) and not existing_series_id:
-                    src_to_del = await del_sess.get(SourceModel, source.id)
-                    if src_to_del:
-                        await del_sess.delete(src_to_del)
-                await del_sess.commit()
-            QueueManager().update_status(item.id, "failed", error_message="Hech qanday qism yuklanmadi (0 qism)")
-            return False
-
-        final_status = "published" if (downloaded_in_session >= total_ep_count and not max_episodes) else "in_progress"
-        QueueManager().update_status(
-            item.id,
-            final_status,
-            downloaded_episodes=downloaded_in_session,
-            episodes_count=total_ep_count
+        ok_final, final_status = await self._finalize_anime_series_status(
+            item=item,
+            thread_id=thread_id,
+            series_id=series_id,
+            source=None if existing_series_id else locals().get("source"),
+            existing_series_id=existing_series_id,
+            downloaded_in_session=downloaded_in_session,
+            new_uploaded_in_session=new_uploaded_in_session,
+            failed_ep_count=failed_ep_count,
+            existing_episodes_set=existing_episodes_set,
+            total_ep_count=total_ep_count,
+            max_episodes=max_episodes,
+            log_tag="ANITOOB",
         )
-        print(f"🎉 [ANITOOB] Serial yakunlandi! Jami {downloaded_in_session} ta qism saqlandi (Status: {final_status}).", flush=True)
+        if not ok_final:
+            return False
         await self._notify(
             f"🎉 <b>[Tugatildi]</b> {html.escape(title)}\n"
-            f"✅ <b>{target_season_num}-mavsum</b> muvaffaqiyatli yakunlandi!\n"
+            f"✅ <b>{target_season_num}-mavsum</b> muvaffaqiyatli yakunlandi ({final_status})!\n"
             f"📦 Saqlangan qismlar: {downloaded_in_session}/{total_ep_count}\n"
             f"📺 Serial kodi: <code>s_{series_id}</code>\n"
             f"💬 Topic ID: <code>{thread_id}</code>"
