@@ -77,7 +77,11 @@ from scraper.admission_gate import (
     resolve_rejection,
     promote_to_published,
 )
-from scraper.autopilot_vision_gate import verify_autopilot_media_vision, should_trigger_vision_check
+from scraper.autopilot_vision_gate import (
+    detect_filename_episode_anomaly,
+    verify_autopilot_media_vision,
+    should_trigger_vision_check,
+)
 from scraper.smm_worker import maybe_enqueue_smm_for_movie
 from scraper.video_verifier import VideoVerifier
 
@@ -1886,6 +1890,10 @@ class TelethonModeratorPipeline:
                         filename=v_fname,
                         caption=v_cap,
                     )
+                    if cons_ok:
+                        fn_anom = detect_filename_episode_anomaly(v_fname, expected_season=s_num, expected_episode=ep_num)
+                        if fn_anom:
+                            cons_ok, cons_reason = False, fn_anom
                     if not cons_ok:
                         logger.warning(f"⚠️ [4d ZIDDIYAT]: {cons_reason} -> needs_review")
                         QueueManager().update_status(item.id, "needs_review", error_message=cons_reason)
@@ -2009,6 +2017,10 @@ class TelethonModeratorPipeline:
                         chunk_size_mb=15,
                     )
                     if not v_ok:
+                        if (v_err or "").startswith("vision_unavailable:"):
+                            logger.warning(f"⏸️ Vision Gate vaqtincha mavjud emas (S{s_num}:E{ep_num}): {v_err} -> queued")
+                            await QueueManager().update_status_async(item.id, "queued", error_message=(v_err or "vision_unavailable")[:300])
+                            return False
                         logger.warning(f"🛑 Vision Gate rad etdi (S{s_num}:E{ep_num}): {v_err}")
                         v_defects = [{"code": "vision_content_mismatch", "message": v_err}]
                         async with async_session_factory() as session:
@@ -2508,6 +2520,23 @@ class TelethonModeratorPipeline:
         log_tag: str = "ANITOOB",
     ) -> str:
         """Validate, save DB episode+translation atomically BEFORE uploading to forum topic."""
+        v_fname = getattr(getattr(v_msg, "file", None), "name", None) or ""
+        v_cap = getattr(v_msg, "text", None) or getattr(v_msg, "message", None) or ""
+        exp_season = target_season_num or 1
+        cons_ok, cons_reason = verify_season_episode_consistency(
+            btn_season=exp_season,
+            btn_episode=current_ep,
+            filename=v_fname,
+            caption=v_cap,
+        )
+        if cons_ok:
+            fn_anom = detect_filename_episode_anomaly(v_fname, expected_season=exp_season, expected_episode=current_ep)
+            if fn_anom:
+                cons_ok, cons_reason = False, fn_anom
+        if not cons_ok:
+            logger.warning(f"⚠️ [{log_tag}] [4d ZIDDIYAT] S{exp_season}:E{current_ep}: {cons_reason}")
+            return "rejected"
+
         target_chat = AUTO_TOPIC_CHAT_ID or storage_chat
         season_pfx = f"{target_season_num}-Mavsum, " if target_season_num else ""
         ep_caption = f"🎬 <b>{html.escape(title)}</b>\n🔢 <b>{season_pfx}{current_ep}-Qism</b>"
@@ -2554,6 +2583,9 @@ class TelethonModeratorPipeline:
                 chunk_size_mb=15,
             )
             if not v_ok:
+                if (v_err or "").startswith("vision_unavailable:"):
+                    logger.warning(f"⏸️ [{log_tag}] Vision Gate vaqtincha mavjud emas (S{target_season_num}:E{current_ep}): {v_err}")
+                    return "vision_unavailable"
                 is_valid = False
                 defects = [{"code": "vision_content_mismatch", "message": v_err}]
                 if self.notify_user:
@@ -3516,6 +3548,9 @@ class TelethonModeratorPipeline:
                 downloaded_in_session=downloaded_in_session,
                 log_tag="ANIMEELAR",
             )
+            if ep_outcome == "vision_unavailable":
+                await QueueManager().update_status_async(item.id, "queued", error_message="vision_unavailable: Vision API kvota/tarmoq kutishda")
+                return False
             if ep_outcome == "already_exists":
                 existing_episodes_set.add(current_ep)
                 downloaded_in_session = max(downloaded_in_session, len(existing_episodes_set))
@@ -4479,7 +4514,14 @@ class TelethonModeratorPipeline:
                         condition=lambda msgs: any(m.media and getattr(m.media, "document", None) for m in msgs)
                     )
                     if new_v_msgs:
-                        v_msg = new_v_msgs[0]
+                        matched_v = next(
+                            (
+                                m for m in new_v_msgs
+                                if (re.search(r'(\d+)\s*[-_]?\s*qism', (m.text or '')) and int(re.search(r'(\d+)\s*[-_]?\s*qism', m.text).group(1)) == current_ep)
+                            ),
+                            None,
+                        )
+                        v_msg = matched_v or new_v_msgs[0]
                         latest_btn_msg = v_msg
                     else:
                         recent_check = await self.client.get_messages(target_bot, limit=2)
@@ -4548,6 +4590,9 @@ class TelethonModeratorPipeline:
                 downloaded_in_session=downloaded_in_session,
                 log_tag="ANITOOB",
             )
+            if ep_outcome == "vision_unavailable":
+                await QueueManager().update_status_async(item.id, "queued", error_message="vision_unavailable: Vision API kvota/tarmoq kutishda")
+                return False
             if ep_outcome == "already_exists":
                 existing_episodes_set.add(current_ep)
                 downloaded_in_session = max(downloaded_in_session, len(existing_episodes_set))
@@ -4961,6 +5006,11 @@ class TelethonModeratorPipeline:
                 chunk_size_mb=15,
             )
             if not v_ok:
+                if (v_err or "").startswith("vision_unavailable:"):
+                    logger.warning(f"⏸️ Vision Gate film uchun vaqtincha mavjud emas ('{title}'): {v_err} -> queued")
+                    await delete_storage_message_safe(self.client, storage_chat, getattr(storage_msg, "id", None))
+                    await QueueManager().update_status_async(item.id, "queued", error_message=(v_err or "vision_unavailable")[:300])
+                    return False
                 is_valid = False
                 defects = [{"code": "vision_content_mismatch", "defect": "vision_content_mismatch", "message": v_err}]
                 if self.notify_user:

@@ -960,7 +960,10 @@ async def run_smm_worker_tick(
             if int(buffered) == 0 or need_prime_rubric:
                 gen_job = await auto_pick_catalog_movie(db, now_local=now_local, rubric_only=(int(buffered) > 0 and need_prime_rubric))
     if gen_job and tg_client and storage_chat_id:
-        updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
+        from app.core.quota_budget import get_render_media_lock
+
+        async with get_render_media_lock():
+            updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
         if updated_gen.status != "failed":
             generated = 1
 

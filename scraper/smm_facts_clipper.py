@@ -134,31 +134,45 @@ def read_wav_pcm(wav_path: str) -> Tuple[np.ndarray, int]:
 
 async def generate_facts_script(title: str, year: Optional[int] = None, api_key: Optional[str] = None) -> Dict[str, Any]:
     """Generate Hook-driven Uzbek 'Bilasizmi?' cinema facts JSON via Gemini."""
-    key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
-    if not key:
+    from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
+
+    keys = resolve_gemini_keys("smm", api_key=api_key)
+    if not keys:
         raise RuntimeError("GEMINI_API_KEY sozlanmagan")
     prompt = f"'{title} ({year or ''})' filmi haqida 'BILASIZMI?' formatida 4 ta haqiqiy fakt va 1 ta yakuniy savoldan iborat 85-105 so'zli o'zbekcha diktor ssenariy JSON qaytar: {{\"title\":\"{title}\",\"year\":{year or 'null'},\"badge\":\"BILASIZMI?\",\"segments\":[{{\"text\":\"...\",\"callout\":\"...\"}}]}}"
     async with httpx.AsyncClient(timeout=30.0) as client:
         for model in _SCRIPT_MODELS:
-            r = await client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}", json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.65}})
-            if r.status_code == 200:
-                raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = parse_facts_script_json(raw, fallback_title=title, fallback_year=year)
-                if parsed["segments"]:
-                    return parsed
+            for key in keys:
+                if is_key_model_cooled_down(key, model):
+                    continue
+                r = await client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}", json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.65}})
+                if r.status_code == 200:
+                    raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    parsed = parse_facts_script_json(raw, fallback_title=title, fallback_year=year)
+                    if parsed["segments"]:
+                        return parsed
+                elif r.status_code in (401, 403, 404, 429, 503):
+                    mark_key_model_cooldown(key, model, r.status_code)
     raise RuntimeError("Gemini facts script yaratilmadi")
 
 
 async def synthesize_uzbek_tts(text: str, api_key: Optional[str] = None, voice: str = "Charon") -> bytes:
-    """Synthesize continuous Uzbek voiceover via Gemini TTS with 429 fallback."""
-    key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
-    if not key:
+    """Synthesize continuous Uzbek voiceover via Gemini TTS with dedicated TTS keys and 429 rotation."""
+    from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
+
+    keys = resolve_gemini_keys("tts", api_key=api_key)
+    if not keys:
         raise RuntimeError("GEMINI_API_KEY sozlanmagan")
     async with httpx.AsyncClient(timeout=60.0) as client:
         for model in _TTS_MODELS:
-            r = await client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}", json={"contents": [{"parts": [{"text": text}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}})
-            if r.status_code == 200:
-                return base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+            for key in keys:
+                if is_key_model_cooled_down(key, model):
+                    continue
+                r = await client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}", json={"contents": [{"parts": [{"text": text}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}})
+                if r.status_code == 200:
+                    return base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+                if r.status_code in (401, 403, 404, 429, 503):
+                    mark_key_model_cooldown(key, model, r.status_code)
     raise RuntimeError("Gemini TTS audio yaratilmadi")
 
 

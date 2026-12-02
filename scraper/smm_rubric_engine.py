@@ -15,7 +15,7 @@ from PIL import Image
 
 from scraper.smm_clipper import resolve_ffmpeg_bin
 from scraper.smm_facts_clipper import compute_movie_sample_windows, normalize_tts_wav, probe_video_duration, read_wav_pcm
-from scraper.smm_rubric_planner import digits_to_uz_2plus2_spoken, lat_to_uz_cyrillic_tts
+from scraper.smm_rubric_planner import digits_to_uz_2plus2_spoken, prepare_rubric_tts_text
 from scraper.smm_rubric_visuals import build_rubric_ass, render_rubric_cover_png, render_rubric_hud_png, render_rubric_outro_png
 
 _SCRIPT_MODELS = (
@@ -80,6 +80,27 @@ def extract_video_frame_bytes(video_path: str, ts_sec: float) -> Optional[bytes]
     return None
 
 
+_CLICHE_PREFIX_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:media\s*plus(?:\s*smm)?(?:\s*official)?(?:\s+taqdim\s+etadi)?)"
+    r"|(?:salom(?:,?\s*(?:aziz|qadrli)?\s*do['ʻ’]?stlar(?:im)?)?)"
+    r"|(?:bugungi\s+videomizda)|(?:ushbu\s+videoda)|(?:diqqat\s+qiling)"
+    r")[\s!.,:—–-]*",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_rubric_segments_uz(segments: List[str]) -> List[str]:
+    """Strip branded intros and robotic clichés while preserving natural story sentences."""
+    cleaned: List[str] = []
+    for raw in segments:
+        txt = _CLICHE_PREFIX_RE.sub("", str(raw or "").strip()).strip()
+        txt = re.sub(r"\bMedia\s*Plus(?:\s*SMM)?\b", "", txt, flags=re.IGNORECASE).strip(" ,:-")
+        if txt:
+            cleaned.append(txt[0].upper() + txt[1:] if len(txt) > 1 else txt.upper())
+    return cleaned
+
+
 async def generate_rubric_script_uz(
     rubric: str,
     title: str,
@@ -90,28 +111,33 @@ async def generate_rubric_script_uz(
     api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Generate grounded Uzbek rubric voiceover script strictly from real DB metadata."""
-    key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
-    if not key:
+    from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
+
+    keys = resolve_gemini_keys("smm", api_key=api_key)
+    if not keys:
         raise RuntimeError("GEMINI_API_KEY sozlanmagan")
     fact_prompt = (
-        f"MediaPlus SMM uchun '{title}' ({year or ''}) haqida '{rubric}' rubrikasida o'zbek tilida JSON qaytar.\n"
+        f"Sen o'zbek tilidagi professional kino ssenariynavissisan. '{title}' ({year or ''}) filmi haqida '{rubric}' rubrikasi uchun tabiiy, jonli og'zaki hikoya JSON qaytar.\n"
         f"FAKAT quyidagi real ma'lumotlarga tayan (aslo soxta fakt, mukofot yoki raqam to'qima):\n"
         f"- Sarlavha: {title}\n- Yil: {year or ''}\n- IMDb: {imdb_rating or ''}\n- Janr: {genres or ''}\n"
         f"- Tavsif: {(description or '')[:550]}\n"
-        "Qoidalar: birinchi gapda tomoshabinni ushlab qoluvchi sirli/keskin ilgak bo'lsin (quruq ensiklopediya yozma); har gap 8-13 so'zdan oshmasin; aslo 18+/qimor/pirat so'zlar ishlatma; jami ovoz 48 soniyadan oshmasin.\n"
-        "MUHIM: \"headline\" maydoni aslo film nomini takrorlamasin — qiziqish uyg'otadigan 3-5 so'zli o'zbekcha ilgak bo'lsin.\n"
-        "Return STRICT JSON ONLY: {\"headline\":\"3-5 so'zli qiziqtiruvchi sarlavha\",\"segments\":[\"4 ta qisqa, keskin va tabiiy o'zbekcha jumla\"]}"
+        "Qoidalar:\n"
+        "1) TAQIQLANGAN: 'MediaPlus', 'SMM', 'taqdim etadi', 'salom', 'aziz do\\'stlar', 'ushbu videoda', 'kanalimizga obuna' kabi kirish klishelarini ASLO yozma!\n"
+        "2) Kirish so'zisiz to'g'ridan-to'g'ri filmning eng qiziq siri yoki keskin voqeasi bilan boshla.\n"
+        "3) Jumlalar quruq entsiklopediya emas, jonli, ravon va tabiiy o'zbekcha talaffuzda (qiyin qisqartmalarsiz: 'IMDb' o'rniga 'reyting', 'CGI' o'rniga 'maxsus effektlar') bo'lsin; har gap 7-12 so'z.\n"
+        "4) 'headline' maydoni film nomini takrorlamasin — 3-5 so'zli o'zbekcha ilgak bo'lsin.\n"
+        "Return STRICT JSON ONLY: {\"headline\":\"3-5 so'zli ilgak\",\"segments\":[\"4 ta tabiiy o'zbekcha jumla\"]}"
     )
     from scraper.smm_scene_finder import (
         build_gemini_generation_config,
         extract_gemini_response_text,
-        iter_gemini_api_keys,
     )
 
-    keys = iter_gemini_api_keys(key)
     async with httpx.AsyncClient(timeout=30.0) as client:
         for k in keys:
             for model in _SCRIPT_MODELS:
+                if is_key_model_cooled_down(k, model):
+                    continue
                 r = await client.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k}",
                     json={
@@ -128,7 +154,7 @@ async def generate_rubric_script_uz(
                             obj = obj[0] if obj and isinstance(obj[0], dict) else {}
                         if not isinstance(obj, dict):
                             continue
-                        segs = [str(s).strip() for s in (obj.get("segments") or []) if str(s).strip()]
+                        segs = _sanitize_rubric_segments_uz([str(s).strip() for s in (obj.get("segments") or []) if str(s).strip()])
                         if segs:
                             headline = str(obj.get("headline") or "").strip()
                             if not headline or headline.lower() == str(title or "").strip().lower():
@@ -136,27 +162,36 @@ async def generate_rubric_script_uz(
                             return {"headline": headline[:70], "segments": segs[:5]}
                     except Exception:
                         continue
+                elif r.status_code in (401, 403, 404, 429, 503):
+                    mark_key_model_cooldown(k, model, r.status_code)
     raise RuntimeError("Gemini rubric script yaratilmadi")
 
 
 async def synthesize_single_take_tts(text_cyrillic: str, api_key: Optional[str] = None, voice: str = "Charon") -> bytes:
-    """Synthesize full narration + CTA in one single Gemini TTS call for seamless timbre."""
-    key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
-    if not key:
+    """Synthesize full narration + CTA in one single Gemini TTS call using dedicated TTS keys with rotation."""
+    from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
+
+    keys = resolve_gemini_keys("tts", api_key=api_key)
+    if not keys:
         raise RuntimeError("GEMINI_API_KEY sozlanmagan")
     import base64
 
     async with httpx.AsyncClient(timeout=60.0) as client:
         for model in _TTS_MODELS:
-            r = await client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
-                json={
-                    "contents": [{"parts": [{"text": text_cyrillic}]}],
-                    "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}},
-                },
-            )
-            if r.status_code == 200:
-                return base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+            for key in keys:
+                if is_key_model_cooled_down(key, model):
+                    continue
+                r = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
+                    json={
+                        "contents": [{"parts": [{"text": text_cyrillic}]}],
+                        "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}},
+                    },
+                )
+                if r.status_code == 200:
+                    return base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+                if r.status_code in (401, 403, 404, 429, 503):
+                    mark_key_model_cooldown(key, model, r.status_code)
     raise RuntimeError("Gemini TTS audio yaratilmadi")
 
 
@@ -180,14 +215,15 @@ def render_rubric_reels_mp4(
 
     with tempfile.TemporaryDirectory() as td:
         ass_path = os.path.join(td, "subs.ass")
-        build_rubric_ass(clauses, ass_path)
+        story_clauses = [c for c in clauses if c[0] < max(0.0, narration_end - 0.05)] or clauses[:1]
+        build_rubric_ass(story_clauses, ass_path)
         seg_files = []
         for idx, (st, dur) in enumerate(windows):
             probe_jpg = os.path.join(td, f"p_{idx}.jpg")
             subprocess.run([ffmpeg, "-y", "-ss", f"{st + dur * 0.5:.2f}", "-i", video_path, "-frames:v", "1", "-vf", "scale=480:270", probe_jpg], capture_output=True, timeout=30)
             fx = compute_subject_focus_x(probe_jpg) if os.path.exists(probe_jpg) else 0.50
             is_outro = idx == len(windows) - 1
-            blur_f = ",gblur=sigma=24,eq=contrast=1.04:brightness=-0.22" if is_outro else ",unsharp=5:5:0.4:3:3:0.0,eq=contrast=1.07:saturation=1.10"
+            blur_f = ",gblur=sigma=26,eq=contrast=1.06:brightness=-0.34:saturation=0.72" if is_outro else ",unsharp=5:5:0.4:3:3:0.0,eq=contrast=1.07:saturation=1.10"
             vf = f"crop=min(iw\\,ih*0.78):ih:(iw-ow)*{fx:.2f}:0,scale={w}:-2:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1{blur_f},fps=24,format=yuv420p"
             seg = os.path.join(td, f"seg_{idx:02d}.mp4")
             subprocess.run([ffmpeg, "-y", "-ss", f"{st:.2f}", "-t", f"{dur:.2f}", "-i", video_path, "-an", "-vf", vf, "-r", "24", "-c:v", "libx264", *enc, seg], capture_output=True, check=True, timeout=90)
@@ -312,8 +348,8 @@ async def create_rubric_smm_clip(
     total_dur = probe_video_duration(video_path)
     script = await generate_rubric_script_uz(rubric, title, year, imdb_rating, description, genres)
     story_segs = [s.strip() for s in script["segments"] if s.strip()]
-    cta_p1 = "Filmni to'liq o'zbek tilida tomosha qilish uchun"
-    cta_p2 = "Telegram botimizga o'ting."
+    cta_p1 = "Bu filmni to'liq o'zbek tilida ko'rish uchun"
+    cta_p2 = "Telegram botimizga kiring."
     cta_disp = f"Kod: {movie_code[:2]} {movie_code[2:]}." if len(movie_code) == 4 else f"Kod: {movie_code}."
     cta_spoken = f"Kod: {digits_to_uz_2plus2_spoken(movie_code)}."
 
@@ -323,7 +359,7 @@ async def create_rubric_smm_clip(
     ]
     raw_audio_segments: List[Tuple[bytes, str, bool]] = []
     for raw_lat, disp_txt, is_story in tts_inputs:
-        seg_bytes = await synthesize_single_take_tts(lat_to_uz_cyrillic_tts(raw_lat))
+        seg_bytes = await synthesize_single_take_tts(prepare_rubric_tts_text(raw_lat))
         raw_audio_segments.append((seg_bytes, disp_txt, is_story))
 
     w, h = (720, 1280) if low_ram else (1080, 1920)

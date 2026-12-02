@@ -47,10 +47,37 @@ def digits_to_uz_2plus2_spoken(code: str) -> str:
     return " ".join(_ONES[int(d)] for d in digits)
 
 
+def uz_int_to_words(n: int) -> str:
+    """Convert non-negative integer (0..999999) into natural Uzbek words."""
+    if n < 0:
+        return f"minus {uz_int_to_words(-n)}"
+    if n < 10:
+        return _ONES[n]
+    if n < 100:
+        return _two_digits_uz(f"{n:02d}")
+    if n < 1000:
+        h, rem = divmod(n, 100)
+        head = "yuz" if h == 1 else f"{_ONES[h]} yuz"
+        return head if rem == 0 else f"{head} {uz_int_to_words(rem)}"
+    if n < 1_000_000:
+        th, rem = divmod(n, 1000)
+        head = "bir ming" if th == 1 else f"{uz_int_to_words(th)} ming"
+        return head if rem == 0 else f"{head} {uz_int_to_words(rem)}"
+    return " ".join(_ONES[int(d)] for d in str(n))
+
+
 def lat_to_uz_cyrillic_tts(text: str) -> str:
-    """Convert Latin Uzbek text to Cyrillic Uzbek for clean rounded o' (ў) / q / g' TTS."""
-    s = (text or "").replace("\u02bb", "'").replace("\u02bc", "'").replace("\u2018", "'").replace("\u2019", "'")
-    # Preserve common Cyrillic-friendly substitutions for digraphs and apostrophe letters
+    """Convert Latin Uzbek text to Cyrillic Uzbek for clean o' (ў), q, g' and foreign-letter TTS."""
+    s = (
+        (text or "")
+        .replace("\u02bb", "'")
+        .replace("\u02bc", "'")
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u2032", "'")
+        .replace("`", "'")
+        .replace("\u00b4", "'")
+    )
     repl_multi = [
         ("O'", "Ў"), ("o'", "ў"),
         ("G'", "Ғ"), ("g'", "ғ"),
@@ -65,22 +92,58 @@ def lat_to_uz_cyrillic_tts(text: str) -> str:
     for a, b in repl_multi:
         s = s.replace(a, b)
 
-    # Initial/post-vowel 'e' -> 'э' so Uzbek /e/ stays unpalatalized
+    # Foreign consonant clusters absent in Uzbek alphabet so TTS never hits stray Latin 'c'/'w'
+    s = re.sub(r"(?i)ck", "к", s)
+    s = re.sub(r"(?<![A-Za-zА-Яа-яЎҒШЧЁЯЮЕЦҚҲўғшчёяюецқҳ])C(?=[eiyEIY])", "С", s)
+    s = re.sub(r"c(?=[eiyEIY])", "с", s)
+
+    # Initial/post-delimiter 'e' -> 'э' so Uzbek /e/ stays unpalatalized
     s = re.sub(r"(?<![A-Za-zЎҒШЧЁЯЮЕЦўғшчёяюец])E", "Э", s)
     s = re.sub(r"(?<![A-Za-zЎҒШЧЁЯЮЕЦўғшчёяюец])e", "э", s)
-    s = s.replace("'", "ъ")
+    # Only convert apostrophe strictly inside words to 'ъ'; drop decorative surrounding quotes
+    s = re.sub(
+        r"(?<=[A-Za-zА-Яа-яЎҒШЧЁЯЮЕЦҚҲўғшчёяюецқҳ])'(?=[A-Za-zА-Яа-яЎҒШЧЁЯЮЕЦҚҲўғшчёяюецқҳ])",
+        "ъ",
+        s,
+    )
+    s = s.replace("'", "").replace('"', "").replace("«", "").replace("»", "")
 
     cmap = str.maketrans({
-        "A": "А", "B": "Б", "D": "Д", "E": "Е", "F": "Ф", "G": "Г", "H": "Ҳ",
-        "I": "И", "J": "Ж", "K": "К", "L": "Л", "M": "М", "N": "Н", "O": "О",
-        "P": "П", "Q": "Қ", "R": "Р", "S": "С", "T": "Т", "U": "У", "V": "В",
-        "X": "Х", "Y": "Й", "Z": "З",
-        "a": "а", "b": "б", "d": "д", "e": "е", "f": "ф", "g": "г", "h": "ҳ",
-        "i": "и", "j": "ж", "k": "к", "l": "л", "m": "м", "n": "н", "o": "о",
-        "p": "п", "q": "қ", "r": "р", "s": "с", "t": "т", "u": "у", "v": "в",
-        "x": "х", "y": "й", "z": "з",
+        "A": "А", "B": "Б", "C": "К", "D": "Д", "E": "Е", "F": "Ф", "G": "Г", "H": "Ҳ",
+        "I": "И", "J": "Ж", "K": "К", "L": "Л", "M": "М", "N": "Н", "O": "О", "P": "П",
+        "Q": "Қ", "R": "Р", "S": "С", "T": "Т", "U": "У", "V": "В", "W": "В", "X": "Х",
+        "Y": "Й", "Z": "З",
+        "a": "а", "b": "б", "c": "к", "d": "д", "e": "е", "f": "ф", "g": "г", "h": "ҳ",
+        "i": "и", "j": "ж", "k": "к", "l": "л", "m": "м", "n": "н", "o": "о", "p": "п",
+        "q": "қ", "r": "р", "s": "с", "t": "т", "u": "у", "v": "в", "w": "в", "x": "х",
+        "y": "й", "z": "з",
     })
     return s.translate(cmap)
+
+
+def prepare_rubric_tts_text(text: str) -> str:
+    """Normalize numerals/acronyms into spoken Uzbek words then transliterate to clean Cyrillic TTS."""
+    s = str(text or "")
+    s = re.sub(r"\bIMDb(?:-?da)?\b", "reytingda", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b3D\b", "uch de", s, flags=re.IGNORECASE)
+    s = re.sub(r"(\d+)\s*%", lambda m: f"{uz_int_to_words(int(m.group(1)))} foiz", s)
+
+    def _dec_repl(m: re.Match[str]) -> str:
+        whole, frac = int(m.group(1)), m.group(2)
+        if set(frac) == {"0"}:
+            return uz_int_to_words(whole)
+        return f"{uz_int_to_words(whole)} butun {uz_int_to_words(int(frac))}"
+
+    s = re.sub(r"\b(\d{1,3})[.,](\d{1,2})\b", _dec_repl, s)
+    s = re.sub(
+        r"\b(\d{1,6})-(?=(yil|asr|qism|mavsum|o'rin|da|chi)\b)",
+        lambda m: f"{uz_int_to_words(int(m.group(1)))}inchi ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(r"\b(\d{1,6})\b", lambda m: uz_int_to_words(int(m.group(1))), s)
+    s = re.sub(r"\b(\d+)\b", lambda m: " ".join(_ONES[int(d)] for d in m.group(1)), s)
+    return lat_to_uz_cyrillic_tts(s)
 
 
 def select_weekly_rubric(

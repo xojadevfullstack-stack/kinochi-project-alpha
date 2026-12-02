@@ -105,7 +105,13 @@ class TranslatorService:
 
     @property
     def api_key(self) -> str:
-        return (self._custom_key or settings.GEMINI_API_KEY or "").strip()
+        keys = self._resolve_keys()
+        return keys[0] if keys else ""
+
+    def _resolve_keys(self) -> list[str]:
+        from app.core.gemini_keys import resolve_gemini_keys
+
+        return resolve_gemini_keys("enrich", api_key=self._custom_key, fallback_key=settings.GEMINI_API_KEY)
 
     def _get_cache_key(self, text: str) -> str:
         text_hash = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:16]
@@ -225,28 +231,35 @@ class TranslatorService:
                 "generationConfig": {"temperature": 0.1},
             }
 
+            from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown
+
             for model in GEMINI_MODELS:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
-                try:
-                    async with httpx.AsyncClient(timeout=10.0) as client:
-                        resp = await client.post(url, json=payload)
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            candidates = data.get("candidates", [])
-                            if candidates and candidates[0].get("content", {}).get("parts"):
-                                res_text = candidates[0]["content"]["parts"][0].get("text", "").strip()
-                                res_text = clean_translated_title_output(
-                                    res_text, fallback=latin_fallback or clean_title
-                                )
-                                if res_text:
-                                    if any("\u0400" <= c <= "\u04FF" for c in res_text):
-                                        res_text = cyrillic_to_latin(res_text)
-                                    await set_cache(cache_key, res_text, ttl_seconds=2592000)
-                                    return res_text, True
-                        else:
-                            logger.warning(f"Gemini {model} title translation status {resp.status_code}")
-                except Exception as e:
-                    logger.warning(f"Gemini {model} title translation error: {e}")
+                for api_key in self._resolve_keys():
+                    if is_key_model_cooled_down(api_key, model):
+                        continue
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    try:
+                        async with httpx.AsyncClient(timeout=10.0) as client:
+                            resp = await client.post(url, json=payload)
+                            if resp.status_code == 200:
+                                data = resp.json()
+                                candidates = data.get("candidates", [])
+                                if candidates and candidates[0].get("content", {}).get("parts"):
+                                    res_text = candidates[0]["content"]["parts"][0].get("text", "").strip()
+                                    res_text = clean_translated_title_output(
+                                        res_text, fallback=latin_fallback or clean_title
+                                    )
+                                    if res_text:
+                                        if any("\u0400" <= c <= "\u04FF" for c in res_text):
+                                            res_text = cyrillic_to_latin(res_text)
+                                        await set_cache(cache_key, res_text, ttl_seconds=2592000)
+                                        return res_text, True
+                            else:
+                                if resp.status_code in (401, 403, 404, 429, 503):
+                                    mark_key_model_cooldown(api_key, model, resp.status_code)
+                                logger.warning(f"Gemini {model} title translation status {resp.status_code}")
+                    except Exception as e:
+                        logger.warning(f"Gemini {model} title translation error: {e}")
 
         # 3. Fallback: Free translators (marked is_translated=False & NOT cached 30d so calques don't stick)
         fallback_raw = await self._translate_via_free_fallbacks(clean_en or target_title)
@@ -297,26 +310,33 @@ class TranslatorService:
                 "generationConfig": {"temperature": 0.2},
             }
 
+            from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown
+
             for model in GEMINI_MODELS:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
-                try:
-                    async with httpx.AsyncClient(timeout=12.0) as client:
-                        resp = await client.post(url, json=payload)
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            candidates = data.get("candidates", [])
-                            if candidates and candidates[0].get("content", {}).get("parts"):
-                                res_text = candidates[0]["content"]["parts"][0].get("text", "").strip()
-                                if res_text:
-                                    if any('\u0400' <= c <= '\u04FF' for c in res_text):
-                                        res_text = cyrillic_to_latin(res_text)
-                                    # Cache for 30 days
-                                    await set_cache(cache_key, res_text, ttl_seconds=2592000)
-                                    return res_text, True
-                        else:
-                            logger.warning(f"Gemini {model} returned status {resp.status_code}: {resp.text[:100]}")
-                except Exception as e:
-                    logger.warning(f"Gemini {model} translation error: {e}")
+                for api_key in self._resolve_keys():
+                    if is_key_model_cooled_down(api_key, model):
+                        continue
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    try:
+                        async with httpx.AsyncClient(timeout=12.0) as client:
+                            resp = await client.post(url, json=payload)
+                            if resp.status_code == 200:
+                                data = resp.json()
+                                candidates = data.get("candidates", [])
+                                if candidates and candidates[0].get("content", {}).get("parts"):
+                                    res_text = candidates[0]["content"]["parts"][0].get("text", "").strip()
+                                    if res_text:
+                                        if any('\u0400' <= c <= '\u04FF' for c in res_text):
+                                            res_text = cyrillic_to_latin(res_text)
+                                        # Cache for 30 days
+                                        await set_cache(cache_key, res_text, ttl_seconds=2592000)
+                                        return res_text, True
+                            else:
+                                if resp.status_code in (401, 403, 404, 429, 503):
+                                    mark_key_model_cooldown(api_key, model, resp.status_code)
+                                logger.warning(f"Gemini {model} returned status {resp.status_code}: {resp.text[:100]}")
+                    except Exception as e:
+                        logger.warning(f"Gemini {model} translation error: {e}")
 
         # 3. Fallback: Free translators (short 5-min cache so machine fallback never sticks for 30 days)
         fb_text = await self._translate_via_free_fallbacks(clean_text)

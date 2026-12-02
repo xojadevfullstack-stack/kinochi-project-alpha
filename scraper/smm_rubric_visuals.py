@@ -153,9 +153,9 @@ def render_rubric_hud_png(rubric: str, title: str, year: Optional[int], imdb_rat
 
 
 def render_rubric_outro_png(rubric: str, title: str, year: Optional[int], imdb_rating: Optional[float], movie_code: str, out_path: str, size: tuple[int, int] = (720, 1280)) -> None:
-    """Render Golden Standard blurred outro card with real bot handle and lookup code."""
+    """Render Golden Standard blurred outro card with dark backdrop scrim, bot handle and code."""
     w, h = 1080, 1920
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    img = Image.new("RGBA", (w, h), (6, 8, 14, 188))
     draw = ImageDraw.Draw(img)
     _, sub_lbl = RUBRIC_META.get(rubric, ("TAVSIYA", "Tavsiya"))
     f_main, f_sub, f_brand = _load_font(52), _load_font(38), _load_font(52)

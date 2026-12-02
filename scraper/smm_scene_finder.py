@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -89,17 +88,11 @@ async def _post_scene_llm_json(
     return None
 
 
-def iter_gemini_api_keys(api_key: Optional[str] = None) -> List[str]:
-    """Return deduplicated non-empty Gemini API keys from explicit arg, GEMINI_API_KEYS, and GEMINI_API_KEY."""
-    candidates: List[str] = []
-    if (api_key or "").strip():
-        candidates.append((api_key or "").strip())
-    for raw in ((os.getenv("GEMINI_API_KEYS") or ""), (os.getenv("GEMINI_API_KEY") or "")):
-        for part in raw.split(","):
-            val = part.strip()
-            if val and val not in candidates:
-                candidates.append(val)
-    return candidates
+def iter_gemini_api_keys(api_key: Optional[str] = None, role: str = "smm") -> List[str]:
+    """Return deduplicated non-empty Gemini API keys prioritizing dedicated role keys before shared pool."""
+    from app.core.gemini_keys import resolve_gemini_keys
+
+    return resolve_gemini_keys(role=role, api_key=api_key)
 
 
 def find_heuristic_srt_peak(blocks: List[Tuple[float, float, str]], srt_end: float) -> Optional[Dict[str, Any]]:

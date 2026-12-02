@@ -291,3 +291,7 @@
 ## Dual-Use Webhook Router & Code-Based Metric Attribution
 - Concept: **In-Place Webhook Branching (`action == "stats"`) + Caption Code Regex Reconciliation** — Bepul avtomatlashtirish limitini (`2 ta senariy`) saqlab qolish uchun mavjud yuklash webhookiga `Router` qo'shish va javobdan `#movie_code` orqali eski `"Accepted"` postlarni haqiqiy ID hamda metrikalarga bog'lash yangi integratsiyani nol xarajatda ulaydi.
 - Analogy: Bitta kuryer liniyasidan ham posilka jo'natish, ham `"hisobot"` buyrug'i kelganda javonlardagi qoldiqni sanab qaytarish — yangi ofis ochish shart emas.
+
+## Free-Tier Quota Budgeter & Render Media Mutex
+- Bepul tariflarda (Gemini, Cloudflare Workers AI, Render 512MB/0.1 vCPU) kunlik Redis byudjet (`quota_budget.py`) va `get_render_media_lock()` orqali FFmpeg hamda OpenCV ni navbat bilan o'tkazish `429`/`503`/OOM to'xtashlarini oldini oladi.
+- Analogy: Tor ko'prikda ikki yuk mashinasini birga kirgazmasdan svetofor (`Lock`) va kunlik suv hisoblagichi (`Budget`) qo'yish kabi — hamma narsa belgilangan muddatgacha uzluksiz yetib boradi.

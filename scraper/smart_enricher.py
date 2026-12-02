@@ -224,8 +224,10 @@ async def gemini_identify_movie(
 ) -> Optional[Dict[str, Any]]:
     """Gemini AI (va agar video kadrlari berilgan bo'lsa Gemini Vision) orqali
     film/serialning HAQIQIY original nomi, yili va to'liq detallarini aniqlaydi."""
-    api_key = (settings.GEMINI_API_KEY or "").strip()
-    if not api_key:
+    from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
+
+    keys = resolve_gemini_keys("enrich", fallback_key=settings.GEMINI_API_KEY)
+    if not keys:
         return None
 
     type_hint_str = "Bu ko'p qismli serial yoki dorama." if media_type == "series" else "Bu film yoki serial."
@@ -301,29 +303,45 @@ Faqat va faqat quyidagi JSON formatida javob ber:
         "gemini-3.1-flash-lite",
     ]
     for model in models_to_try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-        for attempt in range(3):
-            try:
-                async with httpx.AsyncClient(timeout=25.0) as client:
-                    resp = await client.post(url, json=payload)
-                    if resp.status_code == 200:
-                        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                        json_m = re.search(r"\{.*\}", text, re.DOTALL)
-                        if json_m:
-                            return json.loads(json_m.group(0))
-                    elif resp.status_code in (429, 500, 502, 503, 504):
-                        wait_time = (attempt + 1) * 2
-                        logger.info(
-                            f"Gemini {model} identify hit {resp.status_code}, waiting {wait_time}s..."
-                        )
-                        await asyncio.sleep(wait_time)
-                        continue
-                    else:
-                        logger.warning(f"Gemini {model} identify status {resp.status_code}")
+        for api_key in keys:
+            if is_key_model_cooled_down(api_key, model):
+                continue
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            max_attempts = 1 if len(keys) > 1 else 3
+            for attempt in range(max_attempts):
+                try:
+                    async with httpx.AsyncClient(timeout=25.0) as client:
+                        resp = await client.post(url, json=payload)
+                        if resp.status_code == 200:
+                            text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                            json_m = re.search(r"\{.*\}", text, re.DOTALL)
+                            if json_m:
+                                return json.loads(json_m.group(0))
+                        elif resp.status_code == 429:
+                            mark_key_model_cooldown(api_key, model, 429)
+                            break
+                        elif resp.status_code in (401, 403, 404):
+                            mark_key_model_cooldown(api_key, model, resp.status_code)
+                            break
+                        elif resp.status_code in (500, 502, 503, 504):
+                            if attempt + 1 >= max_attempts:
+                                mark_key_model_cooldown(api_key, model, resp.status_code)
+                                break
+                            wait_time = (attempt + 1) * 2
+                            logger.info(
+                                f"Gemini {model} identify hit {resp.status_code}, waiting {wait_time}s..."
+                            )
+                            await asyncio.sleep(wait_time)
+                            continue
+                        else:
+                            logger.warning(f"Gemini {model} identify status {resp.status_code}")
+                            break
+                except Exception as e:
+                    logger.warning(f"Gemini {model} identify error: {e}")
+                    if attempt + 1 >= max_attempts:
+                        mark_key_model_cooldown(api_key, model, 0)
                         break
-            except Exception as e:
-                logger.warning(f"Gemini {model} identify error: {e}")
-                await asyncio.sleep(2.0)
+                    await asyncio.sleep(2.0)
 
     return None
 

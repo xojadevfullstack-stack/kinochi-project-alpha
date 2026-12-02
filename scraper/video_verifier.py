@@ -73,19 +73,40 @@ def parse_vision_response(raw_text: str) -> Dict[str, Any]:
             "reason": f"JSON parse error: {e}. Raw: {raw_text[:200]}"
         }
 
+def _extract_non_thought_text(res_json: Dict[str, Any]) -> str:
+    """Return final non-thought text part from Gemini or Gemma 4 JSON response."""
+    parts = res_json.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+    texts = [str(p.get("text", "")) for p in parts if isinstance(p, dict) and p.get("text") and not p.get("thought")]
+    if texts:
+        return texts[-1]
+    if parts and isinstance(parts[0], dict):
+        return str(parts[0].get("text", ""))
+    return ""
+
+
 class VideoVerifier:
     def __init__(self, api_key: Optional[str] = None, model_name: str = "gemini-3.5-flash-lite"):
         if not api_key:
             from dotenv import load_dotenv
             load_dotenv("backend/.env")
             load_dotenv()
-            api_key = os.getenv("GEMINI_API_KEY", "")
-        self.api_key = api_key
+        self._explicit_api_key = (api_key or "").strip()
+        from app.core.gemini_keys import resolve_gemini_keys
+
+        keys = resolve_gemini_keys("vision", api_key=self._explicit_api_key)
+        self.api_key = keys[0] if keys else ""
         self.model_name = model_name
         self.fallback_model = "gemini-3.1-flash-lite"
+        self.extra_fallback_models = (
+            "gemini-flash-lite-latest",
+            "gemini-3-flash-preview",
+            "gemma-4-26b-a4b-it",
+            "gemma-4-31b-it",
+        )
 
-    def _get_endpoint_url(self, model: str) -> str:
-        return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
+    def _get_endpoint_url(self, model: str, api_key: Optional[str] = None) -> str:
+        key = (api_key or self.api_key or "").strip()
+        return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
 
     async def extract_frames_from_message(
         self,
@@ -252,7 +273,7 @@ Analyze the provided video frame(s) and determine if this video MATCHES the expe
 IMPORTANT RULES:
 1. Note that '{expected_title}' may be an Uzbek or Russian translated title of an international movie/series/anime. If the visual frames match the movie/series corresponding to '{expected_title}', set "is_match": true.
 2. If the frames only show generic studio logos, distributor intros, website watermarks (e.g. Kinochilar, Asilmedia, Uzmovi), or generic opening credits where a DIFFERENT specific movie cannot be 100% proven, set "is_match": true and "detected_title": "".
-3. Set "is_match": false ONLY if you can positively identify a DIFFERENT specific movie, series, or anime in the frames.
+3. Set "is_match": false ONLY if you can positively identify a DIFFERENT specific movie, series, or anime in the frames, OR if Expected Season/Episode is given and the frames clearly belong to a DIFFERENT episode/story-arc of the same series (set detected_season and detected_episode accordingly).
 Return STRICT JSON in this exact structure:
 {{
   "is_match": true/false,
@@ -271,36 +292,56 @@ Return STRICT JSON in this exact structure:
             "contents": [{"parts": parts}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": 512}
         }
-        models_to_try = [self.model_name, self.fallback_model]
+        from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
+
+        models_to_try = list(dict.fromkeys([self.model_name, self.fallback_model, *self.extra_fallback_models]))
+        keys = resolve_gemini_keys("vision", api_key=self._explicit_api_key or self.api_key)
+        if not keys:
+            return {
+                "is_match": False,
+                "confidence": "ERROR",
+                "detected_title": "",
+                "detected_season": None,
+                "detected_episode": None,
+                "reason": "No Gemini vision API key configured",
+            }
 
         async with httpx.AsyncClient(timeout=45.0) as http_client:
             for model in models_to_try:
-                endpoint = self._get_endpoint_url(model)
-                for attempt in range(3):
-                    try:
-                        resp = await http_client.post(endpoint, json=payload)
-                        if resp.status_code == 200:
-                            res_json = resp.json()
-                            raw_text = res_json["candidates"][0]["content"]["parts"][0]["text"]
-                            return parse_vision_response(raw_text)
-                        elif resp.status_code == 429:
-                            # Rate limit hit, backoff and retry
-                            wait_time = (attempt + 1) * 3
-                            print(f"[RETRY] Model {model} hit 429, waiting {wait_time}s...")
-                            await asyncio.sleep(wait_time)
-                            continue
-                        elif resp.status_code in (500, 503, 504):
-                            wait_time = (attempt + 1) * 2
-                            print(f"[RETRY] Model {model} server error {resp.status_code}, waiting {wait_time}s...")
-                            await asyncio.sleep(wait_time)
-                            continue
-                        else:
-                            print(f"[WARN] Model {model} returned HTTP {resp.status_code}: {resp.text[:100]}")
-                            break
-                    except (httpx.TimeoutException, httpx.NetworkError) as e:
-                        print(f"[RETRY] Model {model} network error ({e}), retrying...")
-                        await asyncio.sleep(2.0)
+                for key in keys:
+                    if is_key_model_cooled_down(key, model):
                         continue
+                    endpoint = self._get_endpoint_url(model, api_key=key)
+                    max_attempts = 1 if len(keys) > 1 else 2
+                    for attempt in range(max_attempts):
+                        try:
+                            resp = await http_client.post(endpoint, json=payload)
+                            if resp.status_code == 200:
+                                raw_text = _extract_non_thought_text(resp.json())
+                                return parse_vision_response(raw_text)
+                            elif resp.status_code == 429:
+                                mark_key_model_cooldown(key, model, 429)
+                                print(f"[ROTATE] Model {model} hit 429, rotating key/model...")
+                                break
+                            elif resp.status_code in (401, 403, 404):
+                                mark_key_model_cooldown(key, model, resp.status_code)
+                                break
+                            elif resp.status_code in (500, 503, 504):
+                                if attempt + 1 >= max_attempts:
+                                    mark_key_model_cooldown(key, model, resp.status_code)
+                                    break
+                                wait_time = (attempt + 1) * 2
+                                print(f"[RETRY] Model {model} server error {resp.status_code}, waiting {wait_time}s...")
+                                await asyncio.sleep(wait_time)
+                            else:
+                                print(f"[WARN] Model {model} returned HTTP {resp.status_code}: {resp.text[:100]}")
+                                break
+                        except (httpx.TimeoutException, httpx.NetworkError) as e:
+                            if attempt + 1 >= max_attempts:
+                                mark_key_model_cooldown(key, model, 0)
+                                break
+                            print(f"[RETRY] Model {model} network error ({e}), retrying...")
+                            await asyncio.sleep(2.0)
 
         return {
             "is_match": False,

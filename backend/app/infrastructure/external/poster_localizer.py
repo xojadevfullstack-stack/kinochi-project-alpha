@@ -136,9 +136,11 @@ async def _call_gemini_vision_json(
     image_bytes: bytes,
     max_tokens: int = 1024,
 ) -> Optional[dict[str, Any]]:
-    """Run a Gemini Vision JSON query across fallback flash-lite models."""
-    api_key = (settings.GEMINI_API_KEY or "").strip()
-    if not api_key or api_key.startswith("dummy") or not image_bytes:
+    """Run a Gemini Vision JSON query across fallback flash-lite models using dedicated poster keys."""
+    from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
+
+    keys = resolve_gemini_keys("poster", fallback_key=settings.GEMINI_API_KEY)
+    if not keys or not image_bytes:
         return None
     b64 = base64.b64encode(image_bytes).decode("ascii")
     payload = {
@@ -151,22 +153,27 @@ async def _call_gemini_vision_json(
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens, "responseMimeType": "application/json"},
     }
     for model in _GEMINI_VISION_MODELS:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-        try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(url, json=payload)
-                if resp.status_code != 200:
-                    continue
-                raw_text = (
-                    resp.json().get("candidates", [{}])[0]
-                    .get("content", {}).get("parts", [{}])[0]
-                    .get("text", "")
-                )
-                match = re.search(r"\{[\s\S]*\}", raw_text)
-                if match:
-                    return json.loads(match.group(0))
-        except Exception as exc:
-            logger.debug("Gemini Vision (%s) fallback: %s", model, exc)
+        for api_key in keys:
+            if is_key_model_cooled_down(api_key, model):
+                continue
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    resp = await client.post(url, json=payload)
+                    if resp.status_code != 200:
+                        if resp.status_code in (401, 403, 404, 429, 503):
+                            mark_key_model_cooldown(api_key, model, resp.status_code)
+                        continue
+                    raw_text = (
+                        resp.json().get("candidates", [{}])[0]
+                        .get("content", {}).get("parts", [{}])[0]
+                        .get("text", "")
+                    )
+                    match = re.search(r"\{[\s\S]*\}", raw_text)
+                    if match:
+                        return json.loads(match.group(0))
+            except Exception as exc:
+                logger.debug("Gemini Vision (%s) fallback: %s", model, exc)
     return None
 
 
@@ -383,6 +390,15 @@ async def edit_poster_with_cloudflare(
     token = (settings.CLOUDFLARE_API_TOKEN or "").strip()
     if not acc_id or not token or not image_bytes:
         return None
+    try:
+        from app.core.quota_budget import check_and_consume_budget
+
+        cf_ok, _ = await check_and_consume_budget("cloudflare_neurons", units=400)
+        if not cf_ok:
+            logger.warning("Cloudflare daily neuron budget reached; falling back to Pillow")
+            return None
+    except Exception:
+        pass
 
     try:
         with Image.open(io.BytesIO(image_bytes)) as im:
@@ -1464,8 +1480,9 @@ def render_uzbek_title_on_poster(
 
 
 def _has_live_gemini_key() -> bool:
-    raw = (settings.GEMINI_API_KEY or "").strip()
-    return bool(raw and not raw.startswith("dummy"))
+    from app.core.gemini_keys import resolve_gemini_keys
+
+    return bool(resolve_gemini_keys("poster", fallback_key=settings.GEMINI_API_KEY))
 
 
 async def _detect_residual_text_boxes(image_bytes: bytes) -> Optional[list[list[int]]]:

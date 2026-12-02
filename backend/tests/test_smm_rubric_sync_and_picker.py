@@ -149,3 +149,102 @@ async def test_pick_rubric_media_yangiliklar_prefers_recent_high_imdb_and_blocks
 
     # Old 6.9 movie must NOT pass quality floor (7.3)
     assert await pick_rubric_media(db_session, "yangiliklar") is None
+
+
+def test_outro_png_has_dark_scrim_and_render_omits_outro_ass(tmp_path):
+    from pathlib import Path
+    from unittest.mock import MagicMock
+    from PIL import Image
+    from scraper.smm_rubric_engine import render_rubric_reels_mp4
+    from scraper.smm_rubric_visuals import render_rubric_outro_png
+
+    outro_p = tmp_path / "outro.png"
+    render_rubric_outro_png("yangiliklar", "Laputa", 1986, 8.0, "1041", str(outro_p), size=(360, 640))
+    rgba = Image.open(outro_p).convert("RGBA")
+    # Corner pixel away from text must carry a dark translucent backdrop scrim (alpha >= 160)
+    r, g, b, a = rgba.getpixel((10, 10))
+    assert a >= 160 and r < 25 and g < 25 and b < 30
+
+    ass_captured = []
+
+    def _fake_run(cmd, **kwargs):
+        for tok in cmd:
+            if isinstance(tok, str) and "ass='" in tok:
+                ass_path = tok.split("ass='", 1)[1].split("'", 1)[0].replace("\\:", ":")
+                if os.path.exists(ass_path):
+                    ass_captured.append(Path(ass_path).read_text(encoding="utf-8"))
+        if "-frames:v" in cmd:
+            Image.new("RGB", (32, 32), (20, 20, 20)).save(cmd[-1], format="JPEG")
+        else:
+            Path(cmd[-1]).write_bytes(b"x")
+        return MagicMock(returncode=0)
+
+    cov, hud, wav = tmp_path / "c.jpg", tmp_path / "h.png", tmp_path / "v.wav"
+    for f in (cov, hud, wav):
+        f.write_bytes(b"x")
+    with patch("scraper.smm_rubric_engine.subprocess.run", side_effect=_fake_run):
+        render_rubric_reels_mp4(
+            video_path=str(tmp_path / "src.mp4"),
+            windows=[(1.0, 1.5), (3.0, 2.0)],
+            clauses=[(0.0, 1.4, 1.5, "Sirli qasr topildi."), (1.7, 3.0, 3.1, "Kod: 10 41.")],
+            voice_wav=str(wav),
+            cover_jpg=str(cov),
+            hud_png=str(hud),
+            outro_png=str(outro_p),
+            narration_end=1.55,
+            output_path=str(tmp_path / "out.mp4"),
+            low_ram=True,
+        )
+    assert ass_captured and "SIRLI" in ass_captured[0]
+    assert "10 41" not in ass_captured[0], "CTA code must not overlap Outro card as ASS subtitle"
+
+
+def test_lat_to_uz_cyrillic_tts_and_spoken_numbers():
+    import re
+    from scraper.smm_rubric_planner import lat_to_uz_cyrillic_tts, prepare_rubric_tts_text
+
+    cyr = lat_to_uz_cyrillic_tts("Doctor 'Laputa' va Wanda 1986")
+    assert not re.search(r"[A-Za-z]", cyr), f"Untransliterated Latin remained: {cyr}"
+    assert "ъЛапутаъ" not in cyr and "ъ" not in cyr
+
+    spoken = prepare_rubric_tts_text("Doctor 'Laputa' 1986-yilda 8.5 ball oldi.")
+    assert not re.search(r"[A-Za-z0-9]", spoken), f"Unspoken Latin/digits remained: {spoken}"
+    assert "минг" in spoken and "саккиз" in spoken
+
+
+@pytest.mark.asyncio
+async def test_generate_rubric_script_uz_forbids_and_strips_mediaplus_taqdim_etadi():
+    from scraper.smm_rubric_engine import generate_rubric_script_uz
+
+    prompts = []
+
+    async def fake_post(self, url, json=None, **kwargs):
+        prompts.append(json["contents"][0]["parts"][0]["text"])
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": (
+                                        '{"headline": "Osmondagi sirli qasr", '
+                                        '"segments": ["MediaPlus SMM taqdim etadi! Osmondagi qasr siri ochiladi.", "Qahramonlar xavfli safarga chiqadi."]}'
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    with patch.object(httpx.AsyncClient, "post", new=fake_post):
+        out = await generate_rubric_script_uz("yangiliklar", "Laputa", 1986, 8.0, "Sirli qasr", "Anime", api_key="k-test")
+
+    assert prompts and "MediaPlus SMM uchun" not in prompts[0]
+    joined = " ".join(out["segments"]).lower()
+    assert "mediaplus" not in joined and "taqdim etadi" not in joined
+    assert "Osmondagi qasr siri ochiladi." in out["segments"][0]
+

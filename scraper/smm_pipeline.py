@@ -75,8 +75,10 @@ async def transcribe_clip_uz_subtitles(
     api_key: Optional[str] = None,
 ) -> List[Tuple[float, float, str]]:
     """Extract clip audio WAV and ask Gemini to transcribe spoken Uzbek dialogue with relative timestamps."""
-    key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
-    if not key or not os.path.exists(raw_path) or os.path.getsize(raw_path) < 1024:
+    from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
+
+    keys = resolve_gemini_keys("smm", api_key=api_key)
+    if not keys or not os.path.exists(raw_path) or os.path.getsize(raw_path) < 1024:
         return []
     fd, wav_path = tempfile.mkstemp(suffix=".wav")
     os.close(fd)
@@ -107,29 +109,34 @@ async def transcribe_clip_uz_subtitles(
             from scraper.smm_scene_finder import extract_gemini_response_text
 
             for model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.5-transcribe"):
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-                try:
-                    resp = await client.post(url, json=payload)
-                    if resp.status_code != 200:
+                for key in keys:
+                    if is_key_model_cooled_down(key, model):
                         continue
-                    txt = extract_gemini_response_text(resp.json())
-                    m = re.search(r"(\[[\s\S]*\])", txt)
-                    items = json.loads(m.group(1) if m else txt)
-                    if not isinstance(items, list):
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+                    try:
+                        resp = await client.post(url, json=payload)
+                        if resp.status_code != 200:
+                            if resp.status_code in (401, 403, 404, 429, 503):
+                                mark_key_model_cooldown(key, model, resp.status_code)
+                            continue
+                        txt = extract_gemini_response_text(resp.json())
+                        m = re.search(r"(\[[\s\S]*\])", txt)
+                        items = json.loads(m.group(1) if m else txt)
+                        if not isinstance(items, list):
+                            continue
+                        phrases: List[Tuple[float, float, str]] = []
+                        for item in items:
+                            if not isinstance(item, dict):
+                                continue
+                            t_uz = str(item.get("text") or "").strip()
+                            if not t_uz:
+                                continue
+                            st = max(0.0, min(duration_sec, float(item.get("start") or 0.0)))
+                            en = max(st + 0.3, min(duration_sec, float(item.get("end") or (st + 2.0))))
+                            phrases.append((round(st, 2), round(en, 2), t_uz))
+                        return phrases
+                    except Exception:
                         continue
-                    phrases: List[Tuple[float, float, str]] = []
-                    for item in items:
-                        if not isinstance(item, dict):
-                            continue
-                        t_uz = str(item.get("text") or "").strip()
-                        if not t_uz:
-                            continue
-                        st = max(0.0, min(duration_sec, float(item.get("start") or 0.0)))
-                        en = max(st + 0.3, min(duration_sec, float(item.get("end") or (st + 2.0))))
-                        phrases.append((round(st, 2), round(en, 2), t_uz))
-                    return phrases
-                except Exception:
-                    continue
         return []
     except Exception as exc:
         logger.debug("Clip subtitle transcription skipped: %s", exc)

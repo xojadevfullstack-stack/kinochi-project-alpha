@@ -99,12 +99,19 @@ async def verify_autopilot_media_vision(
         return True, None
 
     try:
-        frames = await verifier.extract_frames_from_message(
-            client, storage_msg, num_frames=num_frames, chunk_size_mb=chunk_size_mb
-        )
+        from app.core.quota_budget import check_and_consume_budget, get_render_media_lock
+
+        async with get_render_media_lock():
+            frames = await verifier.extract_frames_from_message(
+                client, storage_msg, num_frames=num_frames, chunk_size_mb=chunk_size_mb
+            )
         if not frames:
-            logger.info(f"VisionGate: No frames decoded for '{title}', allowing graceful pass.")
-            return True, None
+            logger.warning(f"VisionGate: No frames decoded for '{title}'. Failing closed (vision_unavailable).")
+            return False, f"vision_unavailable: '{title}' videodan kadr ajratib bo'lmadi"
+
+        allowed, _ = await check_and_consume_budget("gemini_catalog", units=1)
+        if not allowed:
+            return False, "vision_unavailable: Kunlik Gemini katalog kvotasi tugadi"
 
         res = await verifier.verify_content(
             frames_b64=frames,
@@ -116,8 +123,15 @@ async def verify_autopilot_media_vision(
 
         is_match = res.get("is_match", False)
         det_title = (res.get("detected_title") or "").strip()
+        det_season = res.get("detected_season")
+        det_episode = res.get("detected_episode")
         reason = res.get("reason", "")
-        confidence = res.get("confidence", "LOW")
+        confidence = str(res.get("confidence", "LOW")).upper()
+
+        if confidence in ("ERROR", "NONE"):
+            err_msg = f"vision_unavailable: {reason or 'Vision modeli javob bermadi'}"
+            logger.warning(f"⏸️ VisionGate Paused ({title}): {err_msg}")
+            return False, err_msg
 
         det_lower = det_title.lower()
         is_inconclusive_title = (
@@ -145,7 +159,31 @@ async def verify_autopilot_media_vision(
             logger.warning(f"🛑 VisionGate Rejected: {err_msg}")
             return False, err_msg
 
+        if confidence in ("HIGH", "MEDIUM") and not is_inconclusive_title and kind == "series":
+            if episode_number is not None and det_episode is not None:
+                try:
+                    if int(det_episode) != int(episode_number):
+                        err_msg = (
+                            f"Vision Episode Mismatch ({len(frames)} frames): Kutilgan '{title}' S{season_number}E{episode_number}, "
+                            f"lekin kadrda S{det_season}E{det_episode} ({reason})"
+                        )
+                        logger.warning(f"🛑 VisionGate Episode Rejected: {err_msg}")
+                        return False, err_msg
+                except (ValueError, TypeError):
+                    pass
+            if season_number is not None and det_season is not None and (episode_number is None or int(episode_number) <= 26):
+                try:
+                    if int(det_season) != int(season_number):
+                        err_msg = (
+                            f"Vision Season Mismatch ({len(frames)} frames): Kutilgan '{title}' S{season_number}E{episode_number}, "
+                            f"lekin kadrda S{det_season}E{det_episode} ({reason})"
+                        )
+                        logger.warning(f"🛑 VisionGate Season Rejected: {err_msg}")
+                        return False, err_msg
+                except (ValueError, TypeError):
+                    pass
+
         return True, None
     except Exception as e:
-        logger.error(f"VisionGate exception for '{title}': {e}. Graceful pass.")
-        return True, None
+        logger.error(f"VisionGate exception for '{title}': {e}. Failing closed.")
+        return False, f"vision_unavailable: {e}"
