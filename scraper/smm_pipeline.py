@@ -190,7 +190,9 @@ async def create_smart_smm_clip(
                 eff_ratio = float(scene_hint["target_ratio"])
 
         await _emit_progress(progress_cb, 15, "Video segment yuklanmoqda...")
-        if start_sec is None and (scene_hint is None or scene_hint.get("is_heuristic")) and (tmdb_id or original_title):
+        doc_size = int(getattr(getattr(getattr(storage_msg, "media", None), "document", None), "size", 0) or 0)
+        allow_multi_probe = doc_size <= 650 * 1024 * 1024
+        if start_sec is None and allow_multi_probe and (scene_hint is None or scene_hint.get("is_heuristic")) and (tmdb_id or original_title):
             best_probe: Optional[tuple[float, float]] = None
             last_probe_ratio = eff_ratio
             effective_dur = 120.0

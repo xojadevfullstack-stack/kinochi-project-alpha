@@ -200,11 +200,12 @@ def compress_srt_for_llm(blocks: List[Tuple[float, float, str]], bucket_sec: Opt
     buckets: Dict[int, List[str]] = {}
     for start, _, txt in blocks:
         buckets.setdefault(int(start // eff_bucket), []).append(txt)
+    line_cap = 110 if len(buckets) > 75 else 220
     lines = []
     for b in sorted(buckets):
         t = b * eff_bucket
         mm, ss = divmod(t, 60)
-        lines.append(f"[{t}s / {mm:02d}:{ss:02d}] {' | '.join(buckets[b])[:220]}")
+        lines.append(f"[{t}s / {mm:02d}:{ss:02d}] {' | '.join(buckets[b])[:line_cap]}")
     return "\n".join(lines)
 
 
@@ -272,9 +273,9 @@ async def _ask_gemini_scene_timecode(
         "Avoid first 120s intro recaps and NEVER pick timestamps in the final 10% (ending epilogue/credits) of the span.\n"
         "Also write a punchy 4-8 word Uzbek context hook (`hook_uz`) that immediately explains what is happening in the scene (e.g. 'Kimyo o\\'qituvchisi cho\\'lda qo\\'lga tushdi!') and a YouTube Shorts hook title (`yt_title_uz`), WITHOUT revealing the movie title or ending.\n"
         'Return STRICT JSON ONLY: {"start_sec": int, "peak_sec": int, "backup_peak_sec": int, "visual_cue": "short visual description", "reason_uz": "1 short Uzbek sentence", "hook_uz": "3-6 word Uzbek hook", "yt_title_uz": "short Uzbek YT title"}\n\n'
-        f"SUBTITLE DIGEST:\n{digest[:7500]}"
+        f"SUBTITLE DIGEST:\n{digest}"
     )
-    return await _post_scene_llm_json(prompt, api_key=api_key, temperature=0.1, timeout=30.0)
+    return await _post_scene_llm_json(prompt, api_key=api_key, temperature=0.1, timeout=45.0)
 
 
 async def _ask_gemini_known_scene_target(
