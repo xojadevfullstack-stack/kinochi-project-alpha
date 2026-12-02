@@ -941,6 +941,62 @@ async def test_run_smm_worker_tick_generates_prime_rubric_even_when_scene_buffer
 
 
 @pytest.mark.asyncio
+async def test_run_smm_worker_tick_stops_infinite_loop_when_buffer_or_daily_created_full(db_session):
+    from datetime import timedelta
+    from sqlalchemy import delete, func, select
+    from scraper.smm_worker import run_smm_worker_tick as run_tick
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+
+    movie = MovieModel(
+        title="Hit Film",
+        code="HT99",
+        short_code="9750",
+        release_year=2025,
+        imdb_rating=8.2,
+        tmdb_id=9900750,
+        genres="Triller",
+        publish_status="published",
+    )
+    db_session.add(movie)
+    await db_session.flush()
+    db_session.add(MovieTranslationModel(movie_id=movie.id, language="O'zbekcha", storage_channel_message_id=950))
+    await db_session.merge(
+        SmmSettingsModel(
+            id=1,
+            mode="FULL_AUTO",
+            daily_limit=3,
+            schedule_hours=["11:00", "16:00", "21:00"],
+            auto_pick_from_catalog=True,
+            enabled_platforms=["telegram"],
+            telegram_channel_id="-100123",
+        )
+    )
+    # 3 scheduled scene jobs already buffered today (simulating rubric->scene fallbacks)
+    now_utc = datetime.now(timezone.utc)
+    db_session.add_all([
+        SmmClipJobModel(movie_code="9751", title="S1", clip_mode="scene", status="scheduled", created_at=now_utc),
+        SmmClipJobModel(movie_code="9752", title="S2", clip_mode="scene", status="scheduled", created_at=now_utc),
+        SmmClipJobModel(movie_code="9753", title="S3", clip_mode="scene", status="scheduled", created_at=now_utc),
+    ])
+    await db_session.commit()
+
+    # Use morning hour outside publish schedule window, matched to created_at today
+    morning_local = now_utc.astimezone(timezone(timedelta(hours=5))).replace(hour=7, minute=10)
+    res = await run_tick(db_session, tg_client=MagicMock(), storage_chat_id=-100999, now_local=morning_local)
+    total_jobs = (await db_session.execute(select(func.count()).select_from(SmmClipJobModel))).scalar() or 0
+    assert res["generated"] == 0
+    assert total_jobs == 3
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+    await db_session.commit()
+
+
+@pytest.mark.asyncio
 async def test_process_generating_job_sends_clip_to_smm_topic_fail_open(db_session, tmp_path):
     import os
     from sqlalchemy import delete
@@ -1006,6 +1062,38 @@ async def test_process_generating_job_sends_clip_to_smm_topic_fail_open(db_sessi
     assert len(topic_calls) == 1
     assert topic_calls[0]["movie_code"] == "9701"
     assert topic_calls[0]["clip_mode"] == "scene"
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+    await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_auto_pick_catalog_movie_enforces_quality_floor_over_old_low_imdb(db_session):
+    from sqlalchemy import delete
+    from scraper.smm_worker import auto_pick_catalog_movie
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+
+    low_old = MovieModel(title="Low Old", code="LO1", short_code="9761", release_year=1990, imdb_rating=4.7, publish_status="published")
+    low_mid = MovieModel(title="Low Mid", code="LM2", short_code="9762", release_year=2000, imdb_rating=6.1, publish_status="published")
+    good = MovieModel(title="Top Hit", code="TH3", short_code="9763", release_year=2019, imdb_rating=7.6, genres="Triller", publish_status="published")
+    db_session.add_all([low_old, low_mid, good])
+    await db_session.flush()
+    db_session.add_all([
+        MovieTranslationModel(movie_id=low_old.id, language="O'zbekcha", storage_channel_message_id=201),
+        MovieTranslationModel(movie_id=low_mid.id, language="O'zbekcha", storage_channel_message_id=202),
+        MovieTranslationModel(movie_id=good.id, language="O'zbekcha", storage_channel_message_id=203),
+    ])
+    await db_session.commit()
+
+    picked = await auto_pick_catalog_movie(db_session)
+    assert picked is not None and picked.movie_code == "9763"
+    # Once only < 6.8 old movies remain, auto_pick must return None instead of picking trash
+    assert await auto_pick_catalog_movie(db_session) is None
 
     await db_session.execute(delete(SmmClipJobModel))
     await db_session.execute(delete(MovieTranslationModel))

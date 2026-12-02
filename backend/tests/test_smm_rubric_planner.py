@@ -104,6 +104,45 @@ def test_select_daily_slot_mode_runs_two_rubrics_and_one_scene_daily():
         assert m1 in RUBRIC_MODES
         assert m2 == "scene"
         assert m3 in RUBRIC_MODES and m3 != m1
+        # Once morning already ran 1 rubric, repeated morning check returns scene (no infinite morning rubric)
+        assert select_daily_slot_mode(dt_11, completed_today=[m1]) == "scene"
         # Once 2 rubrics already ran today, extra slot falls back to scene
         assert select_daily_slot_mode(dt_21, completed_today=[m1, m3]) == "scene"
+
+
+@pytest.mark.asyncio
+async def test_pick_rubric_media_blocks_low_imdb_trash_even_in_yangiliklar(db_session):
+    from sqlalchemy import delete
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.smm import SmmClipJobModel
+    from app.infrastructure.db.models.translation import MovieTranslationModel
+    from scraper.smm_rubric_planner import pick_rubric_media
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+
+    low_1 = MovieModel(title="Eski Yashil", code="LOW1", short_code="9801", release_year=1990, imdb_rating=4.7, publish_status="published")
+    low_2 = MovieModel(title="Ov Qil", code="LOW2", short_code="9802", release_year=1971, imdb_rating=6.2, publish_status="published")
+    good = MovieModel(title="Yangi Hit", code="GOD1", short_code="9803", release_year=2025, imdb_rating=7.4, publish_status="published")
+    db_session.add_all([low_1, low_2, good])
+    await db_session.flush()
+    db_session.add_all([
+        MovieTranslationModel(movie_id=low_1.id, language="O'zbekcha", storage_channel_message_id=101),
+        MovieTranslationModel(movie_id=low_2.id, language="O'zbekcha", storage_channel_message_id=102),
+        MovieTranslationModel(movie_id=good.id, language="O'zbekcha", storage_channel_message_id=103),
+    ])
+    await db_session.commit()
+
+    picked = await pick_rubric_media(db_session, "yangiliklar")
+    assert picked is not None and picked["movie_code"] == "9803"
+    db_session.add(SmmClipJobModel(movie_code="9803", title="Yangi Hit", media_id=good.id, media_type="movie", clip_mode="yangiliklar", status="completed"))
+    await db_session.commit()
+
+    assert await pick_rubric_media(db_session, "yangiliklar") is None
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+    await db_session.commit()
 

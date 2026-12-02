@@ -190,9 +190,8 @@ async def auto_pick_catalog_movie(
         )
     )
     quality_gate = or_(
-        MovieModel.imdb_rating.is_(None),
-        MovieModel.imdb_rating >= 5.8,
-        MovieModel.release_year >= 2023,
+        MovieModel.imdb_rating >= 6.4,
+        (MovieModel.imdb_rating.is_(None) & or_(MovieModel.release_year.is_(None), MovieModel.release_year >= 2024)),
     )
     genres_l = func.lower(func.coalesce(MovieModel.genres, ""))
     high_retention = or_(
@@ -807,27 +806,38 @@ async def run_smm_worker_tick(
                 .where(SmmClipJobModel.status.in_(("waiting_approval", "scheduled", "publishing")))
             )
         ).scalar() or 0
-        need_prime_rubric = False
-        if int(buffered) > 0 and (now_local.hour < 14 or now_local.hour >= 19):
-            existing_rubrics = list(
-                (
-                    await db.execute(
-                        select(SmmClipJobModel.clip_mode).where(
-                            SmmClipJobModel.clip_mode.in_(RUBRIC_MODES),
-                            or_(
-                                SmmClipJobModel.created_at >= day_start_utc,
-                                SmmClipJobModel.status.in_(("generating", "waiting_approval", "scheduled", "publishing")),
-                            ),
+        day_created_cnt = (
+            await db.execute(
+                select(func.count())
+                .select_from(SmmClipJobModel)
+                .where(
+                    SmmClipJobModel.created_at >= day_start_utc,
+                    SmmClipJobModel.status != "failed",
+                )
+            )
+        ).scalar() or 0
+        if int(buffered) < daily_limit and int(day_created_cnt) < daily_limit:
+            need_prime_rubric = False
+            if int(buffered) > 0 and (now_local.hour < 14 or now_local.hour >= 19):
+                existing_rubrics = list(
+                    (
+                        await db.execute(
+                            select(SmmClipJobModel.clip_mode).where(
+                                SmmClipJobModel.clip_mode.in_(RUBRIC_MODES),
+                                or_(
+                                    SmmClipJobModel.created_at >= day_start_utc,
+                                    SmmClipJobModel.status.in_(("generating", "waiting_approval", "scheduled", "publishing")),
+                                ),
+                            )
                         )
                     )
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
-            )
-            if select_daily_slot_mode(now_local, completed_today=existing_rubrics) in RUBRIC_MODES:
-                need_prime_rubric = True
-        if int(buffered) == 0 or need_prime_rubric:
-            gen_job = await auto_pick_catalog_movie(db, now_local=now_local)
+                if select_daily_slot_mode(now_local, completed_today=existing_rubrics) in RUBRIC_MODES:
+                    need_prime_rubric = True
+            if int(buffered) == 0 or need_prime_rubric:
+                gen_job = await auto_pick_catalog_movie(db, now_local=now_local)
     if gen_job and tg_client and storage_chat_id:
         updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
         if updated_gen.status != "failed":

@@ -10,7 +10,56 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 logger = logging.getLogger(__name__)
-_GEMINI_SCENE_MODELS = ("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+_GEMINI_SCENE_MODELS = ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3-flash-preview")
+
+
+def iter_gemini_api_keys(api_key: Optional[str] = None) -> List[str]:
+    """Return deduplicated non-empty Gemini API keys from explicit arg, GEMINI_API_KEYS, and GEMINI_API_KEY."""
+    candidates: List[str] = []
+    if (api_key or "").strip():
+        candidates.append((api_key or "").strip())
+    for raw in ((os.getenv("GEMINI_API_KEYS") or ""), (os.getenv("GEMINI_API_KEY") or "")):
+        for part in raw.split(","):
+            val = part.strip()
+            if val and val not in candidates:
+                candidates.append(val)
+    return candidates
+
+
+def find_heuristic_srt_peak(blocks: List[Tuple[float, float, str]], srt_end: float) -> Optional[Dict[str, Any]]:
+    """Score subtitle blocks by conflict punctuation and rapid-dialogue density when LLM calls are rate-limited."""
+    if len(blocks) < 10 or srt_end < 180.0:
+        return None
+    min_t = max(120.0, srt_end * 0.22)
+    max_t = max(min_t + 30.0, srt_end * 0.88)
+    step = 15.0
+    scored: List[Tuple[float, float]] = []
+    t = min_t
+    while t < max_t:
+        win_end = t + 22.0
+        win = [b for b in blocks if t <= b[0] <= win_end]
+        if len(win) >= 3:
+            text_all = " ".join(b[2] for b in win)
+            excl = text_all.count("!") * 4.5 + text_all.count("?") * 2.5
+            short_turns = sum(1 for b in win if len(b[2]) <= 48) * 1.4
+            density = len(win) * 2.2
+            climax_bias = 1.0 + (t / srt_end) * 0.35
+            score = (density + excl + short_turns) * climax_bias
+            scored.append((score, t + 8.0))
+        t += step
+    if not scored:
+        return None
+    scored.sort(key=lambda x: x[0], reverse=True)
+    best_peak = scored[0][1]
+    backup = next((ts for _, ts in scored[1:] if abs(ts - best_peak) >= 120.0), None)
+    return {
+        "peak_sec": round(best_peak, 1),
+        "backup_peak_sec": round(backup, 1) if backup else None,
+        "visual_cue": "",
+        "reason_uz": "SRT dialog cho'qqisi",
+        "hook_uz": "",
+        "yt_title_uz": "",
+    }
 
 
 def sanitize_hook_text(raw_hook: str, movie_title: str = "", max_chars: int = 56) -> str:
@@ -195,6 +244,8 @@ async def find_viral_scene_target(
         episode_number=episode_number,
         api_key=api_key,
     )
+    if not pick:
+        pick = find_heuristic_srt_peak(blocks, srt_end)
     if not pick:
         return None
     try:

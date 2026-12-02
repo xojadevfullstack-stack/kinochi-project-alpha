@@ -98,7 +98,7 @@ async def transcribe_clip_uz_subtitles(
             "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
         }
         async with httpx.AsyncClient(timeout=25.0) as client:
-            for model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite"):
+            for model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3-flash-preview"):
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
                 try:
                     resp = await client.post(url, json=payload)

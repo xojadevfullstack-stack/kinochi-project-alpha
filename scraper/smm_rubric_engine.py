@@ -18,7 +18,7 @@ from scraper.smm_facts_clipper import align_clauses_to_pauses, compute_movie_sam
 from scraper.smm_rubric_planner import digits_to_uz_2plus2_spoken, lat_to_uz_cyrillic_tts
 from scraper.smm_rubric_visuals import build_rubric_ass, render_rubric_cover_png, render_rubric_hud_png, render_rubric_outro_png
 
-_SCRIPT_MODELS = ("gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.5-flash")
+_SCRIPT_MODELS = ("gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite")
 _TTS_MODELS = ("gemini-3.1-flash-tts-preview", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
 
 

@@ -621,6 +621,83 @@ async def test_post_telegram_video_supports_message_thread_id_and_topic_sender(t
         assert "#1213" in posted[-1]["data"]["caption"]
 
 
+@pytest.mark.asyncio
+async def test_find_viral_scene_target_uses_heuristic_srt_peak_when_llm_unavailable():
+    from scraper.smm_scene_finder import find_viral_scene_target
+
+    lines = []
+    # Calm start around 100s
+    for i in range(10):
+        t = 80 + i * 4
+        lines.append(f"{i+1}\n00:01:{t-60:02d},000 --> 00:01:{t-58:02d},000\nWalking quietly.\n")
+    # Explosive intense dialogue climax around 2500s (41:40)
+    for j in range(12):
+        t = 2500 + j
+        mm, ss = divmod(t, 60)
+        lines.append(f"{20+j}\n00:{mm:02d}:{ss:02d},000 --> 00:{mm:02d}:{ss:02d},900\nSTOP!! NO! WHAT ARE YOU DOING?! RUN!!\n")
+    # Trailing normal line at 3200s
+    lines.append("99\n00:53:20,000 --> 00:53:22,000\nThe end.\n")
+    srt = "\n".join(lines)
+
+    with (
+        patch("scraper.smm_scene_finder.fetch_imdb_id", new=AsyncMock(return_value="tt0999999")),
+        patch("scraper.smm_scene_finder.fetch_stremio_srt", new=AsyncMock(return_value=srt)),
+        patch("scraper.smm_scene_finder._ask_gemini_scene_timecode", new=AsyncMock(return_value=None)),
+    ):
+        res = await find_viral_scene_target(tmdb_id=999, title="Test Movie")
+
+    assert res is not None
+    assert 2460 <= res["peak_sec"] <= 2530
+    assert res["target_ratio"] >= 0.70
+
+
+@pytest.mark.asyncio
+async def test_transcribe_clip_uz_subtitles_falls_back_to_gemini_3_flash_preview(tmp_path):
+    from scraper.smm_pipeline import transcribe_clip_uz_subtitles
+
+    raw = tmp_path / "raw.mp4"
+    raw.write_bytes(b"\x00" * 4096)
+    seen_urls = []
+
+    class FakeProc:
+        returncode = 0
+
+    def fake_run(cmd, **kwargs):
+        with open(cmd[-1], "wb") as f:
+            f.write(b"RIFF" + b"\x00" * 2048)
+        return FakeProc()
+
+    class FakeResp:
+        def __init__(self, code, payload_txt):
+            self.status_code = code
+            self._txt = payload_txt
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": self._txt}]}}]}
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None):
+            seen_urls.append(url)
+            if "gemini-3-flash-preview" in url:
+                return FakeResp(200, '[{"start": 0.2, "end": 2.1, "text": "To\'xtanglar!"}]')
+            return FakeResp(429, "")
+
+    with (
+        patch("scraper.smm_pipeline.subprocess.run", side_effect=fake_run),
+        patch("httpx.AsyncClient", return_value=FakeClient()),
+    ):
+        subs = await transcribe_clip_uz_subtitles(str(raw), 0.0, 20.0, api_key="test-key")
+
+    assert subs == [(0.2, 2.1, "To'xtanglar!")]
+    assert any("gemini-3-flash-preview" in u for u in seen_urls)
+
+
 
 
 

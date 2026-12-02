@@ -336,7 +336,7 @@ async def check_frames_for_ads_or_nsfw(
     parts: List[Dict[str, Any]] = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": b}} for b in frames_b64[:2]]
     payload = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}}
     now_mono = time.monotonic()
-    for model in ("gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"):
+    for model in ("gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.5-flash-lite"):
         if _MODEL_COOLDOWN_UNTIL.get(model, 0.0) > now_mono:
             continue
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"

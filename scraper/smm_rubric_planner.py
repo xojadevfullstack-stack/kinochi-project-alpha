@@ -112,6 +112,8 @@ def select_daily_slot_mode(
     today_set = set(today_rubrics)
     if len(today_set) >= 2:
         return "scene"
+    if now_local.hour < 14 and len(today_set) >= 1:
+        return "scene"
     if 14 <= now_local.hour < 19:
         return "scene"
 
@@ -148,18 +150,25 @@ async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str,
     filters = [
         MovieModel.publish_status == "published",
         or_(MovieModel.is_18_plus.is_(False), MovieModel.is_18_plus.is_(None)),
+        or_(
+            MovieModel.imdb_rating >= 6.8,
+            (MovieModel.imdb_rating.is_(None) & or_(MovieModel.release_year.is_(None), MovieModel.release_year >= 2024)),
+        ),
         has_storage,
         MovieModel.id.notin_(used_ids),
         func.coalesce(MovieModel.short_code, MovieModel.code).notin_(used_codes),
         MovieModel.code.notin_(used_codes),
     ]
-    if norm in ("bilasizmi", "kadr_ortida", "tavsiya"):
-        filters.append(or_(MovieModel.imdb_rating.is_(None), MovieModel.imdb_rating >= 6.8))
     if norm in ("bilasizmi", "kadr_ortida"):
         filters.append(MovieModel.tmdb_id.isnot(None))
 
     if norm == "yangiliklar":
-        order = (MovieModel.release_year.isnot(None).desc(), func.coalesce(MovieModel.release_year, 0).desc(), MovieModel.id.desc())
+        order = (
+            MovieModel.release_year.isnot(None).desc(),
+            func.coalesce(MovieModel.release_year, 0).desc(),
+            func.coalesce(MovieModel.imdb_rating, 0.0).desc(),
+            MovieModel.id.desc(),
+        )
     else:
         order = (
             MovieModel.release_year.isnot(None).desc(),
