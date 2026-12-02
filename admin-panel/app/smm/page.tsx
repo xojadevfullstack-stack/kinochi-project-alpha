@@ -17,7 +17,47 @@ type SmmSettings = {
   admin_telegram_id: string | null;
 };
 
-type PlatformState = { enabled: boolean; status: string; post_id?: string | null; error?: string | null };
+type PlatformStats = {
+  views?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  saves?: number;
+  synced_at?: string;
+};
+
+type PlatformState = {
+  enabled: boolean;
+  status: string;
+  post_id?: string | null;
+  error?: string | null;
+  stats?: PlatformStats | null;
+};
+
+type SmmSocialPlatformSummary = {
+  connected: boolean;
+  reason?: string | null;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number;
+  posts_with_stats: number;
+  published_posts: number;
+};
+
+type SmmSocialStatsSummary = {
+  totals: {
+    views: number;
+    likes: number;
+    comments: number;
+    shares: number;
+    saves: number;
+    posts_with_stats: number;
+  };
+  platforms: Record<string, SmmSocialPlatformSummary>;
+  last_synced_at?: string | null;
+};
 
 type SmmJob = {
   id: number;
@@ -74,6 +114,8 @@ export default function SmmStudioPage() {
   const [settings, setSettings] = useState<SmmSettings | null>(null);
   const [jobs, setJobs] = useState<SmmJob[]>([]);
   const [progress, setProgress] = useState<SmmProgressSnapshot | null>(null);
+  const [socialStats, setSocialStats] = useState<SmmSocialStatsSummary | null>(null);
+  const [syncingStats, setSyncingStats] = useState(false);
   const [filter, setFilter] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
@@ -85,21 +127,37 @@ export default function SmmStudioPage() {
   const loadAll = async (statusVal = filter) => {
     const seq = ++loadSeqRef.current;
     try {
-      const [cfg, list, prog] = await Promise.all([
+      const [cfg, list, prog, st] = await Promise.all([
         fetchApi("/smm/settings"),
         fetchApi(`/smm/jobs?status=${statusVal}`),
         fetchApi("/smm/progress").catch(() => null),
+        fetchApi("/smm/stats").catch(() => null),
       ]);
       if (!isLatestRequest(seq, loadSeqRef.current)) return;
       setSettings(cfg);
       setJobs(Array.isArray(list) ? list : []);
       if (prog) setProgress(prog);
+      if (st) setSocialStats(st);
     } catch (e: unknown) {
       if (isLatestRequest(seq, loadSeqRef.current)) {
         setNotice(e instanceof Error ? e.message : "Ma'lumotlarni yuklashda xatolik");
       }
     } finally {
       if (isLatestRequest(seq, loadSeqRef.current)) setLoading(false);
+    }
+  };
+
+  const syncSocialStats = async () => {
+    setSyncingStats(true);
+    try {
+      const res = await fetchApi("/smm/stats/sync?force=true", { method: "POST" });
+      if (res) setSocialStats(res);
+      setNotice("Ijtimoiy tarmoq statistikasi yangilandi");
+      await loadAll(filter);
+    } catch (e: unknown) {
+      setNotice(e instanceof Error ? e.message : "Statistikani yangilashda xatolik");
+    } finally {
+      setSyncingStats(false);
     }
   };
 
@@ -408,6 +466,53 @@ export default function SmmStudioPage() {
         ))}
       </div>
 
+      {socialStats && (
+        <div className="glass-panel rounded-2xl p-4 space-y-3 border border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-white">Ijtimoiy Tarmoqlar Statistikasi</h2>
+              <p className="text-[11px] text-text-secondary">
+                Jami: <b className="text-white">{socialStats.totals.views.toLocaleString()}</b> ko&apos;rish •{" "}
+                <b className="text-white">{socialStats.totals.likes.toLocaleString()}</b> layk •{" "}
+                <b className="text-white">{socialStats.totals.comments.toLocaleString()}</b> izoh •{" "}
+                <b className="text-white">{socialStats.totals.shares.toLocaleString()}</b> ulashish
+                {socialStats.last_synced_at ? ` (Yangilangan: ${new Date(socialStats.last_synced_at).toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit" })})` : ""}
+              </p>
+            </div>
+            <button
+              onClick={syncSocialStats}
+              disabled={syncingStats}
+              className="px-3 py-1.5 rounded-lg bg-[#E50914] hover:bg-red-700 disabled:opacity-50 text-xs font-semibold text-white"
+            >
+              {syncingStats ? "Yangilanmoqda..." : "Statistikani yangilash"}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            {ALL_PLATFORMS.map((plat) => {
+              const st = socialStats.platforms?.[plat];
+              return (
+                <div key={plat} className="rounded-xl bg-black/35 border border-white/10 p-3 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase text-white">{plat}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded ${st?.connected ? "bg-emerald-500/15 text-emerald-400" : "bg-white/10 text-text-secondary"}`}>
+                      {st?.connected ? "Ulangan" : "Ulanmagan"}
+                    </span>
+                  </div>
+                  {st?.connected ? (
+                    <div className="text-[11px] text-text-secondary space-y-0.5">
+                      <div>Ko&apos;rish: <b className="text-white">{st.views.toLocaleString()}</b> | Layk: <b className="text-white">{st.likes.toLocaleString()}</b></div>
+                      <div>Izoh: <b className="text-white">{st.comments.toLocaleString()}</b> | Ulashish: <b className="text-white">{st.shares.toLocaleString()}</b></div>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-text-secondary">{st?.reason || "API ulanmagan"}</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {jobs.map((job) => (
           <div key={job.id} className="metric-card rounded-2xl p-4 flex flex-col gap-3">
@@ -450,6 +555,7 @@ export default function SmmStudioPage() {
                   className={`text-[10px] px-2 py-0.5 rounded-full border ${st.status === "published" ? "border-emerald-500 text-emerald-400" : st.status === "failed" ? "border-[#E50914] text-red-400" : "border-white/15 text-text-secondary"}`}
                 >
                   {plat}: {st.status}
+                  {st.stats ? ` • ${(st.stats.views ?? 0).toLocaleString()}👁 ${(st.stats.likes ?? 0).toLocaleString()}❤️` : ""}
                 </span>
               ))}
             </div>

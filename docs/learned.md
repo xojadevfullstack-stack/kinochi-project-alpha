@@ -282,3 +282,7 @@
 ## Surrogate Primary Key vs Display Sequence (`job.id` vs `clip_number`)
 - Concept: **Decoupled Display Counter (`clip_number`) vs Immutable Internal PK (`id`)** — PostgreSQL `SERIAL` ustuni muvaffaqiyatsiz/o'chirilgan yozuvlar uchun bo'shliq qoldiradi; fayl nomlari va Telegram callback (`smm_approve:{job_id}`) uchun `id` ni saqlab qolib, foydalanuvchi ko'radigan tartib uchun alohida `clip_number` (`COALESCE(MAX(clip_number), 0) + 1`) ishlatish tartib sakrashini yo'qotadi.
 - Analogy: Kasalxonada arxiv kartochka raqami (`id`) o'chirilgan fayllar sabab #123 ga yetsa ham, qabulxonadagi haqiqiy navbat tabloda (#42) alohida sanalishi kabi.
+
+## On-Demand Metrics Sync with Honest Unconnected States
+- Concept: **Read-Through DB Snapshot + Cooldown On-Demand Sync (`GET /smm/stats` + `POST /smm/stats/sync`)** — Har sahifa ochilishida 5 ta tashqi API ga so'rov yubormasdan oxirgi sinxronlangan metrikalarni JSONB ichida keshlash, tokeni yo'q tarmoqlarda esa soxta `0` o'rniga aniq `"Ulanmagan"` sababini ko'rsatish ishonchlilik va tezlikni saqlaydi.
+- Analogy: Do'kon kassasida har soniyada barcha filiallarga qo'ng'iroq qilmasdan, so'nggi hisob varaqasini ko'rib turish va kerak bo'lganda bitta "Yangilash" tugmasi bilan aloqa bor filiallardan raqam olish, yopiq filialni esa "yopiq" deb yozish kabi.

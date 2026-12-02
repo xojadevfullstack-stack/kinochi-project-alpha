@@ -88,6 +88,29 @@ async def get_smm_settings(db: AsyncSession = Depends(get_db_session), _admin: d
     return await _get_or_create_settings(db)
 
 
+@router.get("/stats")
+async def get_smm_social_stats(
+    db: AsyncSession = Depends(get_db_session),
+    _admin: dict = Depends(get_current_admin),
+):
+    """Return cached/persisted SMM clip social statistics across connected platforms."""
+    from app.core.smm_stats import summarize_smm_social_stats
+
+    return await summarize_smm_social_stats(db)
+
+
+@router.post("/stats/sync")
+async def sync_smm_social_stats_endpoint(
+    force: bool = Query(False),
+    db: AsyncSession = Depends(get_db_session),
+    _admin: dict = Depends(get_current_admin),
+):
+    """Sync live SMM clip statistics from Zernio (TikTok), Telegram, and optional YouTube."""
+    from app.core.smm_stats import sync_smm_social_stats
+
+    return await sync_smm_social_stats(db, force=force)
+
+
 @router.put("/settings")
 async def update_smm_settings(
     payload: SmmSettingsUpdate,
