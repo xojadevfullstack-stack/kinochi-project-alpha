@@ -9,7 +9,7 @@ import re
 from typing import Any
 
 import httpx
-from sqlalchemy import inspect as sa_inspect, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -382,12 +382,8 @@ def _aggregate_jobs_summary(
 
     latest_sync = last_synced_at
     for job in jobs:
-        expired = sa_inspect(job).expired_attributes if hasattr(job, "_sa_instance_state") else set()
-        raw_dt = (
-            datetime.now(timezone.utc)
-            if "updated_at" in expired
-            else (getattr(job, "updated_at", None) or getattr(job, "created_at", None) or datetime.now(timezone.utc))
-        )
+        # Use scheduled_at/created_at (never updated_at, which gets overwritten on every metrics sync)
+        raw_dt = getattr(job, "scheduled_at", None) or getattr(job, "created_at", None) or datetime.now(timezone.utc)
         if raw_dt.tzinfo is None:
             raw_dt = raw_dt.replace(tzinfo=timezone.utc)
         j_date = raw_dt.astimezone(tz_local).date()

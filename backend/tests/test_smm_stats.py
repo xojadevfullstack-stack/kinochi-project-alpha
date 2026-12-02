@@ -273,7 +273,7 @@ async def test_smm_stats_supports_period_days_and_per_platform_daily_trend(admin
         movie_code="7071",
         title="Old Hit",
         status="completed",
-        updated_at=old_dt,
+        updated_at=now,  # Even after today's metrics sync bumped updated_at, created_at stays historical
         created_at=old_dt,
         platforms_status={
             "tiktok": {"enabled": True, "status": "published", "post_id": "tt_old", "stats": {"views": 400, "likes": 30}},
