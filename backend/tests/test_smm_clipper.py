@@ -478,7 +478,7 @@ def test_build_cinematic_filter_complex_keeps_clean_header_with_color_and_audio_
     assert "MEDIAPLUSBOT" in vf
     assert "between(t,0.35," not in vf
     assert "contrast=" in vf
-    assert "dynaudnorm" in af
+    assert "loudnorm=" in af
     assert "afade=" in af
 
     ffmpeg = resolve_ffmpeg_bin()

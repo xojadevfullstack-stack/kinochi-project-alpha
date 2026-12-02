@@ -195,7 +195,8 @@ def build_cinematic_filter_complex(
     fade_out_st = max(0.5, float(duration_sec or 28.0) - 0.4)
     af_parts = [
         "asetpts=PTS-STARTPTS",
-        "dynaudnorm=f=150:g=11",
+        "highpass=f=80",
+        "loudnorm=I=-16:TP=-1.5:LRA=11",
         "afade=t=in:st=0:d=0.25",
         f"afade=t=out:st={fade_out_st:.2f}:d=0.4",
     ]

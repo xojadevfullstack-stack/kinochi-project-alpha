@@ -458,6 +458,7 @@ async def select_best_scene_start(
             scored_cand = {
                 "start_sec": cand["start_sec"],
                 "score": round(cand["score"] + int(v_res.get("excitement_score", 5)) * 12 + int(v_res.get("cue_match", 5)) * (16 if visual_cue else 0), 2),
+                "excitement_score": int(v_res.get("excitement_score", 5)),
                 "mean_volume_db": cand["mean_volume_db"],
                 "has_ad_banner": bool(v_res.get("has_ad_banner", False)),
                 "ig_recommendable": bool(v_res.get("ig_recommendable", True)),
@@ -501,4 +502,47 @@ async def select_best_scene_start(
         "blur_boxes": top_v.get("blur_boxes", []),
         "vision_used": bool(top_v.get("vision_used", False)),
         "reason": top_v.get("reason") or "Fallback top window",
+    }
+
+
+async def evaluate_rendered_clip_quality(
+    ffmpeg: str,
+    video_path: str,
+    check_vision: bool = True,
+    api_key: Optional[str] = None,
+    visual_cue: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Post-render Self-Critic check: verify audio liveliness and frame excitement."""
+    total_dur = 20.0
+    if cv2 is not None:
+        cap = cv2.VideoCapture(video_path)
+        fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
+        cnt = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
+        if fps > 0 and cnt > 0:
+            total_dur = cnt / fps
+        cap.release()
+    probe_dur = max(1.5, min(20.0, total_dur - 0.3))
+    prof = await asyncio.to_thread(_measure_audio_profile, ffmpeg, video_path, 0.0, probe_dur)
+    sil_ratio = float(prof.get("silent_ratio", 0.0))
+    if sil_ratio > 0.72:
+        return {
+            "passed": False,
+            "excitement_score": 2,
+            "silent_ratio": sil_ratio,
+            "reason": f"Silent/dead audio ({sil_ratio:.0%})",
+        }
+    if not check_vision:
+        return {"passed": True, "excitement_score": 6, "silent_ratio": sil_ratio, "reason": "Audio ok"}
+    frames = await asyncio.to_thread(_extract_frames_ffmpeg_b64, ffmpeg, video_path, 0.2, max(1.0, probe_dur - 0.5))
+    if not frames:
+        return {"passed": True, "excitement_score": 5, "silent_ratio": sil_ratio, "reason": "No critic frames"}
+    v_res = await check_frames_for_ads_or_nsfw(frames, api_key=api_key, visual_cue=visual_cue)
+    exc = int(v_res.get("excitement_score", 5))
+    vision_used = bool(v_res.get("vision_used", False))
+    passed = bool(v_res.get("is_clean", True)) and (not vision_used or exc >= 5)
+    return {
+        "passed": passed,
+        "excitement_score": exc,
+        "silent_ratio": sil_ratio,
+        "reason": str(v_res.get("reason") or "Critic checked"),
     }

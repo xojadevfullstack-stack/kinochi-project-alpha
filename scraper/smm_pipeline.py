@@ -18,8 +18,9 @@ from scraper.smm_scene_finder import (
     find_viral_scene_target,
     generate_scene_hook_uz,
     sanitize_hook_text,
+    translate_srt_window_to_uz,
 )
-from scraper.smm_scene_scorer import select_best_scene_start
+from scraper.smm_scene_scorer import evaluate_rendered_clip_quality, select_best_scene_start
 
 logger = logging.getLogger(__name__)
 
@@ -246,7 +247,7 @@ async def create_smart_smm_clip(
             if scene_hint and scene_hint.get("peak_sec") and scene_hint.get("srt_end_sec") and not scene_hint.get("is_heuristic"):
                 mapped_peak = effective_dur * (float(scene_hint["peak_sec"]) / float(scene_hint["srt_end_sec"]))
                 max_start = max(chunk_floor, chunk_ceil - duration_sec)
-                scan_start = min(max_start, max(chunk_floor, mapped_peak - min(22.0, duration_sec * 0.75)))
+                scan_start = min(max_start, max(chunk_floor, mapped_peak - 10.0))
                 scan_end = min(chunk_ceil, max(scan_start + duration_sec + 12.0, mapped_peak + duration_sec + 10.0))
             else:
                 scan_start = max(0.0, chunk_floor - 10.0)
@@ -312,46 +313,94 @@ async def create_smart_smm_clip(
                     low_ram=low_ram,
                 )
         await _emit_progress(progress_cb, 70, "9:16 vertikal klipp render qilinmoqda...")
-        dialog_phrases = await transcribe_clip_uz_subtitles(raw_path, chosen_start, clip_dur)
-        effective_hook = (
-            sanitize_hook_text(hook_text or "", movie_title=original_title or "")
-            or (scene_hint or {}).get("hook_uz")
-            or await generate_scene_hook_uz(
-                title=original_title or "",
-                dialog_phrases=dialog_phrases,
-                scene_reason=str(score_meta.get("reason") or ""),
-                genres=genres,
+
+        async def _build_and_render(st_sec: float, c_dur: float, s_meta: Dict[str, Any]) -> Tuple[List[Tuple[float, float, str]], str]:
+            nonlocal ass_path
+            phrases: List[Tuple[float, float, str]] = []
+            if (scene_hint or {}).get("srt_blocks") and (scene_hint or {}).get("srt_end_sec"):
+                phrases = await translate_srt_window_to_uz(
+                    blocks=scene_hint["srt_blocks"],
+                    chosen_start=st_sec,
+                    duration_sec=c_dur,
+                    srt_end_sec=float(scene_hint["srt_end_sec"]),
+                    effective_dur=effective_dur,
+                )
+            if not phrases:
+                phrases = await transcribe_clip_uz_subtitles(raw_path, st_sec, c_dur)
+            eff_hook = (
+                sanitize_hook_text(hook_text or "", movie_title=original_title or "")
+                or (scene_hint or {}).get("hook_uz")
+                or await generate_scene_hook_uz(
+                    title=original_title or "",
+                    dialog_phrases=phrases,
+                    scene_reason=str(s_meta.get("reason") or ""),
+                    genres=genres,
+                )
+                or fallback_hook_for_genres(genres)
             )
-            or fallback_hook_for_genres(genres)
-        )
-        afd, tmp_ass = tempfile.mkstemp(suffix=".ass")
-        os.close(afd)
-        ass_path = build_scene_uz_ass(
-            context_hook=effective_hook,
-            dialog_phrases=dialog_phrases,
-            clip_dur=clip_dur,
-            out_ass=tmp_ass,
-            cover_offset=cover_duration_sec,
-        )
-        await asyncio.to_thread(
-            render_vertical_clip,
-            input_path=raw_path,
-            output_path=output_path,
-            movie_code=movie_code,
-            start_sec=chosen_start,
-            duration_sec=clip_dur,
-            imdb_rating=imdb_rating,
-            bot_username=bot_username,
-            copyright_shield=copyright_shield,
-            blur_watermark=blur_watermark,
-            blur_bottom_ad=blur_ad,
-            low_ram=low_ram,
-            blur_boxes=ai_boxes,
-            cover_image_path=cover_path,
-            cover_duration_sec=cover_duration_sec,
-            hook_text=effective_hook,
-            ass_path=ass_path,
-        )
+            afd, tmp_ass = tempfile.mkstemp(suffix=".ass")
+            os.close(afd)
+            if ass_path and os.path.exists(ass_path):
+                try:
+                    os.remove(ass_path)
+                except OSError:
+                    pass
+            ass_path = build_scene_uz_ass(
+                context_hook=eff_hook,
+                dialog_phrases=phrases,
+                clip_dur=c_dur,
+                out_ass=tmp_ass,
+                cover_offset=cover_duration_sec,
+            )
+            await asyncio.to_thread(
+                render_vertical_clip,
+                input_path=raw_path,
+                output_path=output_path,
+                movie_code=movie_code,
+                start_sec=st_sec,
+                duration_sec=c_dur,
+                imdb_rating=imdb_rating,
+                bot_username=bot_username,
+                copyright_shield=copyright_shield,
+                blur_watermark=blur_watermark,
+                blur_bottom_ad=bool(s_meta.get("has_ad_banner", False)),
+                low_ram=low_ram,
+                blur_boxes=(list(s_meta.get("blur_boxes") or []) if check_vision else None),
+                cover_image_path=cover_path,
+                cover_duration_sec=cover_duration_sec,
+                hook_text=eff_hook,
+                ass_path=ass_path,
+            )
+            return phrases, eff_hook
+
+        dialog_phrases, effective_hook = await _build_and_render(chosen_start, clip_dur, score_meta)
+        if start_sec is None and check_vision and os.path.exists(output_path):
+            critic = await evaluate_rendered_clip_quality(
+                resolve_ffmpeg_bin(),
+                output_path,
+                check_vision=True,
+                visual_cue=(scene_hint or {}).get("visual_cue") or None,
+            )
+            if not critic.get("passed", True):
+                alt_ratio = float(scene_hint["backup_ratio"]) if (scene_hint and scene_hint.get("backup_ratio")) else (0.48 if abs(eff_ratio - 0.48) > 0.1 else 0.72)
+                logger.info("Self-Critic retry on alternate ratio %.2f (%s)", alt_ratio, critic.get("reason"))
+                _, alt_dur = await download_sparse_clip_source(client, storage_msg, raw_path, target_ratio=alt_ratio, chunk_mb=None)
+                effective_dur = alt_dur or effective_dur
+                a_start = max(0.0, effective_dur * alt_ratio)
+                a_end = min(effective_dur - 12.0, a_start + duration_sec + 35.0)
+                try:
+                    alt_meta = await asyncio.wait_for(
+                        select_best_scene_start(raw_path, clip_duration=duration_sec, scan_start_sec=a_start, scan_end_sec=a_end, check_vision=check_vision, compare_candidates=2),
+                        timeout=60.0,
+                    )
+                    if not alt_meta.get("scene_rejected"):
+                        score_meta = alt_meta
+                        chosen_start, clip_dur = compute_clip_window(effective_dur, duration_sec=duration_sec, start_sec=score_meta["start_sec"])
+                        blur_ad = bool(score_meta.get("has_ad_banner", False))
+                        ai_boxes = list(score_meta.get("blur_boxes") or [])
+                        dialog_phrases, effective_hook = await _build_and_render(chosen_start, clip_dur, score_meta)
+                except Exception as retry_exc:
+                    logger.debug("Self-Critic retry skipped: %s", retry_exc)
         await _emit_progress(progress_cb, 95, "Telegram preview & bazaga saqlanmoqda...")
         return {
             "output_path": output_path,

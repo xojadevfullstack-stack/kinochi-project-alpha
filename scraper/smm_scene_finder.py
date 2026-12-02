@@ -393,25 +393,72 @@ async def find_viral_scene_target(
         ai_start = float(pick.get("start_sec") or 0)
     except (TypeError, ValueError):
         ai_start = 0.0
-    anchor_base = ai_start if (60.0 <= ai_start <= peak and (peak - ai_start) <= 45.0) else (peak - 30.0)
-    anchor_sec = max(60.0, anchor_base - 8.0)
+    if 60.0 <= ai_start <= peak and (peak - ai_start) <= 20.0:
+        anchor_sec = max(60.0, ai_start - 4.0)
+    else:
+        anchor_sec = max(60.0, peak - 34.0)
+    cap_ratio = 0.91 if peak >= srt_end - 110.0 else 0.95
     backup_ratio: Optional[float] = None
     try:
         backup_peak = float(pick.get("backup_peak_sec") or 0)
         if 120.0 <= backup_peak < peak - 90.0:
-            backup_ratio = round(max(0.15, min(0.78, (backup_peak - 35.0) / srt_end)), 4)
+            backup_ratio = round(max(0.15, min(0.78, (backup_peak - 20.0) / srt_end)), 4)
     except (TypeError, ValueError):
         backup_ratio = None
     hook_uz = sanitize_hook_text(str(pick.get("hook_uz") or ""), movie_title=title)
     yt_title_uz = sanitize_hook_text(str(pick.get("yt_title_uz") or ""), movie_title=title, max_chars=58)
+    win_blocks = [
+        (round(b[0], 2), round(b[1], 2), b[2])
+        for b in blocks
+        if max(0.0, anchor_sec - 25.0) <= b[0] <= peak + 45.0
+    ][:40]
     return {
         "peak_sec": peak,
         "srt_end_sec": srt_end,
-        "target_ratio": round(max(0.05, min(0.91, anchor_sec / srt_end)), 4),
+        "target_ratio": round(max(0.05, min(cap_ratio, anchor_sec / srt_end)), 4),
         "backup_ratio": backup_ratio,
         "visual_cue": str(pick.get("visual_cue") or "").strip(),
         "reason_uz": str(pick.get("reason_uz") or "").strip(),
         "hook_uz": hook_uz,
         "yt_title_uz": yt_title_uz or hook_uz,
         "is_heuristic": bool(pick.get("is_heuristic", False)),
+        "srt_blocks": win_blocks,
     }
+
+
+async def translate_srt_window_to_uz(
+    blocks: List[Tuple[float, float, str]],
+    chosen_start: float,
+    duration_sec: float,
+    srt_end_sec: float,
+    effective_dur: float,
+    api_key: Optional[str] = None,
+) -> List[Tuple[float, float, str]]:
+    """Translate overlapping SRT dialogue lines to natural Latin Uzbek mapped to clip relative time."""
+    if not blocks or srt_end_sec <= 0 or effective_dur <= 0:
+        return []
+    scale = effective_dur / srt_end_sec
+    cand: List[Tuple[float, float, str]] = []
+    for st, en, txt in blocks:
+        rel_st = st * scale - chosen_start
+        rel_en = en * scale - chosen_start
+        if rel_en < 0.2 or rel_st > duration_sec - 0.5:
+            continue
+        c_st = max(0.0, rel_st)
+        c_en = min(duration_sec, max(c_st + 0.4, rel_en))
+        clean = re.sub(r"\s+", " ", txt or "").strip()
+        if clean:
+            cand.append((round(c_st, 2), round(c_en, 2), clean))
+    if not cand:
+        return []
+    indexed = "\n".join(f"{i}: {t}" for i, (_, _, t) in enumerate(cand[:16]))
+    prompt = (
+        "Translate these movie subtitle lines accurately into natural, punchy conversational Latin Uzbek (o', g', sh, ch).\n"
+        'Return STRICT JSON ONLY: {"lines": [{"i": 0, "uz": "..."}]}'
+        f"\n\nLINES:\n{indexed}"
+    )
+    data = await _post_scene_llm_json(prompt, api_key=api_key, temperature=0.2, timeout=15.0)
+    if not data or not isinstance(data.get("lines"), list):
+        return []
+    tr_map = {int(item["i"]): str(item.get("uz") or "").strip() for item in data["lines"] if isinstance(item, dict) and "i" in item}
+    return [(st, en, tr_map[i]) for i, (st, en, _) in enumerate(cand[:16]) if tr_map.get(i)]
