@@ -212,7 +212,7 @@ async def create_smart_smm_clip(
                         select_best_scene_start(
                             raw_path,
                             clip_duration=duration_sec,
-                            scan_start_sec=max(0.0, p_floor - 5.0),
+                            scan_start_sec=p_floor + 1.0,
                             scan_end_sec=p_ceil,
                             check_vision=False,
                             compare_candidates=1,
@@ -252,7 +252,7 @@ async def create_smart_smm_clip(
                 scan_start = min(max_start, max(chunk_floor, mapped_peak - 10.0))
                 scan_end = min(chunk_ceil, max(scan_start + duration_sec + 12.0, mapped_peak + duration_sec + 10.0))
             else:
-                scan_start = max(0.0, chunk_floor - 10.0)
+                scan_start = max(0.0, chunk_floor + 1.0)
                 scan_end = min(chunk_ceil, chunk_floor + duration_sec + 35.0)
             try:
                 score_meta = await asyncio.wait_for(
