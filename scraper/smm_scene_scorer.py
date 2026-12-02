@@ -382,11 +382,13 @@ async def check_frames_for_ads_or_nsfw(
                     logger.warning("Gemini Vision %s unparseable JSON: %s", model, text[:180])
                     continue
                 logger.warning("Gemini Vision %s HTTP %s: %s", model, resp.status_code, resp.text[:180])
-                if resp.status_code == 429:
-                    _MODEL_COOLDOWN_UNTIL[model] = now_mono + 120.0
+                if resp.status_code in (429, 503):
+                    _MODEL_COOLDOWN_UNTIL[model] = now_mono + (120.0 if resp.status_code == 429 else 45.0)
                 if resp.status_code in (401, 403):
                     break
             except Exception as exc:
+                if isinstance(exc, httpx.TimeoutException):
+                    _MODEL_COOLDOWN_UNTIL[model] = now_mono + 45.0
                 logger.warning("Gemini Vision %s error: %s", model, type(exc).__name__)
                 continue
     return {

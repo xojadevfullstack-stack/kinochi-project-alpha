@@ -71,8 +71,8 @@ async def _post_scene_llm_json(
                 }
                 try:
                     resp = await client.post(url, json=payload)
-                    if resp.status_code == 429:
-                        _SCENE_MODEL_COOLDOWN[model] = time.monotonic() + 120.0
+                    if resp.status_code in (429, 503):
+                        _SCENE_MODEL_COOLDOWN[model] = time.monotonic() + (120.0 if resp.status_code == 429 else 45.0)
                         continue
                     if resp.status_code in (401, 403):
                         break
@@ -83,6 +83,8 @@ async def _post_scene_llm_json(
                     if m:
                         return json.loads(m.group(0))
                 except Exception as exc:
+                    if isinstance(exc, httpx.TimeoutException):
+                        _SCENE_MODEL_COOLDOWN[model] = time.monotonic() + 45.0
                     logger.debug("Scene LLM %s skipped: %s", model, exc)
     return None
 
