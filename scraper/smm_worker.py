@@ -83,13 +83,52 @@ def is_schedule_due(
     return True
 
 
+async def _choose_best_viral_episode(series_title: str, available_eps: list[tuple[int, int]]) -> Optional[tuple[int, int]]:
+    """Ask AI Director (Gemma 4/Gemini) which available episode has the best fight or plot-twist climax."""
+    if len(available_eps) < 2:
+        return None
+    try:
+        from scraper.smm_scene_finder import _post_scene_llm_json
+
+        ep_str = ", ".join(f"S{sn:02d}E{en:02d}" for sn, en in available_eps[:60])
+        prompt = (
+            f"You are a viral Reels/Shorts film editor selecting ONE episode of '{series_title}' ONLY from this available list: [{ep_str}].\n"
+            "Pick the SINGLE episode famous for its BIGGEST PHYSICAL FIGHT, SWORD/SUPERPOWER BATTLE, OR SHOCKING PLOT-TWIST CLIMAX (avoid slow talking exposition).\n"
+            'Return STRICT JSON ONLY: {"season": int, "episode": int}'
+        )
+        res = await asyncio.wait_for(_post_scene_llm_json(prompt, temperature=0.1, timeout=10.0), timeout=14.0)
+        if res and res.get("season") and res.get("episode"):
+            cand = (int(res["season"]), int(res["episode"]))
+            if cand in available_eps:
+                return cand
+    except Exception:
+        pass
+    return None
+
+
 async def _pick_top_series_episode(db: AsyncSession) -> Optional[SmmClipJobModel]:
-    """Select highest-retention unused published series episode (prioritizing S01E01 hook)."""
+    """Select an iconic fight/plot-twist episode from a fresh high-rated series without repeating recent series."""
+    import re
+
     used_ep_ids = select(SmmClipJobModel.media_id).where(
         SmmClipJobModel.media_type == "episode",
         SmmClipJobModel.media_id.isnot(None),
     )
     used_codes = select(SmmClipJobModel.movie_code)
+    recent_ep_titles = list(
+        (
+            await db.execute(
+                select(SmmClipJobModel.title)
+                .where(SmmClipJobModel.media_type == "episode")
+                .order_by(SmmClipJobModel.id.desc())
+                .limit(5)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    recent_series = {re.sub(r"\s+S\d+E\d+$", "", str(t or "")).strip().lower() for t in recent_ep_titles if t}
+
     has_ep_storage = exists(
         select(EpisodeTranslationModel.id).where(
             EpisodeTranslationModel.episode_id == EpisodeModel.id,
@@ -108,7 +147,7 @@ async def _pick_top_series_episode(db: AsyncSession) -> Optional[SmmClipJobModel
         .join(SeriesModel, SeasonModel.series_id == SeriesModel.id)
         .where(
             SeriesModel.publish_status == "published",
-            or_(SeriesModel.imdb_rating >= 6.8, SeriesModel.release_year >= 2023),
+            or_(SeriesModel.imdb_rating >= 7.3, SeriesModel.release_year >= 2023),
             or_(SeriesModel.is_18_plus.is_(False), SeriesModel.is_18_plus.is_(None)),
             has_ep_storage,
             EpisodeModel.id.notin_(used_ep_ids),
@@ -116,29 +155,56 @@ async def _pick_top_series_episode(db: AsyncSession) -> Optional[SmmClipJobModel
             EpisodeModel.code.notin_(used_codes),
         )
         .order_by(ep_score.desc(), EpisodeModel.id.asc())
-        .limit(15)
+        .limit(40)
     )
     rows = (await db.execute(stmt)).all()
-    for ep, season, ser in rows:
-        ok, _ = is_media_smm_eligible(
-            is_18_plus=bool(getattr(ser, "is_18_plus", False)),
-            genres=None,
-            title=ser.title,
+    eligible_rows = [
+        (ep, season, ser)
+        for ep, season, ser in rows
+        if is_media_smm_eligible(is_18_plus=bool(getattr(ser, "is_18_plus", False)), genres=None, title=ser.title)[0]
+        and (getattr(ep, "short_code", None) or ep.code or "").strip()
+    ]
+    if not eligible_rows:
+        return None
+    fresh_rows = [r for r in eligible_rows if (r[2].title or "").strip().lower() not in recent_series]
+    chosen_pool = fresh_rows or eligible_rows
+    default_ep, default_season, target_ser = chosen_pool[0]
+
+    ser_rows = (
+        await db.execute(
+            select(EpisodeModel, SeasonModel)
+            .join(SeasonModel, EpisodeModel.season_id == SeasonModel.id)
+            .where(
+                SeasonModel.series_id == target_ser.id,
+                has_ep_storage,
+                EpisodeModel.id.notin_(used_ep_ids),
+                func.coalesce(EpisodeModel.short_code, EpisodeModel.code).notin_(used_codes),
+                EpisodeModel.code.notin_(used_codes),
+            )
+            .order_by(SeasonModel.season_number.asc(), EpisodeModel.episode_number.asc())
+            .limit(80)
         )
-        if not ok:
-            continue
-        ep_code = (getattr(ep, "short_code", None) or ep.code or "").strip()
-        if not ep_code:
-            continue
-        ep_title = f"{ser.title} S{int(season.season_number):02d}E{int(ep.episode_number):02d}"
-        return await enqueue_smm_clip_job(
-            db=db,
-            movie_code=ep_code,
-            title=ep_title,
-            media_id=ep.id,
-            media_type="episode",
-        )
-    return None
+    ).all()
+    ep_lookup = {
+        (int(sn.season_number), int(ep.episode_number)): (ep, sn)
+        for ep, sn in ser_rows
+        if (getattr(ep, "short_code", None) or ep.code or "").strip()
+    }
+    picked_ep, picked_season = default_ep, default_season
+    if len(ep_lookup) >= 2:
+        ai_pair = await _choose_best_viral_episode(target_ser.title, list(ep_lookup.keys()))
+        if ai_pair and ai_pair in ep_lookup:
+            picked_ep, picked_season = ep_lookup[ai_pair]
+
+    ep_code = (getattr(picked_ep, "short_code", None) or picked_ep.code or "").strip()
+    ep_title = f"{target_ser.title} S{int(picked_season.season_number):02d}E{int(picked_ep.episode_number):02d}"
+    return await enqueue_smm_clip_job(
+        db=db,
+        movie_code=ep_code,
+        title=ep_title,
+        media_id=picked_ep.id,
+        media_type="episode",
+    )
 
 
 async def auto_pick_catalog_movie(
