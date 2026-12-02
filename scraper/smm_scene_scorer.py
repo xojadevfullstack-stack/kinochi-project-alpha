@@ -5,7 +5,6 @@ import asyncio
 import base64
 import json
 import logging
-import os
 import re
 import subprocess
 import time
@@ -131,8 +130,8 @@ def _infer_corner_watermark_boxes(reason: str) -> List[Dict[str, Any]]:
 
 
 def parse_audio_profile_stderr(stderr_text: str, window_dur: float = 20.0) -> Dict[str, float]:
-    """Extract mean_volume_db, total_silence_sec, max_silence_sec, and leading_silence_sec."""
-    mean_db, _ = parse_volumedetect_output(stderr_text)
+    """Extract mean_volume_db, max_volume_db, dynamic_range, and silence ratios."""
+    mean_db, max_db = parse_volumedetect_output(stderr_text)
     durs = [float(x) for x in re.findall(r"silence_duration:\s*([\d.]+)", stderr_text or "")]
     starts = [float(x) for x in re.findall(r"silence_start:\s*([\d.]+)", stderr_text or "")]
     ends = [float(x) for x in re.findall(r"silence_end:\s*([\d.]+)", stderr_text or "")]
@@ -146,6 +145,8 @@ def parse_audio_profile_stderr(stderr_text: str, window_dur: float = 20.0) -> Di
     max_sil = max(durs) if durs else 0.0
     return {
         "mean_db": mean_db,
+        "max_db": max_db,
+        "dynamic_range": round(max(0.0, max_db - mean_db), 2),
         "total_silence_sec": round(total_sil, 2),
         "max_silence_sec": round(max_sil, 2),
         "silent_ratio": round(total_sil / float(max(1.0, window_dur)), 3),
@@ -154,20 +155,22 @@ def parse_audio_profile_stderr(stderr_text: str, window_dur: float = 20.0) -> Di
 
 
 def score_audio_profile(profile: Dict[str, float]) -> float:
-    """Reward loud continuous speech and penalize silent pauses / dead openings."""
+    """Reward loud explosive action/shouting peaks and penalize long dead air."""
     mean_db = float(profile.get("mean_db", -90.0))
-    base = max(0.0, min(50.0, mean_db + 60.0))
+    max_db = float(profile.get("max_db", mean_db))
+    base = max(0.0, min(42.0, mean_db + 56.0))
+    peak_bonus = max(0.0, min(22.0, (max_db + 16.0) * 1.4)) if max_db > -80.0 else 0.0
     max_sil = float(profile.get("max_silence_sec", 0.0))
     sil_ratio = float(profile.get("silent_ratio", 0.0))
     lead_sil = float(profile.get("leading_silence_sec", 0.0))
     penalty = 0.0
-    if max_sil > 3.0:
-        penalty += min(35.0, (max_sil - 3.0) * 5.0)
-    if sil_ratio > 0.30:
-        penalty += min(25.0, (sil_ratio - 0.30) * 50.0)
-    if lead_sil > 1.0:
-        penalty += min(15.0, (lead_sil - 1.0) * 8.0)
-    return round(max(0.0, base - penalty), 2)
+    if max_sil > 4.5:
+        penalty += min(30.0, (max_sil - 4.5) * 5.0)
+    if sil_ratio > 0.38:
+        penalty += min(25.0, (sil_ratio - 0.38) * 50.0)
+    if lead_sil > 1.5:
+        penalty += min(12.0, (lead_sil - 1.5) * 7.0)
+    return round(max(0.0, base + peak_bonus - penalty), 2)
 
 
 def choose_dialogue_snap_start(base_start: float, probe_origin: float, silencedetect_stderr: str) -> float:
@@ -264,27 +267,40 @@ def _sample_window_visuals(video_path: str, start_sec: float, duration_sec: floa
     fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
     if fps <= 0 or fps > 120:
         fps = 24.0
-    valid_count, motion_sum, frames_b64 = 0, 0.0, []
+    valid_count, motion_sum, steps, cut_count, frames_b64 = 0, 0.0, 0, 0, []
     prev_gray: Optional[np.ndarray] = None
+    prev_hist: Optional[np.ndarray] = None
 
-    for offset_ratio in (0.2, 0.5, 0.8):
+    ratios = (0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90)
+    for idx, offset_ratio in enumerate(ratios):
         cap.set(cv2.CAP_PROP_POS_FRAMES, int((start_sec + duration_sec * offset_ratio) * fps))
         ret, frame = cap.read()
         if not ret or frame is None:
             continue
-        if is_frame_valid(frame, min_brightness=20.0, min_laplacian_var=15.0):
+        if is_frame_valid(frame, min_brightness=12.0, min_laplacian_var=12.0):
             valid_count += 1
-        gray = cv2.cvtColor(cv2.resize(frame, (320, 180)), cv2.COLOR_BGR2GRAY)
+        gray = cv2.cvtColor(cv2.resize(frame, (160, 90)), cv2.COLOR_BGR2GRAY)
+        hist = cv2.calcHist([gray], [0], None, [32], [0, 256])
+        cv2.normalize(hist, hist)
         if prev_gray is not None:
-            motion_sum += float(np.mean(cv2.absdiff(prev_gray, gray)))
+            diff = float(np.mean(cv2.absdiff(prev_gray, gray)))
+            motion_sum += diff
+            steps += 1
+            hist_corr = float(cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL)) if prev_hist is not None else 1.0
+            if diff >= 22.0 or hist_corr < 0.78:
+                cut_count += 1
         prev_gray = gray
-        if len(frames_b64) < 2:
+        prev_hist = hist
+        if idx in (1, 6) and len(frames_b64) < 2:
             small = cv2.resize(frame, (640, int(frame.shape[0] * (640 / max(1, frame.shape[1])))))
             ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
             if ok:
                 frames_b64.append(base64.b64encode(buf).decode("utf-8"))
     cap.release()
-    visual_score = valid_count * 25.0 + min(25.0, motion_sum)
+    mean_motion = motion_sum / max(1, steps)
+    motion_score = min(45.0, mean_motion * 1.6)
+    cut_score = min(35.0, cut_count * 6.0)
+    visual_score = round(min(28.0, valid_count * 4.0) + motion_score + cut_score, 2)
     return visual_score, frames_b64
 
 
@@ -313,8 +329,10 @@ async def check_frames_for_ads_or_nsfw(
     visual_cue: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Ask Gemini Vision to inspect safety, watermark boxes, excitement, and optional iconic cue match."""
-    key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
-    if not key or not frames_b64:
+    from scraper.smm_scene_finder import iter_gemini_api_keys
+
+    keys = iter_gemini_api_keys(api_key)
+    if not keys or not frames_b64:
         return {
             "is_clean": True, "has_ad_banner": False, "is_nsfw_or_gore": False,
             "is_credits": False, "ig_recommendable": True, "excitement_score": 5, "cue_match": 5, "blur_boxes": [],
@@ -323,41 +341,42 @@ async def check_frames_for_ads_or_nsfw(
 
     cue_note = f'Target iconic scene cue: "{visual_cue}". Rate cue_match (1-10) for how well frames match this scene. ' if visual_cue else ""
     prompt = (
-        "Inspect these movie frames for social media (Reels/Shorts) safety, corner watermark/logo detection, and scene excitement. "
+        "Inspect these movie frames for social media (Reels/Shorts) safety, corner watermark/logo detection, and viral scene excitement. "
         f"{cue_note}"
         "1) Carefully check ALL FOUR CORNERS (top-left, top-right, bottom-left, bottom-right) — even dark or semi-transparent areas — for overlaid website/channel watermarks/logos "
         "(e.g. Kinochilar, ASILMEDIA.NET, UZMOVI, ASLANBE STUDIO, @channel) or betting ad banners (Mostbet, 1xBet, Melbet, Pin-Up, Linebet). "
         "2) CONSISTENCY RULE: Whenever ANY watermark/logo/ad is visible in ANY corner (even small or faint), you MUST include its normalized [0.0-1.0] box in blur_boxes with generous padding; NEVER mention a watermark/logo in reason while returning blur_boxes: []. Return [] ONLY if all four corners are genuinely clean. "
         "3) Set is_clean=true ONLY if there is no NSFW/gore, no end credits, and no gambling ad banner (corner site watermarks can be blurred safely). Even in ANIME or animation, visible blood splatters, severed limbs, gore, brutal torture, or explicit nudity MUST set is_nsfw_or_gore=true and is_clean=false. Ignore dialogue subtitles and normal movie props.\n"
         "4) For Instagram Recommendations, set ig_recommendable=false if frames depict suicide/self-harm/depression, fistfights/shootings/heavy violence, sexually provocative/revealing/sheer clothing, or alcohol/tobacco/vape/drugs/weapons.\n"
-        "5) Score excitement_score STRICTLY: 8-10 ONLY for gripping action, intense confrontation, shock reveal, or high emotion; 1-4 for calm walking, static dialogue, or slow buildup.\n"
+        "5) Score excitement_score STRICTLY: 8-10 ONLY for active fighting, battle clashes, explosions, superpower bursts, intense confrontation, or shocking twist reveal; 1-3 for calm talking, standing, sitting, or walking!\n"
         'Return STRICT JSON: {"is_clean": bool, "has_ad_banner": bool, "is_nsfw_or_gore": bool, "is_credits": bool, "ig_recommendable": bool, "excitement_score": 1-10, "cue_match": 1-10, "blur_boxes": [{"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.1, "kind": "watermark"}], "reason": "short"}'
     )
     parts: List[Dict[str, Any]] = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": b}} for b in frames_b64[:2]]
     payload = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}}
     now_mono = time.monotonic()
-    for model in ("gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.5-flash-lite"):
-        if _MODEL_COOLDOWN_UNTIL.get(model, 0.0) > now_mono:
-            continue
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-        try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                resp = await client.post(url, json=payload)
-            if resp.status_code == 200:
-                text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = parse_scene_vision_response(text)
-                if parsed.get("vision_used"):
-                    return parsed
-                logger.warning("Gemini Vision %s unparseable JSON: %s", model, text[:180])
+    for key in keys:
+        for model in ("gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.5-flash-lite"):
+            if _MODEL_COOLDOWN_UNTIL.get(model, 0.0) > now_mono:
                 continue
-            logger.warning("Gemini Vision %s HTTP %s: %s", model, resp.status_code, resp.text[:180])
-            if resp.status_code == 429:
-                _MODEL_COOLDOWN_UNTIL[model] = now_mono + 120.0
-            if resp.status_code in (401, 403):
-                break
-        except Exception as exc:
-            logger.warning("Gemini Vision %s error: %s", model, type(exc).__name__)
-            continue
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+            try:
+                async with httpx.AsyncClient(timeout=12.0) as client:
+                    resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    parsed = parse_scene_vision_response(text)
+                    if parsed.get("vision_used"):
+                        return parsed
+                    logger.warning("Gemini Vision %s unparseable JSON: %s", model, text[:180])
+                    continue
+                logger.warning("Gemini Vision %s HTTP %s: %s", model, resp.status_code, resp.text[:180])
+                if resp.status_code == 429:
+                    _MODEL_COOLDOWN_UNTIL[model] = now_mono + 120.0
+                if resp.status_code in (401, 403):
+                    break
+            except Exception as exc:
+                logger.warning("Gemini Vision %s error: %s", model, type(exc).__name__)
+                continue
     return {
         "is_clean": True, "has_ad_banner": False, "is_nsfw_or_gore": False,
         "is_credits": False, "excitement_score": 5, "blur_boxes": [],
@@ -403,6 +422,7 @@ async def select_best_scene_start(
     best_frames: List[str] = []
     merged_boxes: List[Dict[str, Any]] = []
     evaluated_clean = 0
+    best_excitement = 0
     any_nsfw = False
     for idx, cand in enumerate(candidates):
         if not check_vision:
@@ -438,8 +458,11 @@ async def select_best_scene_start(
                 best_frames = frames
             else:
                 best_clean["blur_boxes"] = list(merged_boxes[:4])
+            best_excitement = max(best_excitement, int(v_res.get("excitement_score", 5)))
             evaluated_clean += 1
-            if evaluated_clean >= max(1, compare_candidates):
+            if evaluated_clean >= max(1, compare_candidates) and (
+                compare_candidates > 1 or not v_res.get("vision_used") or best_excitement >= 6
+            ):
                 break
     if best_clean is not None:
         if total_dur > clip_duration + 2.0:

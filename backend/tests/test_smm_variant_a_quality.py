@@ -115,7 +115,7 @@ async def test_failed_rubric_falls_back_cleanly_while_buffer_cap_stops_flood():
         admin_telegram_id=None,
     )
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None))
+    db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None, scalar=lambda: 0))
     db.flush = AsyncMock()
     db.refresh = AsyncMock()
 

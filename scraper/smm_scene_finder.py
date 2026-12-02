@@ -27,11 +27,11 @@ def iter_gemini_api_keys(api_key: Optional[str] = None) -> List[str]:
 
 
 def find_heuristic_srt_peak(blocks: List[Tuple[float, float, str]], srt_end: float) -> Optional[Dict[str, Any]]:
-    """Score subtitle blocks by conflict punctuation and rapid-dialogue density when LLM calls are rate-limited."""
+    """Score subtitle blocks by battle/action shouts and high-tension confrontation before epilogue."""
     if len(blocks) < 10 or srt_end < 180.0:
         return None
     min_t = max(120.0, srt_end * 0.22)
-    max_t = max(min_t + 30.0, srt_end * 0.88)
+    max_t = max(min_t + 30.0, srt_end * 0.80)
     step = 15.0
     scored: List[Tuple[float, float]] = []
     t = min_t
@@ -40,12 +40,12 @@ def find_heuristic_srt_peak(blocks: List[Tuple[float, float, str]], srt_end: flo
         win = [b for b in blocks if t <= b[0] <= win_end]
         if len(win) >= 3:
             text_all = " ".join(b[2] for b in win)
-            excl = text_all.count("!") * 4.5 + text_all.count("?") * 2.5
-            short_turns = sum(1 for b in win if len(b[2]) <= 48) * 1.4
-            density = len(win) * 2.2
-            climax_bias = 1.0 + (t / srt_end) * 0.35
-            score = (density + excl + short_turns) * climax_bias
-            scored.append((score, t + 8.0))
+            excl = text_all.count("!") * 6.5 + text_all.count("?!") * 5.0 + text_all.count("?") * 2.0
+            short_shouts = sum(1 for b in win if len(b[2]) <= 32) * 2.4
+            density = min(6, len(win)) * 1.4
+            climax_bias = 1.0 + (t / srt_end) * 0.15
+            score = (density + excl + short_shouts) * climax_bias
+            scored.append((score, t + 6.0))
         t += step
     if not scored:
         return None
@@ -193,9 +193,9 @@ async def _ask_gemini_scene_timecode(
     ep_tag = f" Season {season_number} Episode {episode_number}" if season_number and episode_number else ""
     prompt = (
         f"Analyze the timestamped subtitle digest of '{title}'{ep_tag} (span: {int(srt_end_sec)}s).\n"
-        "Pick peak_sec at a CONTINUOUS SPOKEN DIALOGUE climax/confrontation/plot-twist moment (ZERO long silent gaps, NOT silent walking/tape/prep) so seconds 0-20 have gripping dialogue AND intense action for a high-retention Reel/Short, "
-        "plus a strong backup_peak_sec earlier (25%-75% of span) in case the finale overlaps credits.\n"
-        "Avoid first 120s intro recaps and NEVER pick timestamps in the final 6% (end credits) of the span.\n"
+        "Pick peak_sec at an EXPLOSIVE FIGHT, SWORD/SUPERPOWER BATTLE, INTENSE ACTION, OR SHOCKING PLOT-TWIST CONFRONTATION (NEVER calm standing/walking/sitting conversation or quiet epilogue talk!). "
+        "Plus pick a strong backup_peak_sec earlier (25%-72% of span) at another major battle or confrontation.\n"
+        "Avoid first 120s intro recaps and NEVER pick timestamps in the final 10% (ending epilogue/credits) of the span.\n"
         "Also write a punchy 4-8 word Uzbek context hook (`hook_uz`) that immediately explains what is happening in the scene (e.g. 'Kimyo o\\'qituvchisi cho\\'lda qo\\'lga tushdi!') and a YouTube Shorts hook title (`yt_title_uz`), WITHOUT revealing the movie title or ending.\n"
         'Return STRICT JSON ONLY: {"start_sec": int, "peak_sec": int, "backup_peak_sec": int, "visual_cue": "short visual description", "reason_uz": "1 short Uzbek sentence", "hook_uz": "3-6 word Uzbek hook", "yt_title_uz": "short Uzbek YT title"}\n\n'
         f"SUBTITLE DIGEST:\n{digest}"

@@ -191,7 +191,7 @@ async def create_smart_smm_clip(
             best_probe: Optional[tuple[float, float]] = None
             last_probe_ratio = eff_ratio
             effective_dur = 120.0
-            for probe_ratio in (0.32, 0.58, 0.78):
+            for probe_ratio in (0.24, 0.42, 0.58, 0.72, 0.82):
                 _, total_dur = await download_sparse_clip_source(
                     client, storage_msg, raw_path, target_ratio=probe_ratio, chunk_mb=None
                 )
