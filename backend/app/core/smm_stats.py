@@ -167,6 +167,23 @@ def _extract_movie_code_from_caption(caption: str | None) -> str | None:
     return None
 
 
+def _extract_make_items(payload: Any) -> list[dict[str, Any]]:
+    """Flatten Make.com JSON responses, including nested `[{"items": [...]}]` wrappers."""
+    out: list[dict[str, Any]] = []
+    if isinstance(payload, list):
+        for elem in payload:
+            out.extend(_extract_make_items(elem))
+        return out
+    if isinstance(payload, dict):
+        for key in ("items", "posts", "data", "media"):
+            if isinstance(payload.get(key), list):
+                out.extend(_extract_make_items(payload[key]))
+                return out
+        if any(k in payload for k in ("post_id", "id", "media_id", "movie_code", "caption", "views", "likes")):
+            out.append(payload)
+    return out
+
+
 async def fetch_make_platform_stats(webhook_url: str, platform: str, limit: int = 20) -> tuple[bool, list[dict[str, Any]]]:
     """Trigger Make Router branch (`action=stats`) and parse returned JSON items."""
     url = (webhook_url or "").strip()
@@ -181,16 +198,7 @@ async def fetch_make_platform_stats(webhook_url: str, platform: str, limit: int 
         raw_text = (resp.text or "").strip()
         if not raw_text or raw_text.lower() == "accepted":
             return False, []
-        data = resp.json()
-        if isinstance(data, list):
-            return True, [x for x in data if isinstance(x, dict)]
-        if isinstance(data, dict):
-            for key in ("items", "posts", "data", "media"):
-                if isinstance(data.get(key), list):
-                    return True, [x for x in data[key] if isinstance(x, dict)]
-            if any(k in data for k in ("post_id", "id", "media_id", "movie_code", "caption", "views")):
-                return True, [data]
-        return True, []
+        return True, _extract_make_items(resp.json())
     except Exception as exc:
         logger.warning("Make %s stats webhook failed: %s", platform, exc)
         return False, []

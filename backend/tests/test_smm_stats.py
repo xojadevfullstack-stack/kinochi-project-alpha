@@ -187,3 +187,16 @@ def test_make_stats_ingest_endpoint_auth_and_update(client):
     )
     assert ok.status_code == 200
     assert ok.json()["updated"] >= 0
+
+
+def test_extract_make_items_unwraps_nested_facebook_bundles():
+    from app.core.smm_stats import _extract_make_items
+
+    nested = [
+        {"items": [{"post_id": "1321_111", "caption": "🔑 Kino kodi: #1149", "likes": 4, "views": 120}]},
+        {"items": [{"post_id": "1321_222", "caption": "🔑 Kino kodi: #1272", "likes": 7, "views": 250}]},
+    ]
+    out = _extract_make_items(nested)
+    assert len(out) == 2
+    assert out[0]["post_id"] == "1321_111"
+    assert out[1]["likes"] == 7

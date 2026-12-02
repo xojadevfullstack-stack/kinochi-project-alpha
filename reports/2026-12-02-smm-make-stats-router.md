@@ -1,24 +1,23 @@
 # Slice Report: 2026-12-02-smm-make-stats-router
 
 ## What was done
-1. `backend/app/core/smm_stats.py` ga Make.com `Router` (`action == "stats"`) orqali Facebook (`7183391`) va Instagram (`7183257`) post metrikalarini tortish (`fetch_make_platform_stats`), caption'dan kino kodini ajratib (`_extract_movie_code_from_caption`) `"Accepted"` postlarni haqiqiy ID va raqamlarga bog'lash (`_match_and_apply_external_items`) hamda `apply_make_stats_ingest` qo'shildi.
+1. `backend/app/core/smm_stats.py` ga Make.com `Router` (`action == "stats"`) orqali Facebook (`7183391`) va Instagram (`7183257`) post metrikalarini tortish (`fetch_make_platform_stats`, jumladan Facebook'dan qaytgan ichma-ich `[{"items": [...]}]` tuzilmasini ochuvchi `_extract_make_items`), caption'dan kino kodini ajratib (`_extract_movie_code_from_caption`) `"Accepted"` postlarni haqiqiy ID va raqamlarga bog'lash (`_match_and_apply_external_items`) hamda `apply_make_stats_ingest` qo'shildi.
 2. `backend/app/api/v1/smm.py` da `POST /api/v1/smm/stats/sync?include_make=true` va `X-Bot-Secret` bilan himoyalangan `POST /api/v1/smm/stats/make-ingest` ochildi; `admin-panel/app/smm/page.tsx` ga `"Make (IG/FB) yangila"` tugmasi qo'shildi.
-3. `backend/tests/test_smm_stats.py` ga Make Router va Make ingest uchun 3 ta yangi test qo'shilib tekshirildi.
+3. Jonli Make webhook'lari bilan sinovda (`86` ta post-metrika saqlandi): TikTok `3 417` views / `61` likes / `6` comments / `10` saves, Telegram `464` views, Instagram `27` likes (`15` post), Facebook `19` post bog'landi (`0` views/likes).
 
 ## Changed files
-- `backend/app/core/smm_stats.py` - Added Make Router webhook fetch, caption code extraction, and external metrics matcher
+- `backend/app/core/smm_stats.py` - Added Make Router webhook fetch, `_extract_make_items`, caption code extraction, and external metrics matcher
 - `backend/app/api/v1/smm.py` - Added `include_make` sync option and `POST /smm/stats/make-ingest`
 - `admin-panel/app/smm/page.tsx` - Added `"Make (IG/FB) yangila"` button next to main sync button
-- `backend/tests/test_smm_stats.py` - Added unit tests for caption code extraction, Make Router sync, and ingest auth
+- `backend/tests/test_smm_stats.py` - Added unit tests for nested Make unwrapping, caption code extraction, Make Router sync, and ingest auth
 - `STATE.md`, `docs/learned.md`, `reports/2026-12-02-smm-make-stats-router.md` - Session protocol documentation updates
 
 ## check output
 ```text
-ruff check backend/app/core/smm_stats.py backend/app/api/v1/smm.py backend/tests/test_smm_stats.py: All checks passed!
-alembic heads: j0e1f2a3b4c5 (head)
-pytest tests/test_smm_stats.py tests/test_smm_api.py tests/test_smm_clip_numbering.py tests/test_smm_pipeline_and_telegram_pub.py tests/test_alembic.py -v: 42 passed, 2 warnings in 13.18s
-pytest bot/tests/ -q: 116 passed in 11.37s
-npm --prefix admin-panel run build: Compiled successfully, 23 routes, Exit 0
+ruff check backend/app/core/smm_stats.py backend/tests/test_smm_stats.py: All checks passed!
+pytest tests/test_smm_stats.py tests/test_smm_api.py tests/test_smm_clip_numbering.py tests/test_smm_pipeline_and_telegram_pub.py tests/test_alembic.py -v: 43 passed, 2 warnings in 11.43s
+pytest bot/tests/ -q: 116 passed in 11.17s
+npm --prefix admin-panel run build (prior edit on page.tsx): Compiled successfully, 23 routes, Exit 0
 ```
 
 ## Risks and unknowns
