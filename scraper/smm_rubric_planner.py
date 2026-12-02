@@ -151,7 +151,7 @@ async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str,
         MovieModel.publish_status == "published",
         or_(MovieModel.is_18_plus.is_(False), MovieModel.is_18_plus.is_(None)),
         or_(
-            MovieModel.imdb_rating >= 6.8,
+            MovieModel.imdb_rating >= 7.3,
             (MovieModel.imdb_rating.is_(None) & or_(MovieModel.release_year.is_(None), MovieModel.release_year >= 2024)),
         ),
         has_storage,
@@ -164,7 +164,8 @@ async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str,
 
     if norm == "yangiliklar":
         order = (
-            MovieModel.release_year.isnot(None).desc(),
+            (func.coalesce(MovieModel.release_year, 2025) >= 2023).desc(),
+            MovieModel.created_at.desc(),
             func.coalesce(MovieModel.release_year, 0).desc(),
             func.coalesce(MovieModel.imdb_rating, 0.0).desc(),
             MovieModel.id.desc(),
@@ -177,9 +178,20 @@ async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str,
             MovieModel.id.desc(),
         )
 
-    movie = (await db.execute(select(MovieModel).where(*filters).order_by(*order).limit(1))).scalar_one_or_none()
-    if not movie:
+    candidates = list((await db.execute(select(MovieModel).where(*filters).order_by(*order).limit(6))).scalars().all())
+    if not candidates:
         return None
+    last_title = (
+        await db.execute(select(SmmClipJobModel.title).order_by(SmmClipJobModel.id.desc()).limit(1))
+    ).scalar_one_or_none() or ""
+    last_prefix = re.split(r"[:\d]", last_title.lower())[0].strip()[:10]
+    movie = candidates[0]
+    if last_prefix and len(last_prefix) >= 5:
+        for cand in candidates:
+            cand_prefix = re.split(r"[:\d]", (cand.title or "").lower())[0].strip()[:10]
+            if cand_prefix != last_prefix:
+                movie = cand
+                break
     ok, _ = is_media_smm_eligible(bool(getattr(movie, "is_18_plus", False)), movie.genres, movie.title)
     if not ok:
         return None

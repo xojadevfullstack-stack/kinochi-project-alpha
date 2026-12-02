@@ -14,11 +14,17 @@ import numpy as np
 from PIL import Image
 
 from scraper.smm_clipper import resolve_ffmpeg_bin
-from scraper.smm_facts_clipper import align_clauses_to_pauses, compute_movie_sample_windows, normalize_tts_wav, probe_video_duration, read_wav_pcm
+from scraper.smm_facts_clipper import compute_movie_sample_windows, normalize_tts_wav, probe_video_duration, read_wav_pcm
 from scraper.smm_rubric_planner import digits_to_uz_2plus2_spoken, lat_to_uz_cyrillic_tts
 from scraper.smm_rubric_visuals import build_rubric_ass, render_rubric_cover_png, render_rubric_hud_png, render_rubric_outro_png
 
-_SCRIPT_MODELS = ("gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite")
+_SCRIPT_MODELS = (
+    "gemini-flash-lite-latest",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it",
+)
 _TTS_MODELS = ("gemini-3.1-flash-tts-preview", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
 
 
@@ -92,33 +98,44 @@ async def generate_rubric_script_uz(
         f"FAKAT quyidagi real ma'lumotlarga tayan (aslo soxta fakt, mukofot yoki raqam to'qima):\n"
         f"- Sarlavha: {title}\n- Yil: {year or ''}\n- IMDb: {imdb_rating or ''}\n- Janr: {genres or ''}\n"
         f"- Tavsif: {(description or '')[:550]}\n"
-        "Qoidalar: aslo 18+/zo'ravonlik/qimor/pirat so'zlar ishlatma; jami ovoz 52 soniyadan oshmasin.\n"
+        "Qoidalar: birinchi gapda tomoshabinni ushlab qoluvchi sirli/keskin ilgak bo'lsin (quruq ensiklopediya yozma); har gap 8-13 so'zdan oshmasin; aslo 18+/qimor/pirat so'zlar ishlatma; jami ovoz 48 soniyadan oshmasin.\n"
         "MUHIM: \"headline\" maydoni aslo film nomini takrorlamasin — qiziqish uyg'otadigan 3-5 so'zli o'zbekcha ilgak bo'lsin.\n"
-        "JSON formati: {\"headline\":\"3-5 so'zli qiziqtiruvchi sarlavha\",\"segments\":[\"4 ta qisqa tabiiy o'zbekcha jumla\"]}"
+        "Return STRICT JSON ONLY: {\"headline\":\"3-5 so'zli qiziqtiruvchi sarlavha\",\"segments\":[\"4 ta qisqa, keskin va tabiiy o'zbekcha jumla\"]}"
     )
+    from scraper.smm_scene_finder import (
+        build_gemini_generation_config,
+        extract_gemini_response_text,
+        iter_gemini_api_keys,
+    )
+
+    keys = iter_gemini_api_keys(key)
     async with httpx.AsyncClient(timeout=30.0) as client:
-        for model in _SCRIPT_MODELS:
-            r = await client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
-                json={"contents": [{"parts": [{"text": fact_prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.45}},
-            )
-            if r.status_code == 200:
-                raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                m = re.search(r"(\{[\s\S]*\})", raw)
-                try:
-                    obj = json.loads(m.group(1) if m else raw)
-                    if isinstance(obj, list):
-                        obj = obj[0] if obj and isinstance(obj[0], dict) else {}
-                    if not isinstance(obj, dict):
+        for k in keys:
+            for model in _SCRIPT_MODELS:
+                r = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k}",
+                    json={
+                        "contents": [{"parts": [{"text": fact_prompt}]}],
+                        "generationConfig": build_gemini_generation_config(model, temperature=0.45),
+                    },
+                )
+                if r.status_code == 200:
+                    raw = extract_gemini_response_text(r.json())
+                    m = re.search(r"(\{[\s\S]*\})", raw)
+                    try:
+                        obj = json.loads(m.group(1) if m else raw)
+                        if isinstance(obj, list):
+                            obj = obj[0] if obj and isinstance(obj[0], dict) else {}
+                        if not isinstance(obj, dict):
+                            continue
+                        segs = [str(s).strip() for s in (obj.get("segments") or []) if str(s).strip()]
+                        if segs:
+                            headline = str(obj.get("headline") or "").strip()
+                            if not headline or headline.lower() == str(title or "").strip().lower():
+                                headline = segs[0].split(".")[0].strip()
+                            return {"headline": headline[:70], "segments": segs[:5]}
+                    except Exception:
                         continue
-                    segs = [str(s).strip() for s in (obj.get("segments") or []) if str(s).strip()]
-                    if segs:
-                        headline = str(obj.get("headline") or "").strip()
-                        if not headline or headline.lower() == str(title or "").strip().lower():
-                            headline = segs[0].split(".")[0].strip()
-                        return {"headline": headline[:70], "segments": segs[:5]}
-                except Exception:
-                    continue
     raise RuntimeError("Gemini rubric script yaratilmadi")
 
 
@@ -218,6 +235,67 @@ async def _verify_rubric_frame_safe(frame_bytes: Optional[bytes]) -> bool:
     return bool(res.get("ig_recommendable", True))
 
 
+def _trim_pcm_silence(pcm: np.ndarray, sr: int, threshold: float = 0.012) -> np.ndarray:
+    """Trim leading and trailing digital silence while keeping natural 40ms breath margin."""
+    active = np.flatnonzero(np.abs(pcm) > threshold)
+    if active.size == 0:
+        return pcm
+    pad = int(0.04 * sr)
+    lo = max(0, int(active[0]) - pad)
+    hi = min(len(pcm), int(active[-1]) + pad + 1)
+    return pcm[lo:hi]
+
+
+def concat_tts_segments_exact(
+    segments: List[Tuple[bytes, str, bool]],
+    out_wav: str,
+    tmp_dir: str,
+    gap_sec: float = 0.15,
+) -> Tuple[List[Tuple[float, float, float, str]], float, float]:
+    """Concatenate per-sentence TTS clips with exact deterministic timestamps (zero drift)."""
+    import wave
+
+    chunks_pcm: List[np.ndarray] = []
+    spans: List[Tuple[float, float, str, bool]] = []
+    sr_out = 24000
+    cur_sec = 0.0
+    gap_samples: Optional[np.ndarray] = None
+
+    for idx, (raw_bytes, disp_txt, is_story) in enumerate(segments):
+        r_p = os.path.join(tmp_dir, f"seg_raw_{idx}.wav")
+        w_p = os.path.join(tmp_dir, f"seg_norm_{idx}.wav")
+        normalize_tts_wav(raw_bytes, r_p, w_p)
+        pcm, sr = read_wav_pcm(w_p)
+        sr_out = sr or 24000
+        trimmed = _trim_pcm_silence(pcm, sr_out)
+        if idx > 0:
+            if gap_samples is None or len(gap_samples) != int(gap_sec * sr_out):
+                gap_samples = np.zeros(int(gap_sec * sr_out), dtype=np.float32)
+            chunks_pcm.append(gap_samples)
+            cur_sec += len(gap_samples) / float(sr_out)
+        dur = len(trimmed) / float(max(1, sr_out))
+        chunks_pcm.append(trimmed)
+        spans.append((cur_sec, cur_sec + dur, disp_txt, is_story))
+        cur_sec += dur
+
+    full_pcm = np.concatenate(chunks_pcm) if chunks_pcm else np.zeros(2400, dtype=np.float32)
+    int16_pcm = (np.clip(full_pcm, -1.0, 1.0) * 32767.0).astype(np.int16)
+    with wave.open(out_wav, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr_out)
+        wf.writeframes(int16_pcm.tobytes())
+
+    clauses: List[Tuple[float, float, float, str]] = []
+    narration_end = max(2.0, cur_sec - 4.0)
+    for i, (st, en, txt, is_story) in enumerate(spans):
+        dwell = (spans[i + 1][0] - 0.03) if i + 1 < len(spans) else cur_sec + 0.3
+        clauses.append((round(st, 3), round(en, 3), round(max(en, dwell), 3), txt))
+        if is_story:
+            narration_end = en + 0.12
+    return clauses, cur_sec, narration_end
+
+
 async def create_rubric_smm_clip(
     video_path: str, output_path: str, rubric: str, title: str,
     year: Optional[int], imdb_rating: Optional[float], movie_code: str,
@@ -233,21 +311,27 @@ async def create_rubric_smm_clip(
         ig_recommendable = await _verify_rubric_frame_safe(backdrop_bytes)
     total_dur = probe_video_duration(video_path)
     script = await generate_rubric_script_uz(rubric, title, year, imdb_rating, description, genres)
-    cta_lat = f"Filmni to'liq o'zbek tilida tomosha qilish uchun Telegram botimizga o'ting. Kod: {digits_to_uz_2plus2_spoken(movie_code)}."
     story_segs = [s.strip() for s in script["segments"] if s.strip()]
-    full_cyr = lat_to_uz_cyrillic_tts(" ".join(story_segs) + " ... " + cta_lat)
-    audio_bytes = await synthesize_single_take_tts(full_cyr)
+    cta_p1 = "Filmni to'liq o'zbek tilida tomosha qilish uchun"
+    cta_p2 = "Telegram botimizga o'ting."
+    cta_disp = f"Kod: {movie_code[:2]} {movie_code[2:]}." if len(movie_code) == 4 else f"Kod: {movie_code}."
+    cta_spoken = f"Kod: {digits_to_uz_2plus2_spoken(movie_code)}."
+
+    tts_inputs = [(s, s, True) for s in story_segs] + [
+        (f"{cta_p1} {cta_p2}", f"{cta_p1} {cta_p2}", False),
+        (cta_spoken, cta_disp, False),
+    ]
+    raw_audio_segments: List[Tuple[bytes, str, bool]] = []
+    for raw_lat, disp_txt, is_story in tts_inputs:
+        seg_bytes = await synthesize_single_take_tts(lat_to_uz_cyrillic_tts(raw_lat))
+        raw_audio_segments.append((seg_bytes, disp_txt, is_story))
 
     w, h = (720, 1280) if low_ram else (1080, 1920)
     with tempfile.TemporaryDirectory() as td:
-        raw_wav, wav_p = os.path.join(td, "raw.wav"), os.path.join(td, "voice.wav")
-        await asyncio.to_thread(normalize_tts_wav, audio_bytes, raw_wav, wav_p)
-        pcm, sr = read_wav_pcm(wav_p)
-        voice_dur = len(pcm) / float(max(1, sr))
-        display_segs = story_segs + ["Filmni to'liq o'zbek tilida tomosha qilish uchun", "Telegram botimizga o'ting.", f"Kod: {movie_code[:2]} {movie_code[2:]}." if len(movie_code) == 4 else f"Kod: {movie_code}."]
-        aligned = align_clauses_to_pauses(pcm, sr, display_segs)
-        clauses = [(st, en, (aligned[i + 1][0] - 0.04) if i + 1 < len(aligned) else voice_dur + 0.3, txt) for i, (st, en, txt) in enumerate(aligned)]
-        narration_end = clauses[len(story_segs) - 1][1] + 0.25 if len(clauses) > len(story_segs) else max(2.0, voice_dur - 5.0)
+        wav_p = os.path.join(td, "voice.wav")
+        clauses, voice_dur, narration_end = await asyncio.to_thread(
+            concat_tts_segments_exact, raw_audio_segments, wav_p, td, 0.15
+        )
         story_cuts = max(4, min(9, int(narration_end / 2.4)))
         if sample_start_sec is not None and sample_span_sec is not None and sample_span_sec > 20.0:
             clip_s = narration_end / story_cuts

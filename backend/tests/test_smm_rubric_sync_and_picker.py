@@ -1,0 +1,151 @@
+"""TDD tests for Slice 1: zero-drift per-sentence rubric TTS sync, Gemma 4 script fallback, & yangiliklar quality."""
+from __future__ import annotations
+
+import os
+import wave
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import httpx
+import numpy as np
+import pytest
+
+from app.infrastructure.db.models.movie import MovieModel
+from app.infrastructure.db.models.translation import MovieTranslationModel
+
+
+def _tone_pcm_bytes(lead_sil_s: float, tone_s: float, tail_sil_s: float, sr: int = 24000) -> bytes:
+    lead = np.zeros(int(lead_sil_s * sr), dtype=np.float32)
+    t = np.linspace(0, tone_s, int(tone_s * sr), endpoint=False)
+    tone = (0.35 * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+    tail = np.zeros(int(tail_sil_s * sr), dtype=np.float32)
+    full = np.concatenate([lead, tone, tail])
+    return (np.clip(full, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+
+
+def test_concat_tts_segments_exact_eliminates_pause_drift(tmp_path):
+    from scraper.smm_rubric_engine import concat_tts_segments_exact
+
+    seg1 = _tone_pcm_bytes(0.45, 1.00, 0.50)
+    seg2 = _tone_pcm_bytes(0.40, 1.50, 0.45)
+    cta = _tone_pcm_bytes(0.30, 1.20, 0.40)
+
+    out_wav = str(tmp_path / "joined.wav")
+    clauses, total_dur, narration_end = concat_tts_segments_exact(
+        segments=[(seg1, "Birinchi gap.", True), (seg2, "Ikkinchi gap.", True), (cta, "Kod: 10 12.", False)],
+        out_wav=out_wav,
+        tmp_dir=str(tmp_path),
+        gap_sec=0.15,
+    )
+    assert os.path.exists(out_wav)
+    with wave.open(out_wav, "rb") as w:
+        real_dur = w.getnframes() / float(w.getframerate())
+    assert abs(total_dur - real_dur) < 0.05
+    # Trimmed speech ~1.0 + 0.15 + ~1.5 + 0.15 + ~1.2 ~= 4.00s (not 5.8s with un-trimmed silences!)
+    assert 3.8 <= total_dur <= 4.3
+    assert len(clauses) == 3
+    assert abs(clauses[0][0] - 0.0) < 0.05
+    assert 1.00 <= clauses[0][1] <= 1.12
+    assert 1.15 <= clauses[1][0] <= 1.28
+    assert 2.70 <= clauses[1][1] <= 2.85
+    assert abs((clauses[1][1] - clauses[1][0]) - 1.58) < 0.03
+    assert 2.80 <= narration_end <= 3.00
+
+
+def test_build_rubric_ass_keeps_spoken_words_within_sp_en_not_dwell(tmp_path):
+    from scraper.smm_rubric_visuals import build_rubric_ass
+
+    ass_p = tmp_path / "sync.ass"
+    # sp_st=0.0, sp_en=1.8 (narrator finishes), dwell_en=4.0 (gap before next sentence)
+    build_rubric_ass([(0.0, 1.8, 4.0, "Bir ikki uch tort besh olti yetti")], str(ass_p))
+    lines = [ln for ln in ass_p.read_text(encoding="utf-8").splitlines() if ln.startswith("Dialogue:")]
+    assert len(lines) == 7
+    # Last word Dialogue end timestamp must stop near sp_en (1.8s), NOT stretch to dwell_en (4.0s)
+    last_end_str = lines[-1].split(",")[2]
+    h, m, s = last_end_str.split(":")
+    last_end_sec = int(h) * 3600 + int(m) * 60 + float(s)
+    assert last_end_sec <= 1.90, f"Subtitles lingered across silence until {last_end_sec}s instead of ending at ~1.8s!"
+
+
+@pytest.mark.asyncio
+async def test_generate_rubric_script_uz_uses_gemma4_when_gemini_429():
+    from scraper.smm_rubric_engine import generate_rubric_script_uz
+
+    async def fake_post(self, url, json=None, **kwargs):
+        if "gemma-4-26b-a4b-it" in url:
+            assert "responseMimeType" not in (json.get("generationConfig") or {})
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": "* Draft...", "thought": True},
+                                    {
+                                        "text": (
+                                            '{"headline": "Bu sirni bilmasdingiz!", '
+                                            '"segments": ["Film boshidan keskin boshlanadi.", "Oxirigacha taranglik saqlanadi."]}'
+                                        )
+                                    },
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(429, json={"error": {"code": 429}})
+
+    with patch.object(httpx.AsyncClient, "post", new=fake_post):
+        out = await generate_rubric_script_uz("bilasizmi", "Inception", 2010, 8.8, "Dreams heist", "Ekshn", api_key="k-test")
+
+    assert out["headline"] == "Bu sirni bilmasdingiz!"
+    assert len(out["segments"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_pick_rubric_media_yangiliklar_prefers_recent_high_imdb_and_blocks_old_low(db_session):
+    from sqlalchemy import delete
+    from app.infrastructure.db.models.smm import SmmClipJobModel
+    from scraper.smm_rubric_planner import pick_rubric_media
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+
+    now = datetime.now(timezone.utc)
+    m_old_low = MovieModel(
+        title="Belle va Sebastian",
+        code="OLD15",
+        short_code="1078",
+        release_year=2015,
+        imdb_rating=6.9,
+        publish_status="published",
+        created_at=now - timedelta(days=5),
+    )
+    m_recent_hit = MovieModel(
+        title="Monster",
+        code="NEW85",
+        short_code="1038",
+        release_year=None,
+        imdb_rating=8.5,
+        tmdb_id=30981,
+        publish_status="published",
+        created_at=now,
+    )
+    db_session.add_all([m_old_low, m_recent_hit])
+    await db_session.flush()
+    db_session.add_all([
+        MovieTranslationModel(movie_id=m_old_low.id, language="O'zbekcha", storage_channel_message_id=101),
+        MovieTranslationModel(movie_id=m_recent_hit.id, language="O'zbekcha", storage_channel_message_id=102),
+    ])
+    await db_session.commit()
+
+    picked = await pick_rubric_media(db_session, "yangiliklar")
+    assert picked is not None
+    assert picked["movie_code"] == "1038", f"Expected recent 8.5 hit, got {picked}"
+    db_session.add(SmmClipJobModel(movie_code="1038", title="Monster", media_id=m_recent_hit.id, media_type="movie", clip_mode="yangiliklar", status="completed"))
+    await db_session.commit()
+
+    # Old 6.9 movie must NOT pass quality floor (7.3)
+    assert await pick_rubric_media(db_session, "yangiliklar") is None

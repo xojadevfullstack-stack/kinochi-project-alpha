@@ -84,14 +84,14 @@ def build_rubric_ass(phrases: List[Tuple[float, float, float, str]], out_ass: st
         all_words = (text or "").strip().split()
         if not all_words:
             continue
-        st0 = max(0.0, sp_st - 0.06)
-        tot_dur = max(0.35, sp_en - st0)
+        st0 = max(0.0, sp_st - 0.03)
+        tot_dur = max(0.25, sp_en - st0)
         tot_chars = sum(max(2, len(w)) for w in all_words)
         chunks = [all_words[i : i + 5] for i in range(0, len(all_words), 5)]
         c_start = st0
         for c_idx, words in enumerate(chunks):
             c_chars = sum(max(2, len(w)) for w in words)
-            c_end = dwell_en if c_idx == len(chunks) - 1 else min(sp_en, c_start + tot_dur * (c_chars / tot_chars))
+            c_end = sp_en if c_idx == len(chunks) - 1 else min(sp_en, c_start + tot_dur * (c_chars / tot_chars))
             speak_dur = max(0.25, c_end - c_start)
             flat = [[w.upper() for w in g] for g in _wrap_lines(words, font, max_px=760)]
             wt = c_start
