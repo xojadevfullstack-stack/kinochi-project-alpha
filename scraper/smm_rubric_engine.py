@@ -22,6 +22,7 @@ _SCRIPT_MODELS = (
     "gemini-flash-lite-latest",
     "gemini-3-flash-preview",
     "gemini-3.1-flash-lite",
+    "gemini-3.1-flash-lite-preview",
     "gemma-4-26b-a4b-it",
     "gemma-4-31b-it",
 )
@@ -133,18 +134,30 @@ async def generate_rubric_script_uz(
         extract_gemini_response_text,
     )
 
+    transient_retry: List[Tuple[str, str]] = []
     async with httpx.AsyncClient(timeout=30.0) as client:
-        for k in keys:
-            for model in _SCRIPT_MODELS:
-                if is_key_model_cooled_down(k, model):
+        for attempt in (0, 1, 2):
+            candidates = [(k, m) for k in keys for m in _SCRIPT_MODELS if not is_key_model_cooled_down(k, m)] if attempt == 0 else list(transient_retry)
+            if not candidates:
+                break
+            transient_retry = []
+            if attempt > 0:
+                await asyncio.sleep(2.0 * attempt)
+            for k, model in candidates:
+                try:
+                    r = await client.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k}",
+                        json={
+                            "contents": [{"parts": [{"text": fact_prompt}]}],
+                            "generationConfig": build_gemini_generation_config(model, temperature=0.45),
+                        },
+                    )
+                except httpx.HTTPError:
+                    if attempt < 2:
+                        transient_retry.append((k, model))
+                    else:
+                        mark_key_model_cooldown(k, model, 503)
                     continue
-                r = await client.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k}",
-                    json={
-                        "contents": [{"parts": [{"text": fact_prompt}]}],
-                        "generationConfig": build_gemini_generation_config(model, temperature=0.45),
-                    },
-                )
                 if r.status_code == 200:
                     raw = extract_gemini_response_text(r.json())
                     m = re.search(r"(\{[\s\S]*\})", raw)
@@ -162,7 +175,12 @@ async def generate_rubric_script_uz(
                             return {"headline": headline[:70], "segments": segs[:5]}
                     except Exception:
                         continue
-                elif r.status_code in (401, 403, 404, 429, 503):
+                elif r.status_code in (503, 502, 504):
+                    if attempt < 2:
+                        transient_retry.append((k, model))
+                    else:
+                        mark_key_model_cooldown(k, model, r.status_code)
+                elif r.status_code in (401, 403, 404, 429):
                     mark_key_model_cooldown(k, model, r.status_code)
     raise RuntimeError("Gemini rubric script yaratilmadi")
 
@@ -176,18 +194,22 @@ async def synthesize_single_take_tts(text_cyrillic: str, api_key: Optional[str] 
         raise RuntimeError("GEMINI_API_KEY sozlanmagan")
     import base64
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=45.0) as client:
         for model in _TTS_MODELS:
             for key in keys:
                 if is_key_model_cooled_down(key, model):
                     continue
-                r = await client.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
-                    json={
-                        "contents": [{"parts": [{"text": text_cyrillic}]}],
-                        "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}},
-                    },
-                )
+                try:
+                    r = await client.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
+                        json={
+                            "contents": [{"parts": [{"text": text_cyrillic}]}],
+                            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}},
+                        },
+                    )
+                except httpx.HTTPError:
+                    mark_key_model_cooldown(key, model, 503)
+                    continue
                 if r.status_code == 200:
                     return base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
                 if r.status_code in (401, 403, 404, 429, 503):

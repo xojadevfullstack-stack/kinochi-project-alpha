@@ -691,7 +691,7 @@ async def process_generating_job(
                         sample_span_sec=80.0 if sparse_s is not None else None,
                     )
             except Exception as rubric_exc:
-                logger.warning("Rubric render fallback to scene for job #%s (%s): %s", job.id, mode, rubric_exc)
+                logger.warning("Rubric render fallback to scene for job #%s (%s): %s: %s", job.id, mode, type(rubric_exc).__name__, rubric_exc)
                 job.clip_mode = "scene"
                 meta = None
         if meta is None:

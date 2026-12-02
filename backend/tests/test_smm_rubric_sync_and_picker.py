@@ -248,3 +248,33 @@ async def test_generate_rubric_script_uz_forbids_and_strips_mediaplus_taqdim_eta
     assert "mediaplus" not in joined and "taqdim etadi" not in joined
     assert "Osmondagi qasr siri ochiladi." in out["segments"][0]
 
+
+@pytest.mark.asyncio
+async def test_rubric_tts_and_script_rotate_on_read_timeout():
+    import base64
+    from scraper.smm_rubric_engine import generate_rubric_script_uz, synthesize_single_take_tts
+
+    calls = []
+
+    async def fake_post(self, url, json=None, **kwargs):
+        calls.append(url)
+        if len(calls) in (1, 3):
+            raise httpx.ReadTimeout("")
+        if "tts" in url:
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"inlineData": {"data": base64.b64encode(b"PCM").decode()}}]}}]},
+            )
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": '{"headline":"Sir","segments":["Birinchi gap."]}'}]}}]},
+        )
+
+    with patch.object(httpx.AsyncClient, "post", new=fake_post):
+        sc = await generate_rubric_script_uz("yangiliklar", "Test", 2025, 8.0, "Desc", "Ekshn", api_key="k1,k2")
+        au = await synthesize_single_take_tts("Салом", api_key="k1,k2")
+
+    assert sc["segments"] == ["Birinchi gap."]
+    assert au == b"PCM"
+
+
