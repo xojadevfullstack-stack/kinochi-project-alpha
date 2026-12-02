@@ -1,7 +1,7 @@
 """On-demand SMM social metrics aggregator (Zernio TikTok + Telegram + optional YouTube)."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -9,7 +9,7 @@ import re
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -347,8 +347,9 @@ def _aggregate_jobs_summary(
     last_synced_at: str | None = None,
     tg_connected_override: bool | None = None,
     make_connected: dict[str, bool] | None = None,
+    days: int = 0,
 ) -> dict[str, Any]:
-    """Aggregate stored per-clip platform statistics without performing external calls."""
+    """Aggregate stored per-clip platform statistics and per-platform daily trends."""
     conn_meta = _build_platform_connection_meta()
     if tg_connected_override is not None:
         conn_meta["telegram"] = (
@@ -356,7 +357,14 @@ def _aggregate_jobs_summary(
             None if tg_connected_override else "Ommaviy kanal @username topilmadi",
         )
 
+    tz_local = timezone(timedelta(hours=5))
+    today_local = datetime.now(tz_local).date()
+    safe_days = max(0, int(days or 0))
+    start_date = (today_local - timedelta(days=safe_days - 1)) if safe_days > 0 else None
+
     platforms: dict[str, dict[str, Any]] = {}
+    daily_buckets: dict[str, dict[str, dict[str, Any]]] = {}
+    observed_dates: set[str] = set()
     for plat, (connected, reason) in conn_meta.items():
         platforms[plat] = {
             "connected": connected,
@@ -368,27 +376,76 @@ def _aggregate_jobs_summary(
             "saves": 0,
             "posts_with_stats": 0,
             "published_posts": 0,
+            "daily_trend": [],
         }
+        daily_buckets[plat] = {}
 
     latest_sync = last_synced_at
     for job in jobs:
+        expired = sa_inspect(job).expired_attributes if hasattr(job, "_sa_instance_state") else set()
+        raw_dt = (
+            datetime.now(timezone.utc)
+            if "updated_at" in expired
+            else (getattr(job, "updated_at", None) or getattr(job, "created_at", None) or datetime.now(timezone.utc))
+        )
+        if raw_dt.tzinfo is None:
+            raw_dt = raw_dt.replace(tzinfo=timezone.utc)
+        j_date = raw_dt.astimezone(tz_local).date()
+        if start_date is not None and (j_date < start_date or j_date > today_local):
+            continue
+        date_key = j_date.isoformat()
+        observed_dates.add(date_key)
+
         ps = job.platforms_status or {}
         for plat, state in ps.items():
             if plat not in platforms or not isinstance(state, dict):
                 continue
+            bucket = daily_buckets[plat].setdefault(
+                date_key,
+                {"date": date_key, "views": 0, "likes": 0, "comments": 0, "shares": 0, "posts": 0},
+            )
             if state.get("status") == "published":
                 platforms[plat]["published_posts"] += 1
+                bucket["posts"] += 1
             stats = state.get("stats")
             if isinstance(stats, dict) and stats:
-                platforms[plat]["views"] += int(stats.get("views") or 0)
-                platforms[plat]["likes"] += int(stats.get("likes") or 0)
-                platforms[plat]["comments"] += int(stats.get("comments") or 0)
-                platforms[plat]["shares"] += int(stats.get("shares") or 0)
+                v = int(stats.get("views") or 0)
+                lk = int(stats.get("likes") or 0)
+                cm = int(stats.get("comments") or 0)
+                sh = int(stats.get("shares") or 0)
+                platforms[plat]["views"] += v
+                platforms[plat]["likes"] += lk
+                platforms[plat]["comments"] += cm
+                platforms[plat]["shares"] += sh
                 platforms[plat]["saves"] += int(stats.get("saves") or 0)
                 platforms[plat]["posts_with_stats"] += 1
+                bucket["views"] += v
+                bucket["likes"] += lk
+                bucket["comments"] += cm
+                bucket["shares"] += sh
                 synced = stats.get("synced_at")
                 if synced and (not latest_sync or str(synced) > str(latest_sync)):
                     latest_sync = str(synced)
+
+    if safe_days > 0 and start_date is not None:
+        date_axis = [(start_date + timedelta(days=i)).isoformat() for i in range(safe_days)]
+    elif observed_dates:
+        min_d = datetime.fromisoformat(min(observed_dates)).date()
+        max_d = max(today_local, datetime.fromisoformat(max(observed_dates)).date())
+        span = min(45, (max_d - min_d).days + 1)
+        axis_start = max_d - timedelta(days=span - 1)
+        date_axis = [(axis_start + timedelta(days=i)).isoformat() for i in range(span)]
+    else:
+        date_axis = [(today_local - timedelta(days=6 - i)).isoformat() for i in range(7)]
+
+    for plat in platforms:
+        platforms[plat]["daily_trend"] = [
+            daily_buckets[plat].get(
+                dk,
+                {"date": dk, "views": 0, "likes": 0, "comments": 0, "shares": 0, "posts": 0},
+            )
+            for dk in date_axis
+        ]
 
     for plat in ("facebook", "instagram"):
         override_val = (make_connected or {}).get(plat)
@@ -404,15 +461,15 @@ def _aggregate_jobs_summary(
         "saves": sum(p["saves"] for p in platforms.values()),
         "posts_with_stats": sum(p["posts_with_stats"] for p in platforms.values()),
     }
-    return {"totals": totals, "platforms": platforms, "last_synced_at": latest_sync}
+    return {"days": safe_days, "totals": totals, "platforms": platforms, "last_synced_at": latest_sync}
 
 
-async def summarize_smm_social_stats(db: AsyncSession) -> dict[str, Any]:
+async def summarize_smm_social_stats(db: AsyncSession, days: int = 0) -> dict[str, Any]:
     """Read persisted SMM clip metrics quickly from DB without hitting external APIs."""
     jobs = (
         await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "completed"))
     ).scalars().all()
-    return _aggregate_jobs_summary(list(jobs))
+    return _aggregate_jobs_summary(list(jobs), days=days)
 
 
 async def sync_smm_social_stats(

@@ -246,3 +246,64 @@ async def test_match_merges_multi_bundle_metrics_without_overwriting_or_cloning(
         await db_session.delete(j1)
         await db_session.delete(j2)
         await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_smm_stats_supports_period_days_and_per_platform_daily_trend(admin_client, db_session):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    old_dt = now - timedelta(days=12)
+    j_today = SmmClipJobModel(
+        clip_number=70,
+        media_type="movie",
+        movie_code="7070",
+        title="Today Hit",
+        status="completed",
+        updated_at=now,
+        created_at=now,
+        platforms_status={
+            "tiktok": {"enabled": True, "status": "published", "post_id": "tt_today", "stats": {"views": 120, "likes": 10}},
+            "telegram": {"enabled": True, "status": "published", "post_id": "1", "stats": {"views": 50, "likes": 4}},
+        },
+    )
+    j_old = SmmClipJobModel(
+        clip_number=71,
+        media_type="movie",
+        movie_code="7071",
+        title="Old Hit",
+        status="completed",
+        updated_at=old_dt,
+        created_at=old_dt,
+        platforms_status={
+            "tiktok": {"enabled": True, "status": "published", "post_id": "tt_old", "stats": {"views": 400, "likes": 30}},
+        },
+    )
+    db_session.add_all([j_today, j_old])
+    await db_session.commit()
+
+    try:
+        r_7 = admin_client.get("/api/v1/smm/stats?days=7")
+        assert r_7.status_code == 200
+        d7 = r_7.json()
+        assert d7["days"] == 7
+        assert d7["platforms"]["tiktok"]["views"] == 120
+        assert len(d7["platforms"]["tiktok"]["daily_trend"]) == 7
+        assert sum(pt["views"] for pt in d7["platforms"]["tiktok"]["daily_trend"]) == 120
+
+        r_30 = admin_client.get("/api/v1/smm/stats?days=30")
+        assert r_30.status_code == 200
+        d30 = r_30.json()
+        assert d30["platforms"]["tiktok"]["views"] == 520
+        assert len(d30["platforms"]["tiktok"]["daily_trend"]) == 30
+
+        r_1 = admin_client.get("/api/v1/smm/stats?days=1")
+        assert r_1.status_code == 200
+        d1 = r_1.json()
+        assert d1["platforms"]["telegram"]["views"] == 50
+        assert len(d1["platforms"]["telegram"]["daily_trend"]) == 1
+    finally:
+        await db_session.delete(j_today)
+        await db_session.delete(j_old)
+        await db_session.commit()
+

@@ -90,13 +90,14 @@ async def get_smm_settings(db: AsyncSession = Depends(get_db_session), _admin: d
 
 @router.get("/stats")
 async def get_smm_social_stats(
+    days: int = Query(0, ge=0, le=365),
     db: AsyncSession = Depends(get_db_session),
     _admin: dict = Depends(get_current_admin),
 ):
     """Return cached/persisted SMM clip social statistics across connected platforms."""
     from app.core.smm_stats import summarize_smm_social_stats
 
-    return await summarize_smm_social_stats(db)
+    return await summarize_smm_social_stats(db, days=days)
 
 
 @router.get("/tokens-status")

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { fetchApi } from "@/lib/api";
 import RequestsPanel from "@/components/RequestsPanel";
+import SmmPlatformStatsSection from "@/components/SmmPlatformStatsSection";
 import {
   computeBarHeightPct,
   computeSourceShare,
@@ -439,6 +440,9 @@ export default function AnalyticsPage() {
               })}
             </div>
           </section>
+
+          {/* Per-Platform SMM Statistics & Individual Daily Charts */}
+          <SmmPlatformStatsSection />
 
           {/* TOP 10 MOVIES & TOP 10 SERIES */}
           <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
