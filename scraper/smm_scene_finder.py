@@ -272,9 +272,9 @@ async def _ask_gemini_scene_timecode(
         "Avoid first 120s intro recaps and NEVER pick timestamps in the final 10% (ending epilogue/credits) of the span.\n"
         "Also write a punchy 4-8 word Uzbek context hook (`hook_uz`) that immediately explains what is happening in the scene (e.g. 'Kimyo o\\'qituvchisi cho\\'lda qo\\'lga tushdi!') and a YouTube Shorts hook title (`yt_title_uz`), WITHOUT revealing the movie title or ending.\n"
         'Return STRICT JSON ONLY: {"start_sec": int, "peak_sec": int, "backup_peak_sec": int, "visual_cue": "short visual description", "reason_uz": "1 short Uzbek sentence", "hook_uz": "3-6 word Uzbek hook", "yt_title_uz": "short Uzbek YT title"}\n\n'
-        f"SUBTITLE DIGEST:\n{digest}"
+        f"SUBTITLE DIGEST:\n{digest[:7500]}"
     )
-    return await _post_scene_llm_json(prompt, api_key=api_key, temperature=0.1, timeout=25.0)
+    return await _post_scene_llm_json(prompt, api_key=api_key, temperature=0.1, timeout=30.0)
 
 
 async def _ask_gemini_known_scene_target(

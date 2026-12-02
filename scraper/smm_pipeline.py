@@ -194,8 +194,8 @@ async def create_smart_smm_clip(
             best_probe: Optional[tuple[float, float]] = None
             last_probe_ratio = eff_ratio
             effective_dur = 120.0
-            probe_ratios: List[float] = [0.24, 0.42, 0.58, 0.72, 0.82]
-            if scene_hint and scene_hint.get("target_ratio") and all(abs(float(scene_hint["target_ratio"]) - r) > 0.05 for r in probe_ratios):
+            probe_ratios: List[float] = [0.34, 0.62, 0.80]
+            if scene_hint and scene_hint.get("target_ratio") and all(abs(float(scene_hint["target_ratio"]) - r) > 0.08 for r in probe_ratios):
                 probe_ratios.append(round(float(scene_hint["target_ratio"]), 3))
             for probe_ratio in probe_ratios:
                 _, total_dur = await download_sparse_clip_source(
@@ -204,7 +204,7 @@ async def create_smart_smm_clip(
                 effective_dur = total_dur or effective_dur
                 last_probe_ratio = probe_ratio
                 p_floor = effective_dur * probe_ratio
-                p_ceil = min(effective_dur - 10.0, p_floor + duration_sec + 35.0)
+                p_ceil = min(effective_dur - 10.0, p_floor + duration_sec + 8.0)
                 try:
                     probe_res = await asyncio.wait_for(
                         select_best_scene_start(
