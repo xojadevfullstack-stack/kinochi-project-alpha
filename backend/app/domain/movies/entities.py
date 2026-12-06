@@ -12,6 +12,9 @@ class Movie(BaseModel):
     id: int | None = None
     title: str = Field(..., min_length=1, max_length=255)
     original_title: str | None = Field(None, max_length=255)
+    title_ru: str | None = Field(None, max_length=255)
+    title_en: str | None = Field(None, max_length=255)
+    search_aliases: str | None = None
     description: str | None = None
     imdb_rating: float | None = Field(None, ge=0, le=10)
     tmdb_rating: float | None = Field(None, ge=0, le=10)

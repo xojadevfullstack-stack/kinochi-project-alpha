@@ -14,7 +14,12 @@ load_dotenv(os.path.join(BASE_DIR, "backend", ".env"))
 
 from app.core.config import settings
 from app.infrastructure.external.tmdb_client import tmdb_client
-from app.infrastructure.external.translator import translator_service, GEMINI_MODELS, cyrillic_to_latin
+from app.infrastructure.external.translator import (
+    translator_service,
+    GEMINI_MODELS,
+    cyrillic_to_latin,
+    extract_gemini_text,
+)
 from app.infrastructure.external.genre_mapper import map_tmdb_genres
 from app.infrastructure.db.session import async_session_factory
 from sqlalchemy import select
@@ -48,8 +53,11 @@ ANIME_TITLE_MAP: Dict[str, Dict[str, str]] = {
     "demon slayer": {"en": "Demon Slayer: Kimetsu no Yaiba", "orig": "Kimetsu no Yaiba", "ru": "Клинок, рассекающий демонов", "uz": "Iblislar qotili (Demon Slayer)", "tmdb_id": 85937, "type": "tv"},
     "kimetsu no yaiba": {"en": "Demon Slayer: Kimetsu no Yaiba", "orig": "Kimetsu no Yaiba", "ru": "Клинок, рассекающий демонов", "uz": "Iblislar qotili (Demon Slayer)", "tmdb_id": 85937, "type": "tv"},
     "qahramon x": {"en": "To Be Hero X", "orig": "To Be Hero X", "ru": "Быть героем Икс"},
-    "metal alximik aka uka": {"en": "Fullmetal Alchemist: Brotherhood", "orig": "Hagane no Renkinjutsushi", "ru": "Стальной алхимик"},
-    "metal alximik": {"en": "Fullmetal Alchemist", "orig": "Hagane no Renkinjutsushi", "ru": "Стальной алхимик"},
+    "metal alximik aka uka": {"en": "Fullmetal Alchemist: Brotherhood", "orig": "Hagane no Renkinjutsushi", "ru": "Стальной алхимик: Братство", "uz": "Po'lat alximik: Birodarlik", "type": "tv"},
+    "po'lat alximik: birodarlik": {"en": "Fullmetal Alchemist: Brotherhood", "orig": "Hagane no Renkinjutsushi", "ru": "Стальной алхимик: Братство", "uz": "Po'lat alximik: Birodarlik", "type": "tv"},
+    "fullmetal alchemist: brotherhood": {"en": "Fullmetal Alchemist: Brotherhood", "orig": "Hagane no Renkinjutsushi", "ru": "Стальной алхимик: Братство", "uz": "Po'lat alximik: Birodarlik", "type": "tv"},
+    "metal alximik": {"en": "Fullmetal Alchemist", "orig": "Hagane no Renkinjutsushi", "ru": "Стальной алхимик", "uz": "Po'lat alximik", "type": "tv"},
+    "fullmetal alchemist": {"en": "Fullmetal Alchemist", "orig": "Hagane no Renkinjutsushi", "ru": "Стальной алхимик", "uz": "Po'lat alximik", "type": "tv"},
     "kelajak kundaligi": {"en": "The Future Diary", "orig": "Mirai Nikki", "ru": "Дневник будущего", "uz": "Kelajak kundaligi", "tmdb_id": 46671, "type": "tv"},
     "kelajak kundlami": {"en": "The Future Diary", "orig": "Mirai Nikki", "ru": "Дневник будущего", "uz": "Kelajak kundaligi", "tmdb_id": 46671, "type": "tv"},
     "tabiat farzandi": {"en": "Weathering with You", "orig": "Tenki no Ko", "ru": "Дитя погоды"},
@@ -182,6 +190,35 @@ async def get_all_categories_map() -> Dict[str, int]:
     return cat_map
 
 
+def build_search_aliases(*titles: Optional[str]) -> Optional[str]:
+    """Build deduplicated multilingual + transliterated + unpunctuated search aliases."""
+    aliases: List[str] = []
+    seen: set[str] = set()
+
+    def _add(val: Optional[str]) -> None:
+        clean = re.sub(r"\s+", " ", (val or "").strip())
+        if not clean or len(clean) < 2:
+            return
+        key = clean.lower()
+        if key not in seen:
+            seen.add(key)
+            aliases.append(clean)
+
+    for raw in titles:
+        if not raw:
+            continue
+        _add(raw)
+        if any("\u0400" <= ch <= "\u04FF" for ch in raw):
+            lat = cyrillic_to_latin(raw)
+            _add(lat)
+            raw_no_apos = re.sub(r"['’‘ʻʼ`]", "", lat)
+            _add(raw_no_apos)
+        no_apos = re.sub(r"['’‘ʻʼ`]", "", raw)
+        _add(no_apos)
+
+    return " | ".join(aliases) if aliases else None
+
+
 def pick_canonical_uzbek_title(
     existing_title: Optional[str],
     translated_title: Optional[str],
@@ -309,8 +346,15 @@ Faqat va faqat quyidagi JSON formatida javob ber:
         "gemini-3.5-flash",
         "gemini-flash-latest",
         "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+        "gemma-4-26b-a4b-it",
+        "gemma-4-31b-it",
     ]
     for model in models_to_try:
+        gen_cfg: Dict[str, Any] = {"temperature": 0.1, "maxOutputTokens": 600}
+        if not model.startswith("gemma-"):
+            gen_cfg["responseMimeType"] = "application/json"
+        model_payload = {"contents": [{"parts": parts}], "generationConfig": gen_cfg}
         for api_key in keys:
             if is_key_model_cooled_down(api_key, model):
                 continue
@@ -319,9 +363,9 @@ Faqat va faqat quyidagi JSON formatida javob ber:
             for attempt in range(max_attempts):
                 try:
                     async with httpx.AsyncClient(timeout=25.0) as client:
-                        resp = await client.post(url, json=payload)
+                        resp = await client.post(url, json=model_payload)
                         if resp.status_code == 200:
-                            text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                            text = extract_gemini_text(resp.json())
                             json_m = re.search(r"\{.*\}", text, re.DOTALL)
                             if json_m:
                                 return json.loads(json_m.group(0))
@@ -830,6 +874,9 @@ async def enrich_movie_smart(
     metadata: Dict[str, Any] = {
         "title": (matched_anime_dict.get("uz") if (matched_anime_dict and matched_anime_dict.get("uz")) else clean_title or raw_title),
         "original_title": original_title or (matched_anime_dict.get("orig") if matched_anime_dict else None),
+        "title_ru": matched_anime_dict.get("ru") if matched_anime_dict else None,
+        "title_en": matched_anime_dict.get("en") if matched_anime_dict else None,
+        "search_aliases": None,
         "description": clean_default_desc,
         "poster_url": source_poster,
         "trailer_url": None,
@@ -901,6 +948,10 @@ async def enrich_movie_smart(
                     metadata["title"] = clean_ai
         if ai_info.get("original_title"):
             metadata["original_title"] = ai_info["original_title"]
+        if ai_info.get("search_title_ru") and not metadata.get("title_ru"):
+            metadata["title_ru"] = ai_info["search_title_ru"]
+        if ai_info.get("search_title_en") and not metadata.get("title_en"):
+            metadata["title_en"] = ai_info["search_title_en"]
         if ai_info.get("release_year") and not year:
             metadata["release_year"] = ai_info["release_year"]
         if ai_info.get("description") and len(ai_info["description"].strip()) > 20:
@@ -1116,6 +1167,12 @@ async def enrich_movie_smart(
                     metadata["cast"] = details["cast"]
 
                 # Sarlavhani xalqaro yoki rasmiy nomga moslashtirish
+                tmdb_ru_title = (details.get("title") or "").strip()
+                tmdb_en_title = (details.get("title_en") or "").strip()
+                if tmdb_ru_title and (not metadata.get("title_ru") or any("\u0400" <= ch <= "\u04FF" for ch in tmdb_ru_title)):
+                    metadata["title_ru"] = tmdb_ru_title
+                if tmdb_en_title:
+                    metadata["title_en"] = tmdb_en_title
                 tmdb_orig_title = details.get("original_title")
                 if tmdb_orig_title:
                     metadata["original_title"] = tmdb_orig_title
@@ -1127,6 +1184,9 @@ async def enrich_movie_smart(
                                 title=details.get("title") or clean_title,
                                 original_title=tmdb_orig_title,
                                 en_title=details.get("title_en"),
+                                media_type=metadata.get("media_type"),
+                                genres=metadata.get("genres"),
+                                release_year=metadata.get("release_year"),
                             )
                             picked_t = pick_canonical_uzbek_title(
                                 existing_title=metadata.get("title"),
@@ -1361,6 +1421,20 @@ async def enrich_movie_smart(
 
     # Yakuniy tavsifni to'liq tozalash va standartlashtirish
     metadata["description"] = clean_synopsis_text(metadata.get("description", ""), clean_title, detected_type)
+    metadata["search_aliases"] = build_search_aliases(
+        metadata.get("title"),
+        clean_title,
+        raw_title,
+        original_title,
+        metadata.get("original_title"),
+        metadata.get("title_ru"),
+        metadata.get("title_en"),
+        matched_anime_dict.get("uz") if matched_anime_dict else None,
+        matched_anime_dict.get("ru") if matched_anime_dict else None,
+        matched_anime_dict.get("en") if matched_anime_dict else None,
+        ai_info.get("search_title_ru") if ai_info else None,
+        ai_info.get("search_title_en") if ai_info else None,
+    )
 
     return metadata
 

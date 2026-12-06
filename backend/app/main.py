@@ -111,6 +111,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 from app.infrastructure.db.session import Base
                 import app.infrastructure.db.models
                 await conn.run_sync(Base.metadata.create_all)
+                if conn.dialect.name == "postgresql":
+                    for ddl in (
+                        "ALTER TABLE movies ADD COLUMN IF NOT EXISTS title_ru VARCHAR(255)",
+                        "ALTER TABLE movies ADD COLUMN IF NOT EXISTS title_en VARCHAR(255)",
+                        "ALTER TABLE movies ADD COLUMN IF NOT EXISTS search_aliases TEXT",
+                        "ALTER TABLE series ADD COLUMN IF NOT EXISTS original_title VARCHAR(255)",
+                        "ALTER TABLE series ADD COLUMN IF NOT EXISTS title_ru VARCHAR(255)",
+                        "ALTER TABLE series ADD COLUMN IF NOT EXISTS title_en VARCHAR(255)",
+                        "ALTER TABLE series ADD COLUMN IF NOT EXISTS search_aliases TEXT",
+                    ):
+                        await conn.execute(text(ddl))
             except Exception as e:
                 logging.warning(f'Auto-create tables info: {e}')
         logging.info("CHECKPOINT 8c: DB test so'rovi tugadi (ulandi)")

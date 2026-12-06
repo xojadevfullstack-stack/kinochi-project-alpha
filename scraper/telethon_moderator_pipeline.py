@@ -2248,6 +2248,10 @@ class TelethonModeratorPipeline:
 
                                 series_data = SeriesCreate(
                                     title=title,
+                                    original_title=meta.get("original_title") or getattr(item, "original_title", None),
+                                    title_ru=meta.get("title_ru"),
+                                    title_en=meta.get("title_en"),
+                                    search_aliases=meta.get("search_aliases"),
                                     description=meta.get("description"),
                                     poster_url=meta.get("poster_url"),
                                     trailer_url=meta.get("trailer_url"),
@@ -3205,6 +3209,9 @@ class TelethonModeratorPipeline:
                 created_movie = await service.create_movie(
                     title=title,
                     original_title=meta.get("original_title") or item.original_title,
+                    title_ru=meta.get("title_ru"),
+                    title_en=meta.get("title_en"),
+                    search_aliases=meta.get("search_aliases"),
                     description=meta.get("description"),
                     imdb_rating=meta.get("imdb_rating"),
                     tmdb_rating=meta.get("tmdb_rating"),
@@ -3468,6 +3475,9 @@ class TelethonModeratorPipeline:
                 series_data = SeriesCreate(
                     title=title,
                     original_title=meta.get("original_title") or item.original_title,
+                    title_ru=meta.get("title_ru"),
+                    title_en=meta.get("title_en"),
+                    search_aliases=meta.get("search_aliases"),
                     description=meta.get("description"),
                     poster_url=meta.get("poster_url") or item.poster_url,
                     trailer_url=meta.get("trailer_url"),
@@ -4093,6 +4103,9 @@ class TelethonModeratorPipeline:
                 created_movie = await service.create_movie(
                     title=title,
                     original_title=meta.get("original_title") or item.original_title,
+                    title_ru=meta.get("title_ru"),
+                    title_en=meta.get("title_en"),
+                    search_aliases=meta.get("search_aliases"),
                     description=meta.get("description"),
                     imdb_rating=meta.get("imdb_rating"),
                     tmdb_rating=meta.get("tmdb_rating"),
@@ -4371,6 +4384,9 @@ class TelethonModeratorPipeline:
                 created_series = await series_service.create_series(SeriesCreate(
                     title=title,
                     original_title=meta.get("original_title") or item.original_title,
+                    title_ru=meta.get("title_ru"),
+                    title_en=meta.get("title_en"),
+                    search_aliases=meta.get("search_aliases"),
                     description=meta.get("description"),
                     imdb_rating=meta.get("imdb_rating"),
                     tmdb_id=meta.get("tmdb_id"),
@@ -5241,6 +5257,9 @@ class TelethonModeratorPipeline:
                 created_movie = await service.create_movie(
                     title=title,
                     original_title=meta.get("original_title"),
+                    title_ru=meta.get("title_ru"),
+                    title_en=meta.get("title_en"),
+                    search_aliases=meta.get("search_aliases"),
                     description=meta.get("description"),
                     imdb_rating=meta.get("imdb_rating"),
                     tmdb_rating=meta.get("tmdb_rating"),

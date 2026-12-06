@@ -38,6 +38,9 @@ router = APIRouter(prefix="/movies", tags=["movies"])
 class MovieCreate(BaseModel):
     title: str
     original_title: str | None = None
+    title_ru: str | None = None
+    title_en: str | None = None
+    search_aliases: str | None = None
     description: str | None = None
     imdb_rating: float | None = Field(None, ge=0, le=10)
     tmdb_rating: float | None = Field(None, ge=0, le=10)
@@ -94,6 +97,9 @@ class MovieCreate(BaseModel):
 class MovieUpdate(BaseModel):
     title: str | None = None
     original_title: str | None = None
+    title_ru: str | None = None
+    title_en: str | None = None
+    search_aliases: str | None = None
     description: str | None = None
     imdb_rating: float | None = Field(None, ge=0, le=10)
     tmdb_rating: float | None = Field(None, ge=0, le=10)
@@ -156,6 +162,9 @@ class MovieResponse(BaseModel):
     id: int
     title: str
     original_title: str | None = None
+    title_ru: str | None = None
+    title_en: str | None = None
+    search_aliases: str | None = None
     description: str | None = None
     imdb_rating: float | None = None
     tmdb_rating: float | None = None

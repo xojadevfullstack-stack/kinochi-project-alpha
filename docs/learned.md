@@ -312,3 +312,26 @@
 ## Forward-Only Zero-Download Gate
 - Concept: **Forward-Only Zero-Download Media Filter (`_is_forwardable_video_msg` + `needs_review`)** — 512MB RAMli serverda katta MP4 fayllarni sayt pleeridan tortib qayta yuklamasdan faqat Telegram botdan forward qilganda, inline natijalarda rasm/link kartalarini videoga adashtirmaslik va donor botda yo'q kinoni `failed` sikliga tiqmay `needs_review` ga ajratish barqarorlikni saqlaydi.
 - Analogy: Pochta saralash punkti og'ir yukni ko'tarmasdan faqat tayyor ombor (`@UzmovieTV_Bot`) manzilidan uzatadi; agar yuk omborda umuman bo'lmasa va rasm-otkritkani yuk deb qabul qilmasa, navbat tiqilib qolmaydi.
+
+## Multi-Frame Intro Bypass & Promo Disambiguation
+- Concept: **Deep-Seek Sampling (`95s+`) + Promo-UI Guard (`is_promo_ui`)** — Reklama intro'si uzun anime videolarda `15MB` o'rniga `20MB` dan chuqurroq (`95s, 75s, 65s`) kadr olish va AI javobida umumiy sayt/ilova reklama bannerini (`promotional interface`, `streaming application`) butunlay boshqa serialdan ajratish yolg'on Vision rad etishlarini yo'qotadi.
+- Analogy: Film boshidagi 1 daqiqalik reklama roligidan keyingi sahnaga o'tib tekshirish va reklama afishasidagi boshqa kinolar suratini filmning o'zi bilan adashtirmaslik.
+
+
+## `defaultdict` Autovivification Order Bug & Uniform SQL Safety Filter
+- Concept: **`defaultdict` Autovivification Guard + Uniform Query Predicate (`exclude_adult_media`)** — `d[k]["completed"] += 1` birinchi chaqirilganda `k` kalitini avtomatik yaratadi (`autovivification`), shuning uchun keyingi `if k not in d:` sharti `False` qaytarib obyektni saqlamay qoldiradi; shu bilan birga xavfsizlik filtrlari (`exclude_adult_media`) ham asosiy, ham fallback so'rovlarga bir xilda qo'llanishi shart.
+- Analogy: Mehmonxonada xonaga avval chamadonni kiritib, keyin "agar ro'yxatda bu xona bo'sh bo'lsa, mehmon ismini yozaman" deyishga o'xshaydi — chamadon kiritilgandayoq xona band bo'lib, mehmon ismi yozilmay qoladi; xavfsizlik eshigi esa ham asosiy zalga, ham zaxira yo'lakka qo'yilishi kerak.
+
+## Dual-Format SMM Pacing & Whisper-to-LLM Subtitling
+- Concept: **Loudnorm-Normalized Whisper ASR + Dual HUD Isolation** — O'zbekcha dublyajni oldin `highpass + loudnorm` bilan tekislab `@cf/openai/whisper-large-v3-turbo` ga berish va natijani LLM da tozalash `Gemini` audio kvotasi tugaganda ham aniq subtitr chiqaradi; Scene va Rubrika esa mustaqil HUD (`Image-2` 2 qatorli ilgak vs `Image-1` markaziy `MEDIA PLUS + badge`) bilan ajratiladi.
+- Analogy: Shovqinli xonadagi ovozni mikrofon kuchaytirgichi orqali stenografga uzatib, so'ng muharrirga imlosini tekshirtirish kabi; gazeta sarlavhasi bilan kino afishasini esa bitta qolipga tiqmasdan har birini o'z vazifasiga mos bezash.
+
+
+## UTF-8 Byte-Bounded Callback Truncation & URL Query Escaping
+- Concept: **UTF-8 Byte-Budgeted Slicing (`encode("utf-8")[:budget].decode("utf-8", "ignore")`) + `quote_plus`** — Telegram `callback_data` 64 belgi emas, 64 bayt bilan cheklangan; kirill/emoji matnlarni Python string indeksida (`[:20]`) kesish 2-4 baytli belgilar sabab 64 baytdan oshirib yuboradi, bayt darajasida kesib `errors="ignore"` bilan dekodlash esa har doim haqiqiy UTF-8 chegarasida to'xtaydi.
+- Analogy: Yuk samolyotiga chiptada "20 ta quti" deb emas, qolgan "64 kg yuk vazni"ga qarab qutilarni ortishga o'xshaydi — temir quti (kirill harfi) qog'oz qutidan (lotin harfidan) 2 barobar og'ir; shuningdek manzilga yuboriladigan xatdagi maxsus belgilarni (`&`, `#`, bo'sh joy) `quote_plus` bilan konvertlash manzil buzilishini oldini oladi.
+
+
+## Denormalized Multilingual Search Aliases & Thought-Part Filtering
+- Concept: **Denormalized Multilingual Search Columns (`title_ru`, `title_en`, `original_title`, `search_aliases`) + `extract_gemini_text`** — TMDb dan tayyor keladigan `ru`/`en`/`orig` nomlarni va ularning kirill-lotin translit/apostrofsiz shakllarini bitta jadvalda saqlash `JOIN` siz barcha tildagi qidiruvlarni ta'minlaydi; Gemma 4 javoblarida esa `thought: True` qismini tashlab oxirgi matnni olish tarjima kesilishining oldini oladi.
+- Analogy: Kutubxona kartotekasida har bir kitobning o'zbekcha, ruscha, inglizcha va asl nomlarini bitta varaqning o'ziga yozib qo'yishga o'xshaydi — kitobxon qaysi tilda so'rasa ham darhol topiladi; muharrirning qoralama fikrlarini (`thought`) esa yakuniy sarlavha bilan aralashtirmasdan ajratib tashlash kerak.

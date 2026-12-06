@@ -1,4 +1,5 @@
 """Markazlashtirilgan SQL filtrlash yordamchilari (A3)."""
+import re
 from typing import Any
 from sqlalchemy import Select, and_, func, or_
 from app.infrastructure.db.models.category import CategoryModel
@@ -33,6 +34,26 @@ def non_adult_condition(model: Any):
 def exclude_adult_media(stmt: Select[Any], model: Any) -> Select[Any]:
     """18+ mediayani SQL darajasida chiqarib tashlaydi."""
     return stmt.where(non_adult_condition(model))
+
+
+def build_multilingual_title_conditions(model: Any, query_text: str) -> list[Any]:
+    """Build ILIKE conditions across title, original_title, title_ru, title_en, and search_aliases."""
+    clean_q = str(query_text or "").strip()
+    if not clean_q:
+        return []
+    words = [w for w in re.split(r"[\s\-_:]+", clean_q) if w]
+    word_wildcard = f"%{'%'.join(words)}%" if words else f"%{clean_q}%"
+    patterns = [f"%{clean_q}%"]
+    if word_wildcard != patterns[0]:
+        patterns.append(word_wildcard)
+
+    conditions: list[Any] = []
+    for attr in ("title", "original_title", "title_ru", "title_en", "search_aliases"):
+        col = getattr(model, attr, None)
+        if col is not None:
+            for pat in patterns:
+                conditions.append(col.ilike(pat))
+    return conditions
 
 
 def published_only(stmt: Select[Any], model: Any = None) -> Select[Any]:

@@ -26,6 +26,9 @@ class MovieModel(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     original_title: Mapped[str | None] = mapped_column(String(255))
+    title_ru: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title_en: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    search_aliases: Mapped[str | None] = mapped_column(Text, nullable=True)
     description: Mapped[str | None] = mapped_column(Text)
     
     imdb_rating: Mapped[float | None] = mapped_column(Float)

@@ -48,6 +48,9 @@ class MovieService:
         custom_source_logo: str | None = None,
         publish_status: str | None = None,
         short_code: str | None = None,
+        title_ru: str | None = None,
+        title_en: str | None = None,
+        search_aliases: str | None = None,
         **kwargs
     ) -> Movie:
         if code is None:
@@ -58,6 +61,9 @@ class MovieService:
             code=code,
             short_code=short_code,
             original_title=original_title,
+            title_ru=title_ru,
+            title_en=title_en,
+            search_aliases=search_aliases,
             description=description,
             imdb_rating=imdb_rating,
             tmdb_rating=tmdb_rating,

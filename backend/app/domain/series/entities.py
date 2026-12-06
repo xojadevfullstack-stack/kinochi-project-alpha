@@ -77,6 +77,10 @@ class Season(SeasonBase):
 
 class SeriesBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
+    original_title: str | None = Field(None, max_length=255)
+    title_ru: str | None = Field(None, max_length=255)
+    title_en: str | None = Field(None, max_length=255)
+    search_aliases: str | None = None
     description: str | None = None
     poster_url: str | None = Field(None, max_length=1024)
     trailer_url: str | None = Field(None, max_length=1024)
@@ -124,6 +128,10 @@ class SeriesCreate(SeriesBase):
 
 class SeriesUpdate(BaseModel):
     title: str | None = Field(None, min_length=1, max_length=255)
+    original_title: str | None = Field(None, max_length=255)
+    title_ru: str | None = Field(None, max_length=255)
+    title_en: str | None = Field(None, max_length=255)
+    search_aliases: str | None = None
     description: str | None = None
     poster_url: str | None = Field(None, max_length=1024)
     trailer_url: str | None = Field(None, max_length=1024)

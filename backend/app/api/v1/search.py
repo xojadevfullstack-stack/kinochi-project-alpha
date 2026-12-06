@@ -15,7 +15,12 @@ from app.api.limiter import limiter
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
 from app.infrastructure.db.models.collection import CollectionModel
-from app.infrastructure.db.query_filters import exclude_adult_media, non_adult_condition, published_only
+from app.infrastructure.db.query_filters import (
+    build_multilingual_title_conditions,
+    exclude_adult_media,
+    non_adult_condition,
+    published_only,
+)
 from app.core.cache import delete_cache_pattern, get_cache, set_cache
 
 logger = logging.getLogger(__name__)
@@ -114,7 +119,7 @@ async def popular_searches(
             LiveSearchResultItem(
                 id=s.id,
                 title=s.title,
-                original_title=None,
+                original_title=s.original_title,
                 code=f"s_{s.id}",
                 year=s.release_year,
                 poster_url=s.poster_url,
@@ -306,7 +311,7 @@ async def live_search(
                     LiveSearchResultItem(
                         id=series_by_id.id,
                         title=series_by_id.title,
-                        original_title=None,
+                        original_title=series_by_id.original_title,
                         code=f"s_{series_by_id.id}",
                         year=series_by_id.release_year,
                         poster_url=series_by_id.poster_url,
@@ -350,13 +355,7 @@ async def live_search(
         )
 
     # 3. Search Movies
-    movie_conditions = [
-        MovieModel.title.ilike(f"%{clean_query}%"),
-        MovieModel.original_title.ilike(f"%{clean_query}%"),
-    ]
-    if word_wildcard and word_wildcard != f"%{clean_query}%":
-        movie_conditions.append(MovieModel.title.ilike(word_wildcard))
-        movie_conditions.append(MovieModel.original_title.ilike(word_wildcard))
+    movie_conditions = build_multilingual_title_conditions(MovieModel, clean_query)
     is_potential_code = (
         " " not in code_query
         and len(code_query) <= 8
@@ -403,21 +402,23 @@ async def live_search(
             )
 
     # 4. Search Series
-    series_conditions = [
-        SeriesModel.title.ilike(f"%{clean_query}%"),
-    ]
-    if word_wildcard and word_wildcard != f"%{clean_query}%":
-        series_conditions.append(SeriesModel.title.ilike(word_wildcard))
+    series_conditions = build_multilingual_title_conditions(SeriesModel, clean_query)
     if code_query and code_query != clean_query:
-        series_conditions.append(SeriesModel.title.ilike(f"%{code_query}%"))
+        series_conditions.extend(build_multilingual_title_conditions(SeriesModel, code_query))
     if series_id_target:
         series_conditions.append(SeriesModel.id == series_id_target)
     series_filter = or_(*series_conditions)
 
+    series_order = case(
+        (SeriesModel.title.ilike(f"{clean_query}%"), 1),
+        (SeriesModel.title_en.ilike(f"{clean_query}%"), 2),
+        (SeriesModel.title_ru.ilike(f"{clean_query}%"), 2),
+        else_=3,
+    )
     series_stmt = (
         select(SeriesModel)
         .where(series_filter)
-        .order_by(SeriesModel.imdb_rating.desc().nullslast())
+        .order_by(series_order, SeriesModel.imdb_rating.desc().nullslast())
         .limit(limit)
     )
     series_stmt = published_only(series_stmt, SeriesModel)
@@ -430,7 +431,7 @@ async def live_search(
                 LiveSearchResultItem(
                     id=s.id,
                     title=s.title,
-                    original_title=None,
+                    original_title=s.original_title,
                     code=f"s_{s.id}",
                     year=s.release_year,
                     poster_url=s.poster_url,

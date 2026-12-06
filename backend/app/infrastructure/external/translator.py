@@ -63,6 +63,34 @@ def _detect_source_lang(text: str) -> str:
     return "auto"
 
 
+def extract_gemini_text(data: dict) -> str:
+    """Return final non-thought text part from Gemini or Gemma 4 JSON responses."""
+    candidates = data.get("candidates") or []
+    if not candidates:
+        return ""
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    non_thought = [
+        str(p.get("text") or "").strip()
+        for p in parts
+        if isinstance(p, dict) and not p.get("thought") and str(p.get("text") or "").strip()
+    ]
+    if non_thought:
+        return non_thought[-1]
+    for p in reversed(parts):
+        if isinstance(p, dict) and str(p.get("text") or "").strip():
+            return str(p.get("text") or "").strip()
+    return ""
+
+
+def normalize_uzbek_title_orthography(title: str) -> str:
+    """Standardize Uzbek apostrophes, common hyphenation, and whitespace."""
+    if not title:
+        return ""
+    norm = title.replace("’", "'").replace("‘", "'").replace("ʻ", "'").replace("ʼ", "'").replace("`", "'")
+    norm = re.sub(r"\baka\s+uka\b", "aka-uka", norm, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", norm).strip()
+
+
 def clean_translated_title_output(raw_text: str, fallback: str = "") -> str:
     """Strips AI explanatory chatter/preambles and returns a clean, concise title."""
     if not raw_text:
@@ -219,6 +247,9 @@ class TranslatorService:
         title: str,
         original_title: str | None = None,
         en_title: str | None = None,
+        media_type: str | None = None,
+        genres: str | None = None,
+        release_year: int | None = None,
     ) -> Tuple[str, bool]:
         """
         Translates movie/series title into Uzbek (Latin script).
@@ -246,19 +277,29 @@ class TranslatorService:
 
         # 2. Try Gemini API
         if self.api_key:
+            ctx_parts = []
+            if media_type:
+                ctx_parts.append(f"Turi: {media_type}")
+            if genres:
+                ctx_parts.append(f"Janri: {genres}")
+            if release_year:
+                ctx_parts.append(f"Yili: {release_year}")
+            ctx_line = ("Kontekst: " + ", ".join(ctx_parts) + "\n") if ctx_parts else ""
             prompt = (
                 "Quyidagi film yoki serial sarlavhasini (nomini) o'zbek tiliga (lotin alifbosida) eng to'g'ri, adabiy va o'zbek tomoshabinlariga tanish tarzda tarjima qil.\n"
                 "Qoidalar:\n"
                 "1. Agar film/serial O'zbekistonda ma'lum bir o'zbekcha nom bilan mashhur bo'lsa "
                 "(masalan: 'Один дома' -> 'Uyda yolg'iz', 'Истребитель демонов' -> 'Iblislar qotili', "
+                "'Стальной алхимик: Братство' / 'Fullmetal Alchemist: Brotherhood' -> 'Po'lat alximik: Birodarlik', "
                 "'Человек-паук' -> 'O'rgimchak odam', 'Побег из Шоушенка' -> 'Shoushenkdan qochish'), aynan o'sha o'zbekcha nomini qaytar.\n"
                 "2. So'zma-so'z robot kalka tarjima qilma! Ma'nosiga qarab tabiiy o'zbekcha nom tuz "
                 "(masalan: 'Дорогая, я увеличил ребёнка' / 'Honey, I Blew Up the Kid' -> 'Azizam, bolani katta qilib qo'ydim' ['kattalashtirdim' emas]; "
                 "'Блуждающая Земля' / 'The Wandering Earth' -> 'Darbadar Yer' ['Qochgan Yer' emas]; "
                 "'То, что внутри' / 'It's What's Inside' -> 'Ichimizdagi sir').\n"
                 "3. Agar bu xos ism, brend yoki xalqaro nom bo'lsa (masalan: 'Avatar', 'Batman', 'Interstellar', 'Naruto', 'Oppenheimer', 'Vox Lux'), uni to'g'ri lotincha shaklda qoldir.\n"
-                "4. Faqat lotin yozuvida bo'lsin (kirill yozuvi mutlaqo bo'lmasin).\n"
+                "4. Faqat lotin yozuvida bo'lsin (kirill yozuvi mutlaqo bo'lmasin) va imlo qoidalariga (o', g', ch, sh, -uka) rioya qil.\n"
                 "5. Hech qanday tirnoq, nuqta yoki ortiqcha izoh yozma. FAQAT bitta nomning o'zini qaytar:\n\n"
+                f"{ctx_line}"
                 f"Nomi: {target_title}\n"
                 f"{f'Inglizcha nomi: {clean_en}' if clean_en and clean_en != target_title else ''}\n"
                 f"{f'Original nomi: {clean_orig}' if clean_orig and clean_orig not in (target_title, clean_en) else ''}"
@@ -280,17 +321,16 @@ class TranslatorService:
                             resp = await client.post(url, json=payload)
                             if resp.status_code == 200:
                                 data = resp.json()
-                                candidates = data.get("candidates", [])
-                                if candidates and candidates[0].get("content", {}).get("parts"):
-                                    res_text = candidates[0]["content"]["parts"][0].get("text", "").strip()
-                                    res_text = clean_translated_title_output(
-                                        res_text, fallback=latin_fallback or clean_title
-                                    )
-                                    if res_text:
-                                        if any("\u0400" <= c <= "\u04FF" for c in res_text):
-                                            res_text = cyrillic_to_latin(res_text)
-                                        await set_cache(cache_key, res_text, ttl_seconds=2592000)
-                                        return res_text, True
+                                res_text = extract_gemini_text(data)
+                                res_text = clean_translated_title_output(
+                                    res_text, fallback=latin_fallback or clean_title
+                                )
+                                if res_text:
+                                    if any("\u0400" <= c <= "\u04FF" for c in res_text):
+                                        res_text = cyrillic_to_latin(res_text)
+                                    res_text = normalize_uzbek_title_orthography(res_text)
+                                    await set_cache(cache_key, res_text, ttl_seconds=2592000)
+                                    return res_text, True
                             else:
                                 if resp.status_code in (401, 403, 404, 429, 503):
                                     mark_key_model_cooldown(api_key, model, resp.status_code)
@@ -359,15 +399,13 @@ class TranslatorService:
                             resp = await client.post(url, json=payload)
                             if resp.status_code == 200:
                                 data = resp.json()
-                                candidates = data.get("candidates", [])
-                                if candidates and candidates[0].get("content", {}).get("parts"):
-                                    res_text = candidates[0]["content"]["parts"][0].get("text", "").strip()
-                                    if res_text:
-                                        if any('\u0400' <= c <= '\u04FF' for c in res_text):
-                                            res_text = cyrillic_to_latin(res_text)
-                                        # Cache for 30 days
-                                        await set_cache(cache_key, res_text, ttl_seconds=2592000)
-                                        return res_text, True
+                                res_text = extract_gemini_text(data)
+                                if res_text:
+                                    if any('\u0400' <= c <= '\u04FF' for c in res_text):
+                                        res_text = cyrillic_to_latin(res_text)
+                                    # Cache for 30 days
+                                    await set_cache(cache_key, res_text, ttl_seconds=2592000)
+                                    return res_text, True
                             else:
                                 if resp.status_code in (401, 403, 404, 429, 503):
                                     mark_key_model_cooldown(api_key, model, resp.status_code)

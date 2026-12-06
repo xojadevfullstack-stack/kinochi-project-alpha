@@ -7,7 +7,12 @@ from sqlalchemy.orm import selectinload, noload
 from app.infrastructure.db.models.series import SeriesModel, SeasonModel, EpisodeModel
 from app.infrastructure.db.models.category import CategoryModel
 from app.infrastructure.db.models.translation import EpisodeTranslationModel
-from app.infrastructure.db.query_filters import exclude_adult_media, non_adult_condition, published_only
+from app.infrastructure.db.query_filters import (
+    build_multilingual_title_conditions,
+    exclude_adult_media,
+    non_adult_condition,
+    published_only,
+)
 from app.domain.series.entities import SeriesCreate, SeriesUpdate, SeasonCreate, SeasonUpdate, EpisodeCreate, EpisodeUpdate
 
 logger = logging.getLogger(__name__)
@@ -75,12 +80,8 @@ class SeriesRepository:
 
         if search:
             clean_s = search.strip()
-            words_s = [w for w in re.split(r"[\s\-_:]+", clean_s) if w]
-            wildcard_s = f"%{'%'.join(words_s)}%" if words_s else f"%{clean_s}%"
             search_pattern = f"%{clean_s}%"
-            title_conditions = [SeriesModel.title.ilike(search_pattern)]
-            if wildcard_s != search_pattern:
-                title_conditions.append(SeriesModel.title.ilike(wildcard_s))
+            title_conditions = build_multilingual_title_conditions(SeriesModel, clean_s)
             stmt = stmt.filter(
                 or_(
                     *title_conditions,
@@ -124,17 +125,10 @@ class SeriesRepository:
     async def search_series(self, title_query: str, skip: int = 0, limit: int = 100, publish_status: str | None = None, include_adult: bool = True) -> Tuple[List[SeriesModel], int]:
         clean_q = str(title_query).strip()
         code_q = clean_q.lstrip("#").strip()
-        words = [w for w in re.split(r"[\s\-_:]+", clean_q) if w]
-        word_wildcard = f"%{'%'.join(words)}%" if words else f"%{clean_q}%"
-        search_pattern = f"%{clean_q}%"
-        
-        conditions = [
-            SeriesModel.title.ilike(search_pattern),
-        ]
-        if word_wildcard != search_pattern:
-            conditions.append(SeriesModel.title.ilike(word_wildcard))
+
+        conditions = build_multilingual_title_conditions(SeriesModel, clean_q)
         if code_q != clean_q and code_q:
-            conditions.append(SeriesModel.title.ilike(f"%{code_q}%"))
+            conditions.extend(build_multilingual_title_conditions(SeriesModel, code_q))
 
         target_num = code_q if code_q.isdigit() else (clean_q if clean_q.isdigit() else None)
         if target_num:

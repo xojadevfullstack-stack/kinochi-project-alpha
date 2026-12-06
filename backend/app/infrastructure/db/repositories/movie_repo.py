@@ -15,7 +15,11 @@ from app.domain.movies.repository import IMovieRepository
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.category import CategoryModel
 from app.infrastructure.db.models.translation import MovieTranslationModel
-from app.infrastructure.db.query_filters import exclude_adult_media, published_only
+from app.infrastructure.db.query_filters import (
+    build_multilingual_title_conditions,
+    exclude_adult_media,
+    published_only,
+)
 
 
 class MovieRepositoryImpl(IMovieRepository):
@@ -212,15 +216,7 @@ class MovieRepositoryImpl(IMovieRepository):
     ) -> tuple[Sequence[Movie], int]:
         clean_q = str(title_query).strip()
         code_q = clean_q.lstrip("#").strip()
-        words = [w for w in re.split(r"[\s\-_:]+", clean_q) if w]
-        word_wildcard = f"%{'%'.join(words)}%" if words else f"%{clean_q}%"
-        conditions = [
-            MovieModel.title.ilike(f"%{clean_q}%"),
-            MovieModel.original_title.ilike(f"%{clean_q}%"),
-        ]
-        if word_wildcard != f"%{clean_q}%":
-            conditions.append(MovieModel.title.ilike(word_wildcard))
-            conditions.append(MovieModel.original_title.ilike(word_wildcard))
+        conditions = build_multilingual_title_conditions(MovieModel, clean_q)
         if code_q:
             conditions.append(MovieModel.code.ilike(f"%{code_q}%"))
             if code_q.isdigit():
@@ -328,16 +324,8 @@ class MovieRepositoryImpl(IMovieRepository):
 
         if search:
             clean_s = search.strip()
-            words_s = [w for w in re.split(r"[\s\-_:]+", clean_s) if w]
-            wildcard_s = f"%{'%'.join(words_s)}%" if words_s else f"%{clean_s}%"
-            s_conditions = [
-                MovieModel.title.ilike(f"%{clean_s}%"),
-                MovieModel.original_title.ilike(f"%{clean_s}%"),
-                MovieModel.genres.ilike(f"%{clean_s}%")
-            ]
-            if wildcard_s != f"%{clean_s}%":
-                s_conditions.append(MovieModel.title.ilike(wildcard_s))
-                s_conditions.append(MovieModel.original_title.ilike(wildcard_s))
+            s_conditions = build_multilingual_title_conditions(MovieModel, clean_s)
+            s_conditions.append(MovieModel.genres.ilike(f"%{clean_s}%"))
             query = query.filter(or_(*s_conditions))
 
         if page_id:
