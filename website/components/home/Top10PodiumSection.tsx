@@ -4,7 +4,18 @@ import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AdultPoster from "@/components/AdultPoster";
 import { isAdultContent } from "@/lib/adult";
-import { isAnimeItem } from "@/lib/catalogIsolationHelpers.mjs";
+import { filterTop10Items } from "@/lib/catalogIsolationHelpers.mjs";
+
+type Top10FilterType = "all" | "movie" | "series" | "anime" | "dorama" | "cartoon";
+
+const TOP10_TABS: { key: Top10FilterType; label: string }[] = [
+  { key: "all", label: "Barchasi" },
+  { key: "movie", label: "Kinolar" },
+  { key: "series", label: "Seriallar" },
+  { key: "anime", label: "Animelar" },
+  { key: "dorama", label: "Doramalar" },
+  { key: "cartoon", label: "Multfilmlar" },
+];
 
 interface Top10PodiumItem {
   id: number;
@@ -23,17 +34,11 @@ interface Top10PodiumItem {
 }
 
 export default function Top10PodiumSection({ items }: { items: Top10PodiumItem[] }) {
-  const [filterType, setFilterType] = useState<"all" | "movie" | "series">("all");
+  const [filterType, setFilterType] = useState<Top10FilterType>("all");
   const sliderRef = useRef<HTMLDivElement>(null);
 
   const rankedItems = useMemo(() => {
-    if (!Array.isArray(items) || items.length === 0) return [];
-    const filtered = items.filter((item) => {
-      const isSeries = !!item.is_series || !item.code;
-      if (filterType === "movie") return !isSeries && !isAnimeItem(item);
-      if (filterType === "series") return isSeries && !isAnimeItem(item);
-      return true;
-    });
+    const filtered = filterTop10Items(items, filterType);
     const sorted = [...filtered].sort((a, b) => {
       const scoreA = (Number(a.imdb_rating || a.tmdb_rating || 0) * 10) + (Number(a.views_count || 0) > 0 ? 5 : 0);
       const scoreB = (Number(b.imdb_rating || b.tmdb_rating || 0) * 10) + (Number(b.views_count || 0) > 0 ? 5 : 0);
@@ -42,7 +47,7 @@ export default function Top10PodiumSection({ items }: { items: Top10PodiumItem[]
     return sorted.slice(0, 10);
   }, [items, filterType]);
 
-  if (!rankedItems || rankedItems.length === 0) return null;
+  if (!Array.isArray(items) || items.length === 0) return null;
 
   const scrollSlider = (dir: -1 | 1) => {
     sliderRef.current?.scrollBy({ left: dir * 420, behavior: "smooth" });
@@ -60,19 +65,15 @@ export default function Top10PodiumSection({ items }: { items: Top10PodiumItem[]
           </p>
         </div>
 
-        <div className="flex items-center gap-1 bg-slate-200/80 dark:bg-[#121317] p-0.5 rounded-full border border-slate-300/70 dark:border-white/10 self-start sm:self-auto">
-          {[
-            { key: "all" as const, label: "Barchasi" },
-            { key: "movie" as const, label: "Kinolar" },
-            { key: "series" as const, label: "Seriallar" },
-          ].map((tab) => {
+        <div className="flex items-center gap-1 bg-slate-200/80 dark:bg-[#121317] p-0.5 rounded-full border border-slate-300/70 dark:border-white/10 self-start sm:self-auto max-w-full overflow-x-auto hide-scrollbar whitespace-nowrap">
+          {TOP10_TABS.map((tab) => {
             const active = filterType === tab.key;
             return (
               <button
                 key={tab.key}
                 type="button"
                 onClick={() => setFilterType(tab.key)}
-                className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
                   active
                     ? "bg-[#D20A13] dark:bg-[#E50914] text-white shadow-sm"
                     : "text-slate-600 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white"
@@ -85,6 +86,11 @@ export default function Top10PodiumSection({ items }: { items: Top10PodiumItem[]
         </div>
       </div>
 
+      {rankedItems.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white/50 dark:bg-[#121317]/60 px-4 py-8 text-center text-xs sm:text-sm text-slate-500 dark:text-gray-400">
+          Ushbu bo&apos;limda hozircha TOP 10 reytingi shakllanmoqda.
+        </div>
+      ) : (
       <div className="relative group/slider">
         <button
           type="button"
@@ -166,6 +172,7 @@ export default function Top10PodiumSection({ items }: { items: Top10PodiumItem[]
           })}
         </div>
       </div>
+      )}
     </section>
   );
 }

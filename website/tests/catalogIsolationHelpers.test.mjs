@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildCatalogListQuery,
+  filterTop10Items,
   getDedicatedTypeRedirectPath,
   isAnimeItem,
+  isCartoonItem,
   isDedicatedPagedItem,
+  isDoramaItem,
   sortCombinedCatalogItems,
 } from "../lib/catalogIsolationHelpers.mjs";
 
@@ -71,4 +74,32 @@ test("sortCombinedCatalogItems orders rating descending then release_year", () =
     "rating"
   );
   assert.deepEqual(sorted.map((x) => x.id), [3, 2, 1]);
+});
+
+test("isDoramaItem and isCartoonItem classify items without leaking anime", () => {
+  const animeCartoon = { id: 1, is_series: true, categories: [{ id: 2, name: "Anime" }, { id: 22, name: "Animatsiya" }] };
+  const cartoon = { id: 2, is_series: false, code: "m2", categories: [{ id: 22, name: "Animatsiya" }] };
+  const dorama = { id: 3, is_series: true, categories: [{ id: 40, name: "Doramalar" }] };
+  assert.equal(isCartoonItem(animeCartoon), false);
+  assert.equal(isCartoonItem(cartoon), true);
+  assert.equal(isDoramaItem(dorama), true);
+  assert.equal(isDoramaItem(cartoon), false);
+});
+
+test("filterTop10Items isolates movie, series, anime, dorama, and cartoon tabs", () => {
+  const sample = [
+    { id: 1, code: "m1", is_series: false, categories: [{ id: 1, name: "Jangari" }] },
+    { id: 2, is_series: true, categories: [{ id: 1, name: "Jangari" }] },
+    { id: 3, code: "m3", is_series: false, categories: [{ id: 2, name: "Anime" }, { id: 22, name: "Animatsiya" }] },
+    { id: 4, is_series: true, categories: [{ id: 2, name: "Anime" }, { id: 22, name: "Animatsiya" }] },
+    { id: 5, is_series: true, categories: [{ id: 40, name: "Doramalar" }] },
+    { id: 6, code: "m6", is_series: false, categories: [{ id: 22, name: "Animatsiya" }] },
+  ];
+
+  assert.deepEqual(filterTop10Items(sample, "all").map((x) => x.id), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(filterTop10Items(sample, "movie").map((x) => x.id), [1]);
+  assert.deepEqual(filterTop10Items(sample, "series").map((x) => x.id), [2]);
+  assert.deepEqual(filterTop10Items(sample, "anime").map((x) => x.id), [3, 4]);
+  assert.deepEqual(filterTop10Items(sample, "dorama").map((x) => x.id), [5]);
+  assert.deepEqual(filterTop10Items(sample, "cartoon").map((x) => x.id), [6]);
 });

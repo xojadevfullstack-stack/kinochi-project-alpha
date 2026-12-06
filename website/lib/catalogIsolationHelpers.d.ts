@@ -1,5 +1,11 @@
 export function isAnimeItem(item: any): boolean;
+export function isDoramaItem(item: any): boolean;
+export function isCartoonItem(item: any): boolean;
 export function isDedicatedPagedItem(item: any): boolean;
+export function filterTop10Items<T = any>(
+  items: T[],
+  filterType?: "all" | "movie" | "series" | "anime" | "dorama" | "cartoon"
+): T[];
 export function getDedicatedTypeRedirectPath(
   baseUrl: string,
   selectedType?: string | null,

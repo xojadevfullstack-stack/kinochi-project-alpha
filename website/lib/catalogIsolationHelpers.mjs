@@ -23,7 +23,7 @@ const DEDICATED_BASE_PATHS = new Set([
   "/cartoons",
 ]);
 
-export function isAnimeItem(item) {
+function matchesSectionMetadata(item, { categoryIds = [], pageIds = [], keywords = [], includeTitle = false }) {
   if (!item || typeof item !== "object") return false;
   if (
     Array.isArray(item.categories) &&
@@ -31,7 +31,10 @@ export function isAnimeItem(item) {
       const cid = Number(c?.id);
       const cname = String(c?.name || "").toLowerCase();
       const cslug = String(c?.slug || "").toLowerCase();
-      return cid === 2 || cname.includes("anime") || cslug.includes("anime");
+      return (
+        categoryIds.includes(cid) ||
+        keywords.some((kw) => cname.includes(kw) || cslug.includes(kw))
+      );
     })
   ) {
     return true;
@@ -41,31 +44,70 @@ export function isAnimeItem(item) {
     item.pages.some((p) => {
       const pid = Number(p?.id);
       const pslug = String(p?.slug || "").toLowerCase();
-      return pid === 1 || pslug.includes("anime");
+      return (
+        pageIds.includes(pid) ||
+        keywords.some((kw) => pslug.includes(kw))
+      );
     })
   ) {
     return true;
   }
   const pageSlug = String(item.page_slug || "").toLowerCase();
-  if (pageSlug.includes("anime")) return true;
+  if (keywords.some((kw) => pageSlug.includes(kw))) return true;
   const genres = String(item.genres || "").toLowerCase();
-  if (genres.includes("anime")) return true;
-  const title = String(item.title || "").toLowerCase();
-  if (title.includes("anime")) return true;
+  if (keywords.some((kw) => genres.includes(kw))) return true;
+  if (includeTitle) {
+    const title = String(item.title || "").toLowerCase();
+    if (keywords.some((kw) => title.includes(kw))) return true;
+  }
   return false;
+}
+
+export function isAnimeItem(item) {
+  return matchesSectionMetadata(item, {
+    categoryIds: [2],
+    pageIds: [1],
+    keywords: ["anime"],
+    includeTitle: true,
+  });
+}
+
+export function isDoramaItem(item) {
+  return matchesSectionMetadata(item, {
+    categoryIds: [40],
+    pageIds: [5],
+    keywords: ["dorama"],
+  });
+}
+
+export function isCartoonItem(item) {
+  if (isAnimeItem(item)) return false;
+  return matchesSectionMetadata(item, {
+    categoryIds: [22],
+    pageIds: [8],
+    keywords: ["animatsiya", "multfilm", "cartoon"],
+  });
 }
 
 export function isDedicatedPagedItem(item) {
   if (!item || typeof item !== "object") return false;
-  if (isAnimeItem(item)) return true;
+  if (isAnimeItem(item) || isDoramaItem(item) || isCartoonItem(item)) return true;
   if (Array.isArray(item.pages) && item.pages.length > 0) return true;
-  if (
-    Array.isArray(item.categories) &&
-    item.categories.some((c) => [2, 22, 40].includes(Number(c?.id)))
-  ) {
-    return true;
-  }
   return false;
+}
+
+export function filterTop10Items(items, filterType = "all") {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  if (filterType === "all" || !filterType) return items;
+  return items.filter((item) => {
+    const isSeries = Boolean(item?.is_series) || !item?.code;
+    if (filterType === "movie") return !isSeries && !isDedicatedPagedItem(item);
+    if (filterType === "series") return isSeries && !isDedicatedPagedItem(item);
+    if (filterType === "anime") return isAnimeItem(item);
+    if (filterType === "dorama") return isDoramaItem(item);
+    if (filterType === "cartoon") return isCartoonItem(item);
+    return true;
+  });
 }
 
 export function getDedicatedTypeRedirectPath(baseUrl, selectedType, searchParams = {}) {
