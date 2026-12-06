@@ -263,7 +263,7 @@ async def _ask_gemini_scene_timecode(
     ep_tag = f" Season {season_number} Episode {episode_number}" if season_number and episode_number else ""
     prompt = (
         f"Analyze the timestamped subtitle digest of '{title}'{ep_tag} (span: {int(srt_end_sec)}s).\n"
-        "Pick peak_sec at an EXPLOSIVE FIGHT, SWORD/SUPERPOWER BATTLE, INTENSE ACTION, OR SHOCKING PLOT-TWIST CONFRONTATION (NEVER calm standing/walking/sitting conversation or quiet epilogue talk!). "
+        "Pick peak_sec at a FAST-PACED 25-30s EXPLOSIVE FIGHT, CLIMAX CONFRONTATION, OR HIGH-STAKES PLOT TWIST with ZERO slow dead silences (NEVER calm standing/walking talk or quiet epilogue!). "
         "Plus pick a strong backup_peak_sec earlier (25%-72% of span) at another major battle or confrontation.\n"
         "Avoid first 120s intro recaps and NEVER pick timestamps in the final 10% (ending epilogue/credits) of the span.\n"
         "Also write a punchy 4-8 word Uzbek context hook (`hook_uz`) that immediately explains what is happening in the scene (e.g. 'Kimyo o\\'qituvchisi cho\\'lda qo\\'lga tushdi!') and a YouTube Shorts hook title (`yt_title_uz`), WITHOUT revealing the movie title or ending.\n"
@@ -389,10 +389,10 @@ async def find_viral_scene_target(
         ai_start = float(pick.get("start_sec") or 0)
     except (TypeError, ValueError):
         ai_start = 0.0
-    if 60.0 <= ai_start <= peak and (peak - ai_start) <= 20.0:
-        anchor_sec = max(60.0, ai_start - 4.0)
+    if 60.0 <= ai_start <= peak and (peak - ai_start) <= 22.0:
+        anchor_sec = max(60.0, ai_start - 2.0)
     else:
-        anchor_sec = max(60.0, peak - 34.0)
+        anchor_sec = max(60.0, peak - 28.0)
     cap_ratio = 0.91 if peak >= srt_end - 110.0 else 0.95
     backup_ratio: Optional[float] = None
     try:

@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from scraper.smm_clipper import build_clip_cover_image, build_scene_uz_ass, compute_clip_window, download_sparse_clip_source, render_vertical_clip, resolve_ffmpeg_bin
+from scraper.smm_clipper import build_clip_cover_image, build_scene_uz_ass, compute_clip_window, download_sparse_clip_source, render_scene_hud_png, render_vertical_clip, resolve_ffmpeg_bin
 from scraper.smm_scene_finder import (
     fallback_hook_for_genres,
     find_viral_scene_target,
@@ -68,22 +68,111 @@ async def _emit_progress(progress_cb: Optional[Callable[[int, str], Any]], pct: 
         pass
 
 
+async def _transcribe_whisper_cf_uz(
+    ffmpeg: str,
+    raw_path: str,
+    start_sec: float,
+    duration_sec: float,
+    api_key: Optional[str] = None,
+) -> List[Tuple[float, float, str]]:
+    """Run Cloudflare Whisper-large-v3-turbo on normalized MP3 audio + Gemma/Gemini Latin Uzbek cleanup."""
+    cf_acc = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    cf_tok = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
+    if not cf_acc or not cf_tok:
+        return []
+    fd, mp3_path = tempfile.mkstemp(suffix=".mp3")
+    os.close(fd)
+    try:
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            [
+                ffmpeg, "-y", "-ss", f"{start_sec:.2f}", "-t", f"{duration_sec:.2f}", "-i", raw_path,
+                "-vn", "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5", "-ar", "16000", "-ac", "1", "-b:a", "48k", mp3_path,
+            ],
+            capture_output=True,
+            timeout=25,
+        )
+        if proc.returncode != 0 or not os.path.exists(mp3_path) or os.path.getsize(mp3_path) < 512:
+            return []
+        with open(mp3_path, "rb") as f:
+            audio_b64 = base64.b64encode(f.read()).decode("ascii")
+        import httpx
+
+        async with httpx.AsyncClient(timeout=35.0) as client:
+            resp = await client.post(
+                f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/openai/whisper-large-v3-turbo",
+                headers={"Authorization": f"Bearer {cf_tok}"},
+                json={"audio": audio_b64},
+            )
+        if resp.status_code != 200:
+            return []
+        segs = (resp.json().get("result") or {}).get("segments") or []
+        raw_cands: List[Tuple[float, float, str]] = []
+        for s in segs:
+            txt = re.sub(r"\s+", " ", str(s.get("text") or "")).strip()
+            if not txt or re.search(r"(субтитр|dimatorzok|müzik|перевод)", txt, re.IGNORECASE):
+                continue
+            st = max(0.0, min(duration_sec, float(s.get("start") or 0.0)))
+            en = max(st + 0.35, min(duration_sec, float(s.get("end") or (st + 2.0))))
+            if st < duration_sec - 0.3:
+                raw_cands.append((round(st, 2), round(en, 2), txt))
+        if not raw_cands:
+            return []
+
+        from scraper.smm_scene_finder import _post_scene_llm_json
+
+        indexed = "\n".join(f"{i}: {t}" for i, (_, _, t) in enumerate(raw_cands[:16]))
+        clean_prompt = (
+            "These ASR lines come from an Uzbek-dubbed movie (sometimes mis-spelled phonetically as Turkish/Russian/garbled words).\n"
+            "Convert each clear line into natural conversational Latin Uzbek (o', g', sh, ch).\n"
+            "CRITICAL: If a line is pure gibberish, unclear phonetic noise, music tag, or subtitle credit, set \"uz\" to \"\" (empty string) to drop it.\n"
+            'Return STRICT JSON ONLY: {"lines": [{"i": 0, "uz": "..."}]}'
+            f"\n\nASR LINES:\n{indexed}"
+        )
+        cleaned = await _post_scene_llm_json(clean_prompt, api_key=api_key, temperature=0.15, timeout=18.0)
+        if cleaned and isinstance(cleaned.get("lines"), list):
+            u_map = {
+                int(it["i"]): re.sub(r"\s+", " ", str(it.get("uz") or "")).strip(" —-")
+                for it in cleaned["lines"]
+                if isinstance(it, dict) and "i" in it
+            }
+            out = [(st, en, u_map[i]) for i, (st, en, _) in enumerate(raw_cands[:16]) if u_map.get(i)]
+            if out:
+                return out
+        return raw_cands[:16]
+    except Exception as exc:
+        logger.debug("Cloudflare Whisper Uzbek subtitle helper skipped: %s", exc)
+        return []
+    finally:
+        if os.path.exists(mp3_path):
+            try:
+                os.remove(mp3_path)
+            except OSError:
+                pass
+
+
 async def transcribe_clip_uz_subtitles(
     raw_path: str,
     start_sec: float,
     duration_sec: float,
     api_key: Optional[str] = None,
 ) -> List[Tuple[float, float, str]]:
-    """Extract clip audio WAV and ask Gemini to transcribe spoken Uzbek dialogue with relative timestamps."""
+    """Extract clip audio and transcribe spoken Uzbek dialogue (Whisper-turbo+LLM primary, Gemini audio fallback)."""
+    if not os.path.exists(raw_path) or os.path.getsize(raw_path) < 1024:
+        return []
+    ffmpeg = resolve_ffmpeg_bin()
+    cf_phrases = await _transcribe_whisper_cf_uz(ffmpeg, raw_path, start_sec, duration_sec, api_key=api_key)
+    if cf_phrases:
+        return cf_phrases
+
     from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
 
     keys = resolve_gemini_keys("smm", api_key=api_key)
-    if not keys or not os.path.exists(raw_path) or os.path.getsize(raw_path) < 1024:
+    if not keys:
         return []
     fd, wav_path = tempfile.mkstemp(suffix=".wav")
     os.close(fd)
     try:
-        ffmpeg = resolve_ffmpeg_bin()
         proc = await asyncio.to_thread(
             subprocess.run,
             [ffmpeg, "-y", "-ss", f"{start_sec:.2f}", "-t", f"{duration_sec:.2f}", "-i", raw_path, "-vn", "-ar", "16000", "-ac", "1", wav_path],
@@ -155,7 +244,7 @@ async def create_smart_smm_clip(
     output_path: str,
     movie_code: str,
     imdb_rating: Optional[float] = None,
-    duration_sec: float = 45.0,
+    duration_sec: float = 30.0,
     target_ratio: float = 0.35,
     start_sec: Optional[float] = None,
     check_vision: bool = True,
@@ -172,13 +261,18 @@ async def create_smart_smm_clip(
     cover_duration_sec: float = 0.12,
     hook_text: Optional[str] = None,
     genres: Optional[str] = None,
+    year: Optional[int] = None,
+    display_title: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Locate viral SRT timecode (with fallback), download targeted sparse chunk, verify with Vision, and render 9:16 clip."""
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    if start_sec is None:
+        duration_sec = min(32.0, max(22.0, float(duration_sec or 30.0)))
     fd, raw_path = tempfile.mkstemp(suffix=".mp4")
     os.close(fd)
     cover_path: Optional[str] = None
     ass_path: Optional[str] = None
+    hud_path: Optional[str] = None
 
     try:
         scene_hint: Optional[Dict[str, Any]] = None
@@ -199,11 +293,12 @@ async def create_smart_smm_clip(
         await _emit_progress(progress_cb, 15, "Video segment yuklanmoqda...")
         doc_size = int(getattr(getattr(getattr(storage_msg, "media", None), "document", None), "size", 0) or 0)
         allow_multi_probe = doc_size <= 650 * 1024 * 1024
-        if start_sec is None and allow_multi_probe and (scene_hint is None or scene_hint.get("is_heuristic")) and (tmdb_id or original_title):
+        no_srt_source = float((scene_hint or {}).get("srt_end_sec") or 0.0) <= 0.0
+        if start_sec is None and allow_multi_probe and (scene_hint is None or scene_hint.get("is_heuristic") or no_srt_source) and (tmdb_id or original_title):
             best_probe: Optional[tuple[float, float]] = None
             last_probe_ratio = eff_ratio
             effective_dur = 120.0
-            probe_ratios: List[float] = [0.34, 0.62, 0.80]
+            probe_ratios: List[float] = [0.24, 0.42, 0.58, 0.72, 0.84]
             if scene_hint and scene_hint.get("target_ratio") and all(abs(float(scene_hint["target_ratio"]) - r) > 0.08 for r in probe_ratios):
                 probe_ratios.append(round(float(scene_hint["target_ratio"]), 3))
             for probe_ratio in probe_ratios:
@@ -324,7 +419,7 @@ async def create_smart_smm_clip(
         await _emit_progress(progress_cb, 70, "9:16 vertikal klipp render qilinmoqda...")
 
         async def _build_and_render(st_sec: float, c_dur: float, s_meta: Dict[str, Any]) -> Tuple[List[Tuple[float, float, str]], str]:
-            nonlocal ass_path
+            nonlocal ass_path, hud_path
             phrases: List[Tuple[float, float, str]] = []
             if (scene_hint or {}).get("srt_blocks") and (scene_hint or {}).get("srt_end_sec"):
                 phrases = await translate_srt_window_to_uz(
@@ -354,8 +449,27 @@ async def create_smart_smm_clip(
                     os.remove(ass_path)
                 except OSError:
                     pass
+            hfd, tmp_hud = tempfile.mkstemp(suffix=".png")
+            os.close(hfd)
+            if hud_path and os.path.exists(hud_path):
+                try:
+                    os.remove(hud_path)
+                except OSError:
+                    pass
+            w_hud, h_hud = (720, 1280) if low_ram else (1080, 1920)
+            hud_title = (display_title or original_title or "MEDIAPLUS").strip()
+            hud_path = render_scene_hud_png(
+                title=hud_title,
+                year=year,
+                imdb_rating=imdb_rating,
+                movie_code=movie_code,
+                bot_username=bot_username,
+                out_path=tmp_hud,
+                hook_text=eff_hook,
+                size=(w_hud, h_hud),
+            )
             ass_path = build_scene_uz_ass(
-                context_hook=eff_hook,
+                context_hook="",
                 dialog_phrases=phrases,
                 clip_dur=c_dur,
                 out_ass=tmp_ass,
@@ -365,6 +479,8 @@ async def create_smart_smm_clip(
                 render_vertical_clip,
                 input_path=raw_path,
                 output_path=output_path,
+                title=original_title,
+                year=year,
                 movie_code=movie_code,
                 start_sec=st_sec,
                 duration_sec=c_dur,
@@ -379,6 +495,8 @@ async def create_smart_smm_clip(
                 cover_duration_sec=cover_duration_sec,
                 hook_text=eff_hook,
                 ass_path=ass_path,
+                hud_image_path=hud_path,
+                wide_framing=True,
             )
             return phrases, eff_hook
 
@@ -425,7 +543,7 @@ async def create_smart_smm_clip(
             "subtitle_count": len(dialog_phrases),
         }
     finally:
-        for p in (raw_path, cover_path, ass_path):
+        for p in (raw_path, cover_path, ass_path, hud_path):
             if p and os.path.exists(p):
                 try:
                     os.remove(p)

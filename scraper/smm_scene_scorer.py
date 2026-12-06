@@ -155,7 +155,7 @@ def parse_audio_profile_stderr(stderr_text: str, window_dur: float = 20.0) -> Di
 
 
 def score_audio_profile(profile: Dict[str, float]) -> float:
-    """Reward loud explosive action/shouting peaks and penalize long dead air."""
+    """Reward loud continuous action/shouting peaks and heavily penalize long dead air."""
     mean_db = float(profile.get("mean_db", -90.0))
     max_db = float(profile.get("max_db", mean_db))
     base = max(0.0, min(42.0, mean_db + 56.0))
@@ -163,14 +163,15 @@ def score_audio_profile(profile: Dict[str, float]) -> float:
     max_sil = float(profile.get("max_silence_sec", 0.0))
     sil_ratio = float(profile.get("silent_ratio", 0.0))
     lead_sil = float(profile.get("leading_silence_sec", 0.0))
+    continuity_bonus = 6.0 if (max_sil <= 1.8 and sil_ratio <= 0.15 and mean_db >= -26.0) else 0.0
     penalty = 0.0
-    if max_sil > 4.5:
-        penalty += min(30.0, (max_sil - 4.5) * 5.0)
-    if sil_ratio > 0.38:
-        penalty += min(25.0, (sil_ratio - 0.38) * 50.0)
-    if lead_sil > 1.5:
-        penalty += min(12.0, (lead_sil - 1.5) * 7.0)
-    return round(max(0.0, base + peak_bonus - penalty), 2)
+    if max_sil > 4.0:
+        penalty += min(32.0, (max_sil - 4.0) * 5.5)
+    if sil_ratio > 0.32:
+        penalty += min(28.0, (sil_ratio - 0.32) * 55.0)
+    if lead_sil > 1.2:
+        penalty += min(14.0, (lead_sil - 1.2) * 7.5)
+    return round(max(0.0, base + peak_bonus + continuity_bonus - penalty), 2)
 
 
 def choose_dialogue_snap_start(base_start: float, probe_origin: float, silencedetect_stderr: str) -> float:
@@ -463,10 +464,13 @@ async def select_best_scene_start(
             for box in list(v_res.get("blur_boxes") or []):
                 if not any(abs(box["x"] - b["x"]) < 0.12 and abs(box["y"] - b["y"]) < 0.12 for b in merged_boxes):
                     merged_boxes.append(box)
+            exc_val = int(v_res.get("excitement_score", 5))
+            reason_low = str(v_res.get("reason") or "").lower()
+            calm_pen = 35.0 if (exc_val <= 5 and any(k in reason_low for k in ("calm dialogue", "quiet conversation", "sitting calmly", "calm talk"))) else 0.0
             scored_cand = {
                 "start_sec": cand["start_sec"],
-                "score": round(cand["score"] + int(v_res.get("excitement_score", 5)) * 12 + int(v_res.get("cue_match", 5)) * (16 if visual_cue else 0), 2),
-                "excitement_score": int(v_res.get("excitement_score", 5)),
+                "score": round(cand["score"] + exc_val * 12 + int(v_res.get("cue_match", 5)) * (16 if visual_cue else 0) - calm_pen, 2),
+                "excitement_score": exc_val,
                 "mean_volume_db": cand["mean_volume_db"],
                 "has_ad_banner": bool(v_res.get("has_ad_banner", False)),
                 "ig_recommendable": bool(v_res.get("ig_recommendable", True)),
@@ -549,7 +553,9 @@ async def evaluate_rendered_clip_quality(
     v_res = await check_frames_for_ads_or_nsfw(frames, api_key=api_key, visual_cue=visual_cue)
     exc = int(v_res.get("excitement_score", 5))
     vision_used = bool(v_res.get("vision_used", False))
-    passed = bool(v_res.get("is_clean", True)) and (not vision_used or exc >= 5)
+    r_low = str(v_res.get("reason") or "").lower()
+    is_calm_talk = exc <= 5 and any(k in r_low for k in ("calm dialogue", "quiet conversation", "sitting calmly"))
+    passed = bool(v_res.get("is_clean", True)) and (not vision_used or (exc >= 5 and not is_calm_talk))
     return {
         "passed": passed,
         "excitement_score": exc,

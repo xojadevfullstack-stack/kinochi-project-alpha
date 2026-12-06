@@ -126,6 +126,8 @@ def build_cinematic_filter_complex(
     hook_text: Optional[str] = None,
     cover_duration_sec: float = 0.35,
     duration_sec: float = 28.0,
+    wide_framing: bool = False,
+    hide_overlay_text: bool = False,
 ) -> Tuple[str, str]:
     """Build 9:16 Cinematic Red FFmpeg filter_complex (1080x1920 standard or 720x1280 low_ram)."""
     font_file = resolve_font_file(font_path)
@@ -174,30 +176,41 @@ def build_cinematic_filter_complex(
     )
     shield_crop = "crop=iw*0.94:ih*0.94:iw*0.03:ih*0.03," if copyright_shield else ""
     fg_scale = "720:-2:flags=lanczos" if low_ram else "1080:-2:flags=lanczos"
-    y_shift = 46 if low_ram else 70
-    zoom_crop = f"crop=min(iw\\,ih*1.22):ih:(iw-ow)/2:0,scale={fg_scale},"
+    y_shift = 20 if wide_framing else (46 if low_ram else 70)
+    zoom_crop = (
+        f"scale={fg_scale},"
+        if wide_framing
+        else f"crop=min(iw\\,ih*1.22):ih:(iw-ow)/2:0,scale={fg_scale},"
+    )
     fg_eq = "eq=contrast=1.08:saturation=1.15:brightness=0.02" if copyright_shield else "eq=contrast=1.06:saturation=1.12"
+    text_chain = (
+        ""
+        if hide_overlay_text
+        else (
+            f",drawtext={font_opt}text='{safe_header}':fontsize={h_fs}:"
+            f"fontcolor=white:x=(w-text_w)/2:y={y_h}:line_spacing=12:shadowcolor=black@0.85:shadowx=3:shadowy=3"
+            f"{rating_filter}"
+            f",drawbox={box_spec}:color=#E50914@0.95:t=fill"
+            f",drawtext={font_opt}text='{safe_code}':fontsize={c_fs}:"
+            f"fontcolor=white:x=(w-text_w)/2:y={y_c}:shadowcolor=black@0.4:shadowx=2:shadowy=2"
+            f",drawtext={font_opt}text='{safe_bot}':fontsize={b_fs}:"
+            f"fontcolor=#E5E7EB:x=(w-text_w)/2:y={y_b}:shadowcolor=black@0.8:shadowx=2:shadowy=2"
+        )
+    )
     vf = (
         f"{decode_and_bg}"
         f"{blur_chain}"
         f"[{fg_label}]{shield_crop}{zoom_crop}{fg_eq}[fg_pop];"
         f"[bg][fg_pop]overlay=(W-w)/2:(H-h)/2-{y_shift}"
-        f",drawtext={font_opt}text='{safe_header}':fontsize={h_fs}:"
-        f"fontcolor=white:x=(w-text_w)/2:y={y_h}:line_spacing=12:shadowcolor=black@0.85:shadowx=3:shadowy=3"
-        f"{rating_filter}"
-        f",drawbox={box_spec}:color=#E50914@0.95:t=fill"
-        f",drawtext={font_opt}text='{safe_code}':fontsize={c_fs}:"
-        f"fontcolor=white:x=(w-text_w)/2:y={y_c}:shadowcolor=black@0.4:shadowx=2:shadowy=2"
-        f",drawtext={font_opt}text='{safe_bot}':fontsize={b_fs}:"
-        f"fontcolor=#E5E7EB:x=(w-text_w)/2:y={y_b}:shadowcolor=black@0.8:shadowx=2:shadowy=2"
+        f"{text_chain}"
         "[vout]"
     )
     fade_out_st = max(0.5, float(duration_sec or 28.0) - 0.4)
     af_parts = [
         "asetpts=PTS-STARTPTS",
         "highpass=f=80",
-        "loudnorm=I=-16:TP=-1.5:LRA=11",
-        "afade=t=in:st=0:d=0.25",
+        "loudnorm=I=-15:TP=-1.5:LRA=9",
+        "afade=t=in:st=0:d=0.20",
         f"afade=t=out:st={fade_out_st:.2f}:d=0.4",
     ]
     if copyright_shield:
@@ -238,7 +251,7 @@ def build_clip_cover_image(
         canvas.paste(card, (px, py), mask)
 
         draw = ImageDraw.Draw(canvas)
-        draw.rounded_rectangle([px, py, px + pw - 1, py + ph - 1], radius=int(32 * s), outline=(255, 255, 255, 65), width=max(1, int(3 * s)))
+        draw.rounded_rectangle([px, py, px + pw - 1, py + ph - 1], radius=int(32 * s), outline=(229, 9, 20, 200), width=max(2, int(3 * s)))
         font_file = next(
             (p for p in ("backend/app/assets/fonts/Montserrat-ExtraBold.ttf", "backend/app/assets/fonts/Montserrat-Bold.ttf") if os.path.exists(p)),
             resolve_font_file(),
@@ -251,19 +264,100 @@ def build_clip_cover_image(
             draw.text((tx + 2, y_px + 2), txt, font=font, fill=(0, 0, 0, 210))
             draw.text((tx, y_px), txt, font=font, fill=fill)
 
-        _text((bot_name or "MEDIAPLUSBOT").upper(), int(195 * s), _f(58), (255, 255, 255, 255))
+        f_br = _f(34)
+        m1w = draw.textbbox((0, 0), "MEDIA", font=f_br)[2]
+        draw.text((int(80 * s), int(120 * s)), "MEDIA", font=f_br, fill=(255, 255, 255, 245))
+        draw.text((int(80 * s) + m1w + 2, int(120 * s)), "PLUS", font=f_br, fill=(229, 9, 20, 255))
         if imdb_rating and imdb_rating > 0:
-            _text(f"IMDb: {imdb_rating:.1f} / 10", int(282 * s), _f(40), (245, 197, 24, 255))
+            import math
+            rx0, ry0, rx1, ry1 = W - int(265 * s), int(112 * s), W - int(80 * s), int(172 * s)
+            draw.rounded_rectangle([rx0, ry0, rx1, ry1], radius=int(18 * s), fill=(14, 17, 26, 220), outline=(245, 197, 24, 165), width=2)
+            scx, scy, sr = rx0 + int(36 * s), (ry0 + ry1) // 2, int(13 * s)
+            pts = [(scx + (sr if i % 2 == 0 else sr * 0.42) * math.cos(-math.pi / 2 + i * math.pi / 5),
+                    scy + (sr if i % 2 == 0 else sr * 0.42) * math.sin(-math.pi / 2 + i * math.pi / 5)) for i in range(10)]
+            draw.polygon(pts, fill=(245, 197, 24, 255))
+            draw.text((rx0 + int(62 * s), ry0 + int(14 * s)), f"{imdb_rating:.1f}", font=f_br, fill=(245, 197, 24, 255))
         bx0, by0, bw, bh = int(150 * s), int(1480 * s), W - int(300 * s), int(118 * s)
-        draw.rounded_rectangle([bx0, by0, bx0 + bw, by0 + bh], radius=int(22 * s), fill=(229, 9, 20, 245))
-        _text(f"KINO KODI: #{movie_code}", by0 + int(28 * s), _f(54), (255, 255, 255, 255))
-        _text(f"Telegram bot: {bot_username}", int(1630 * s), _f(34), (229, 231, 235, 255))
+        draw.rounded_rectangle([bx0, by0, bx0 + bw, by0 + bh], radius=int(24 * s), fill=(229, 9, 20, 245))
+        _text(f"KINO KODI: #{movie_code}", by0 + int(28 * s), _f(52), (255, 255, 255, 255))
+        _text(f"To'liq o'zbek tilida: {bot_username}", int(1630 * s), _f(32), (235, 238, 245, 255))
 
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         canvas.convert("RGB").save(output_path, format="PNG")
         return output_path
     except Exception:
         return None
+
+
+def render_scene_hud_png(
+    title: Optional[str],
+    year: Optional[int],
+    imdb_rating: Optional[float],
+    movie_code: str,
+    bot_username: str,
+    out_path: str,
+    hook_text: str = "",
+    size: tuple[int, int] = (720, 1280),
+) -> str:
+    """Render Scene Image-2 HUD overlay (MEDIA PLUS left, gold IMDb right, 2-line white+red hook, #E50914 code pill)."""
+    import math
+    from PIL import Image, ImageDraw, ImageFont
+
+    w, h = 1080, 1920
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    for y in range(435):
+        draw.line([(0, y), (w, y)], fill=(6, 8, 14, int(198 * (1.0 - y / 435.0))))
+    for y in range(1340, h):
+        draw.line([(0, y), (w, y)], fill=(6, 8, 14, int(228 * min(1.0, (y - 1340) / 270.0))))
+
+    def _f(sz: int, style: str = "bold"):
+        fname = {
+            "extra": "Montserrat-ExtraBold.ttf",
+            "semi": "Montserrat-SemiBold.ttf",
+        }.get(style, "Montserrat-Bold.ttf")
+        p = os.path.join("backend", "app", "assets", "fonts", fname)
+        fp = p if os.path.exists(p) else resolve_font_file()
+        return ImageFont.truetype(fp, sz) if fp else ImageFont.load_default()
+
+    f_br, f_rt, f_hk, f_code, f_bot = _f(33), _f(31), _f(43, "extra"), _f(46, "extra"), _f(31, "semi")
+    m1 = draw.textbbox((0, 0), "MEDIA", font=f_br)[2]
+    draw.text((81, 108), "MEDIA", font=f_br, fill=(255, 255, 255, 235))
+    draw.text((81 + m1 + 3, 108), "PLUS", font=f_br, fill=(229, 9, 20, 255))
+    if imdb_rating and imdb_rating > 0:
+        sx, sy, r = w - 243, 126, 13
+        pts = [
+            (sx + (r if i % 2 == 0 else r * 0.42) * math.cos(-math.pi / 2 + i * math.pi / 5),
+             sy + (r if i % 2 == 0 else r * 0.42) * math.sin(-math.pi / 2 + i * math.pi / 5))
+            for i in range(10)
+        ]
+        draw.polygon(pts, fill=(245, 197, 24, 255))
+        draw.text((w - 216, 108), f"IMDb {imdb_rating:.1f}", font=f_rt, fill=(245, 197, 24, 255))
+
+    hk_clean = re.sub(r"\s+", " ", (hook_text or "").strip()).upper()
+    if hk_clean:
+        hk_lines = textwrap.wrap(hk_clean, width=32)[:2]
+        for idx_l, ln in enumerate(hk_lines):
+            bx = draw.textbbox((0, 0), ln, font=f_hk)
+            tx = (w - (bx[2] - bx[0])) // 2
+            y_px = 201 + idx_l * 60
+            col = (255, 255, 255, 255) if idx_l == 0 or len(hk_lines) == 1 else (229, 9, 20, 255)
+            draw.text((tx + 3, y_px + 3), ln, font=f_hk, fill=(0, 0, 0, 215))
+            draw.text((tx, y_px), ln, font=f_hk, fill=col)
+
+    draw.rounded_rectangle([180, 1506, w - 180, 1614], radius=26, fill=(229, 9, 20, 245))
+    code_txt = f"KINO KODI: #{movie_code}"
+    cw = draw.textbbox((0, 0), code_txt, font=f_code)[2]
+    draw.text(((w - cw) // 2, 1532), code_txt, font=f_code, fill=(255, 255, 255, 255))
+    bot_txt = f"Telegram bot: {bot_username}"
+    btw = draw.textbbox((0, 0), bot_txt, font=f_bot)[2]
+    draw.text(((w - btw) // 2, 1640), bot_txt, font=f_bot, fill=(229, 231, 235, 245))
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    if size != (w, h):
+        img = img.resize(size, Image.Resampling.LANCZOS)
+    img.save(out_path)
+    return out_path
 
 
 def _ass_ts_scene(sec: float) -> str:
@@ -284,7 +378,7 @@ def build_scene_uz_ass(
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         "Style: ContextHook,Montserrat,42,&H00FFFFFF,&H00FFFFFF,&H00080A10,&H80000000,1,0,0,0,100,100,0.3,0,1,3.2,2.2,8,70,70,255,1\n"
-        "Style: SceneSub,Montserrat,46,&H00FFFFFF,&H001409E5,&H00080A10,&H80000000,1,0,0,0,100,100,0.4,0,1,3.5,2.2,2,70,70,585,1\n\n"
+        "Style: SceneSub,Montserrat,46,&H00FFFFFF,&H001409E5,&H00080A10,&H90000000,1,0,0,0,100,100,0.4,0,1,3.8,2.2,2,65,65,455,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     lines = [header]
@@ -296,7 +390,7 @@ def build_scene_uz_ass(
         lines.append(f"Dialogue: 1,{st_ctx},{en_ctx},ContextHook,,0,0,0,,{wrapped}\n")
 
     for sp_st, sp_en, raw_txt in dialog_phrases or []:
-        txt = re.sub(r"\s+", " ", (raw_txt or "").strip())
+        txt = re.sub(r"\s+", " ", (raw_txt or "").strip()).strip("—–- ")
         if not txt:
             continue
         st = max(cover_offset, float(sp_st) - 0.05)
@@ -333,10 +427,13 @@ def render_vertical_clip(
     cover_duration_sec: float = 0.12,
     hook_text: Optional[str] = None,
     ass_path: Optional[str] = None,
+    hud_image_path: Optional[str] = None,
+    wide_framing: bool = False,
 ) -> str:
     """Cut segment from input_path and render 9:16 vertical MP4 to output_path."""
     ffmpeg = resolve_ffmpeg_bin()
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    use_hud = bool(hud_image_path and os.path.exists(hud_image_path))
     vf, af = build_cinematic_filter_complex(
         title=title, movie_code=movie_code, imdb_rating=imdb_rating,
         year=year, bot_name=bot_name, bot_username=bot_username,
@@ -344,20 +441,27 @@ def render_vertical_clip(
         blur_watermark=blur_watermark, blur_bottom_ad=blur_bottom_ad,
         low_ram=low_ram, blur_boxes=blur_boxes,
         hook_text=hook_text, cover_duration_sec=cover_duration_sec, duration_sec=duration_sec,
+        wide_framing=wide_framing, hide_overlay_text=use_hud,
     )
+    extra_inputs: List[str] = []
+    next_idx = 1
+    if use_hud and vf.endswith("[vout]"):
+        w, h = (720, 1280) if low_ram else (1080, 1920)
+        vf = vf[: -len("[vout]")] + f"[vpre_hud];[{next_idx}:v]scale={w}:{h}[hud];[vpre_hud][hud]overlay=0:0[vout]"
+        extra_inputs.extend(["-i", hud_image_path])  # type: ignore[arg-type]
+        next_idx += 1
     if ass_path and os.path.exists(ass_path) and vf.endswith("[vout]"):
         ass_esc = ass_path.replace("\\", "/").replace(":", "\\:")
         fonts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend", "app", "assets", "fonts")
         fonts_opt = f":fontsdir='{fonts_dir.replace(chr(92), '/').replace(':', chr(92) + ':')}'" if os.path.isdir(fonts_dir) else ""
         vf = vf[: -len("[vout]")] + f"[vpre_sub];[vpre_sub]ass='{ass_esc}'{fonts_opt}[vout]"
-    extra_inputs: List[str] = []
     if cover_image_path and os.path.exists(cover_image_path) and cover_duration_sec > 0 and vf.endswith("[vout]"):
         w, h = (720, 1280) if low_ram else (1080, 1920)
         vf = (
             vf[: -len("[vout]")]
-            + f"[vbase];[1:v]scale={w}:{h},format=yuv420p[cov];[vbase][cov]overlay=0:0:eof_action=pass[vout]"
+            + f"[vbase];[{next_idx}:v]scale={w}:{h},format=yuv420p[cov];[vbase][cov]overlay=0:0:enable='lt(t,{cover_duration_sec:.2f})':eof_action=pass[vout]"
         )
-        extra_inputs = ["-loop", "1", "-t", f"{cover_duration_sec:.2f}", "-i", cover_image_path]
+        extra_inputs.extend(["-loop", "1", "-t", f"{cover_duration_sec:.2f}", "-i", cover_image_path])
     decode_opts = ["-threads", "1"] if low_ram else []
     encode_opts = (
         ["-threads", "1", "-filter_threads", "1", "-filter_complex_threads", "1", "-preset", "ultrafast", "-crf", "26"]

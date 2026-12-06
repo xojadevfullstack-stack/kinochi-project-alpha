@@ -476,6 +476,8 @@ async def _resolve_scene_meta(db: AsyncSession, job: SmmClipJobModel) -> dict[st
         return {
             "tmdb_id": getattr(series, "tmdb_id", None) if series else None,
             "original_title": getattr(series, "title", None) if series else job.title,
+            "display_title": (getattr(series, "title", None) or job.title) if series else job.title,
+            "year": getattr(series, "release_year", None) if series else None,
             "content_type": "tv",
             "season_number": getattr(season, "season_number", None) if season else None,
             "episode_number": getattr(ep, "episode_number", None),
@@ -485,6 +487,8 @@ async def _resolve_scene_meta(db: AsyncSession, job: SmmClipJobModel) -> dict[st
     return {
         "tmdb_id": getattr(movie, "tmdb_id", None) if movie else None,
         "original_title": (getattr(movie, "original_title", None) or getattr(movie, "title", None) or job.title) if movie else job.title,
+        "display_title": (getattr(movie, "title", None) or job.title) if movie else job.title,
+        "year": getattr(movie, "release_year", None) if movie else None,
         "content_type": "movie",
     }
 
@@ -666,7 +670,13 @@ async def process_generating_job(
         if mode in RUBRIC_MODES or mode == "facts":
             try:
                 import tempfile
-                m_row = (await db.execute(select(MovieModel).where(MovieModel.id == job.media_id))).scalar_one_or_none() if job.media_id else None
+                m_row: Any = None
+                if job.media_type == "episode" and job.media_id:
+                    ep_r = (await db.execute(select(EpisodeModel).where(EpisodeModel.id == job.media_id))).scalar_one_or_none()
+                    se_r = (await db.execute(select(SeasonModel).where(SeasonModel.id == ep_r.season_id))).scalar_one_or_none() if ep_r else None
+                    m_row = (await db.execute(select(SeriesModel).where(SeriesModel.id == se_r.series_id))).scalar_one_or_none() if se_r else None
+                elif job.media_id:
+                    m_row = (await db.execute(select(MovieModel).where(MovieModel.id == job.media_id))).scalar_one_or_none()
                 poster_b = await _fetch_poster_bytes(poster_url)
                 backdrop_b = await _fetch_poster_bytes(getattr(m_row, "backdrop_url", None)) if m_row else None
                 low_ram = os.getenv("SMM_HD_ENABLED", "").strip().lower() not in {"1", "true", "yes", "on"}
@@ -701,6 +711,8 @@ async def process_generating_job(
                 job.clip_mode = "scene"
                 meta = None
         if meta is None:
+            scene_kwargs = dict(scene_meta)
+            scene_kwargs.setdefault("display_title", job.title)
             meta = await create_smart_smm_clip(
                 client=tg_client, storage_msg=storage_msg, output_path=out_file,
                 movie_code=display_code, imdb_rating=imdb_rating,
@@ -712,7 +724,7 @@ async def process_generating_job(
                 poster_url=poster_url,
                 hook_text=getattr(job, "hook_text", None),
                 genres=genres,
-                **scene_meta,
+                **scene_kwargs,
             )
     except Exception as exc:
         logger.warning("SMM clip generation failed for job #%s (%s): %s", job.id, job.movie_code, exc)

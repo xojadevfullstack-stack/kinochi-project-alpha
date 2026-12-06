@@ -20,6 +20,7 @@ RUBRIC_META: dict[str, tuple[str, str]] = {
     "facts": ("BILASIZMI?", "Kino fakti"),
     "tavsiya": ("TAVSIYA", "Tavsiya"),
     "kadr_ortida": ("KADR ORTIDA", "Sahna orti"),
+    "scene": ("TOP SAHNA", "Eng shiddatli sahna"),
 }
 
 
@@ -153,47 +154,56 @@ def render_rubric_hud_png(rubric: str, title: str, year: Optional[int], imdb_rat
 
 
 def render_rubric_outro_png(rubric: str, title: str, year: Optional[int], imdb_rating: Optional[float], movie_code: str, out_path: str, size: tuple[int, int] = (720, 1280)) -> None:
-    """Render Golden Standard blurred outro card with dark backdrop scrim, bot handle and code."""
+    """Render live-scene-preserving Outro overlay with top Image-1 HUD scrim + compact bottom Cinematic Red CTA card."""
     w, h = 1080, 1920
-    img = Image.new("RGBA", (w, h), (6, 8, 14, 188))
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    _, sub_lbl = RUBRIC_META.get(rubric, ("TAVSIYA", "Tavsiya"))
-    f_main, f_sub, f_brand = _load_font(52), _load_font(38), _load_font(52)
-    f_bot, f_kl, f_kv, f_hint, f_meta = _load_font(34), _load_font(32), _load_font(44), _load_font(27), _load_font(28)
+    for y in range(290):
+        alpha = 195 if y < 50 else int(195 * (1.0 - (y - 50) / 240.0) ** 1.2)
+        draw.line([(0, y), (w, y)], fill=(6, 8, 14, max(0, alpha)))
+    for y in range(1180, h):
+        t = min(1.0, (y - 1180) / 280.0)
+        draw.line([(0, y), (w, y)], fill=(6, 8, 14, int(232 * t)))
 
-    l1 = f"\u00ab{(title or '')[:26]}\u00bb"
-    l2 = f"{sub_lbl}  \u2022  {year}" if year else sub_lbl
-    draw.text(((w - draw.textbbox((0, 0), l1, font=f_main)[2]) // 2, 635), l1, font=f_main, fill=(255, 255, 255, 255))
-    draw.text(((w - draw.textbbox((0, 0), l2, font=f_sub)[2]) // 2, 708), l2, font=f_sub, fill=(229, 9, 20, 255))
+    f_brand, f_badge, f_title = _load_font(40), _load_font(24), _load_font(28)
+    bw1 = draw.textbbox((0, 0), "MEDIA", font=f_brand)[2]
+    bw2 = draw.textbbox((0, 0), "PLUS", font=f_brand)[2]
+    x1 = (w - (bw1 + bw2 + 2)) // 2
+    draw.text((x1, 82), "MEDIA", font=f_brand, fill=(255, 255, 255, 255))
+    draw.text((x1 + bw1 + 2, 82), "PLUS", font=f_brand, fill=(229, 9, 20, 255))
 
-    m1w, m2w = draw.textbbox((0, 0), "MEDIA", font=f_brand)[2], draw.textbbox((0, 0), "PLUS", font=f_brand)[2]
-    bx = (w - (m1w + m2w + 2)) // 2
-    draw.text((bx, 808), "MEDIA", font=f_brand, fill=(255, 255, 255, 255))
-    draw.text((bx + m1w + 2, 808), "PLUS", font=f_brand, fill=(229, 9, 20, 255))
+    badge_txt, sub_lbl = RUBRIC_META.get(rubric, ("TAVSIYA", "Tavsiya"))
+    bb = draw.textbbox((0, 0), badge_txt, font=f_badge)
+    bw_p = (bb[2] - bb[0]) + 32
+    clean_title = (title or "")[:24]
+    t_str = f"{clean_title} \u2022 {year}" if year else clean_title
+    tw = draw.textbbox((0, 0), t_str, font=f_title)[2]
+    r_str = f"{imdb_rating:.1f}" if imdb_rating else ""
+    rw = (26 + 6 + draw.textbbox((0, 0), r_str, font=f_title)[2]) if r_str else 0
+    x2, y2 = (w - (bw_p + 16 + tw + (18 + rw if rw else 0))) // 2, 146
+    draw.rounded_rectangle([x2, y2, x2 + bw_p, y2 + 42], radius=12, fill=_RED)
+    draw.text((x2 + 16, y2 + 7), badge_txt, font=f_badge, fill=(255, 255, 255, 255))
+    draw.text((x2 + bw_p + 16, y2 + 5), t_str, font=f_title, fill=(245, 247, 250, 245))
+    if r_str:
+        sx = x2 + bw_p + 16 + tw + 24
+        _draw_star(draw, sx, y2 + 21, 11, _GOLD)
+        draw.text((sx + 17, y2 + 5), r_str, font=f_title, fill=_GOLD)
 
-    bot_txt = "@MediaPlusOfficialBot"
-    bw = draw.textbbox((0, 0), bot_txt, font=f_bot)[2]
-    pw = bw + 72
-    draw.rounded_rectangle([(w - pw) // 2, 905, (w + pw) // 2, 980], radius=38, fill=_RED)
-    draw.text(((w - bw) // 2, 923), bot_txt, font=f_bot, fill=(255, 255, 255, 255))
+    # Compact floating bottom CTA card (leaves central live movie action completely unobstructed)
+    draw.rounded_rectangle([120, 1296, w - 120, 1702], radius=36, fill=(14, 17, 26, 236), outline=(229, 9, 20, 225), width=4)
+    f_sub, f_main, f_code, f_bot = _load_font(30), _load_font(44), _load_font(42), _load_font(31, bold=False)
 
-    kl, kv = "KOD:  ", str(movie_code or "")
-    klw, kvw = draw.textbbox((0, 0), kl, font=f_kl)[2], draw.textbbox((0, 0), kv, font=f_kv)[2]
-    kw = klw + kvw + 80
-    kx = (w - kw) // 2
-    draw.rounded_rectangle([kx, 1008, kx + kw, 1094], radius=22, fill=(14, 17, 26, 224), outline=(229, 9, 20, 220), width=3)
-    draw.text((kx + 40, 1034), kl, font=f_kl, fill=(210, 218, 230, 240))
-    draw.text((kx + 40 + klw, 1025), kv, font=f_kv, fill=(255, 255, 255, 255))
+    def _cx(txt: str, y_px: int, fnt: ImageFont.ImageFont | ImageFont.FreeTypeFont, col: tuple[int, int, int, int]) -> None:
+        tw_x = draw.textbbox((0, 0), txt, font=fnt)[2]
+        draw.text(((w - tw_x) // 2, y_px), txt, font=fnt, fill=col)
 
-    hint = "Botga kiring va kodni yuboring"
-    draw.text(((w - draw.textbbox((0, 0), hint, font=f_hint)[2]) // 2, 1122), hint, font=f_hint, fill=(195, 204, 218, 225))
-    if imdb_rating:
-        m_pre, m_post = "IMDb ", f"{imdb_rating:.1f}  \u2022  O'zbek tilida"
-        mw1, mw2 = draw.textbbox((0, 0), m_pre, font=f_meta)[2], draw.textbbox((0, 0), m_post, font=f_meta)[2]
-        mx = (w - (mw1 + 26 + mw2)) // 2
-        draw.text((mx, 1184), m_pre, font=f_meta, fill=(235, 240, 248, 225))
-        _draw_star(draw, mx + mw1 + 11, 1200, 11, _GOLD)
-        draw.text((mx + mw1 + 26, 1184), m_post, font=f_meta, fill=(235, 240, 248, 225))
+    _cx(f"TO'LIQ FILM \u2022 {sub_lbl.upper()}", 1344, f_sub, (200, 208, 220, 240))
+    head_card = f"{(title or '').upper()[:22]} ({year})" if year else (title or "").upper()[:24]
+    _cx(head_card, 1394, f_main, (255, 255, 255, 255))
+    draw.rounded_rectangle([225, 1478, w - 225, 1572], radius=24, fill=_RED)
+    _cx(f"KINO KODI: #{movie_code}", 1500, f_code, (255, 255, 255, 255))
+    _cx("Botga yuboring: @MediaPlusOfficialBot", 1608, f_bot, (229, 231, 235, 245))
+
     if size != (w, h):
         img = img.resize(size, Image.Resampling.LANCZOS)
     img.save(out_path)
