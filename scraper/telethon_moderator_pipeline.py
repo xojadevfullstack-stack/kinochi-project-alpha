@@ -187,7 +187,8 @@ def is_bot_flood_text(text: Optional[str]) -> bool:
         "kunlik chegaraga yetdingiz",
         "chegaraga yetdingiz",
         "kuniga shuncha beriladi",
-        "fayl oldingiz"
+        "fayl oldingiz",
+        "soat kutilishi",
     ])
 
 
@@ -201,6 +202,9 @@ def get_flood_wait_seconds(msg_or_msgs: Any) -> int:
             continue
         t = str(text).lower()
         if is_bot_flood_text(t):
+            m_hour = re.search(r'(\d+)\s*(?:soat|hour)', t)
+            if m_hour:
+                return int(m_hour.group(1)) * 3600 + 60
             m_sec = re.search(r'(\d+)\s*(?:soniya|sekund)', t)
             if m_sec:
                 return int(m_sec.group(1)) + 5
@@ -3725,7 +3729,7 @@ class TelethonModeratorPipeline:
                 card_text = card_msg.text or ""
 
         if "Nomi:" not in card_text and "Kod:" not in card_text:
-            logger.warning(f"❌ [@{target_bot}] Kod #{code} bo'yicha anime topilmadi.")
+            logger.warning(f"❌ [@{target_bot}] Kod #{code} bo'yicha anime topilmadi (javob: {card_text[:150]!r}).")
             print(f"❌ [ANITOOB] Kod #{code} bo'yicha anime topilmadi.", flush=True)
             QueueManager().update_status(item.id, "failed", error_message=f"Kod #{code} topilmadi")
             return False
@@ -3956,13 +3960,15 @@ class TelethonModeratorPipeline:
             ep1_msgs = [m for m in recent if m.id > card_msg.id and is_video_message(m)]
 
         if not ep1_msgs:
-            # Fallback: Agar birinchi urinishda video kelmagan bo'lsa, 'Tomosha qilish' yoki boshqa tugmani sinab ko'rish
+            # Fallback: Agar birinchi urinishda video kelmagan bo'lsa, 'Tomosha qilish' yoki 'Tez yuklash' ni sinab ko'rish
             tomosha_coords = None
             for r_idx, row in enumerate(card_msg.buttons or []):
                 for c_idx, btn in enumerate(row):
                     b_txt = btn.text.strip().lower()
                     b_data = (btn.data or b"").decode("utf-8", errors="ignore").lower()
-                    if ("tomosha qilish" in b_txt or "yuklanolish=" in b_data) and (r_idx, c_idx) != watch_btn_coords:
+                    if (r_idx, c_idx) == watch_btn_coords:
+                        continue
+                    if "tomosha qilish" in b_txt or "yuklanolish=" in b_data or ("tez yuklash" in b_txt and "fastload_check" not in b_data):
                         tomosha_coords = (r_idx, c_idx)
                         break
                 if tomosha_coords:
@@ -4443,7 +4449,14 @@ class TelethonModeratorPipeline:
                     pass
 
             if not v_msg and current_ep == 1 and current_video_msg and is_video_message(current_video_msg):
-                v_msg = current_video_msg
+                resume_ep = _extract_anitoob_cap_ep(
+                    getattr(current_video_msg, "text", None) or getattr(current_video_msg, "message", None) or "",
+                    target_season=target_season_num,
+                )
+                if resume_ep is None or resume_ep == 1:
+                    v_msg = current_video_msg
+                else:
+                    logger.warning(f"⚠️ [ANITOOB] 1-qism o'rniga {resume_ep}-qism xabari keldi (Davom ettirish), tugma/qismlar ro'yxatidan 1-qism olinmoqda...")
 
             if not v_msg:
                 target_btn_coords = None
@@ -4480,9 +4493,10 @@ class TelethonModeratorPipeline:
                     for r_idx, row in enumerate(latest_btn_msg.buttons):
                         for c_idx, btn in enumerate(row):
                             b_txt = btn.text.strip()
-                            if b_txt == "➡️" or (btn.data and b"next" in btn.data):
+                            b_low = b_txt.lower()
+                            if b_txt in ("➡️", "▶️", "»") or "keyingi" in b_low or (btn.data and b"next" in btn.data):
                                 next_page_btn = (r_idx, c_idx)
-                            elif b_txt == "⬅️" or (btn.data and b"prev" in btn.data):
+                            elif b_txt in ("⬅️", "◀️", "«") or any(w in b_low for w in ("oldingi", "ortga", "orqaga")) or (btn.data and b"prev" in btn.data):
                                 prev_page_btn = (r_idx, c_idx)
                             else:
                                 m_num = re.search(r'\b(\d+)\b', b_txt)
@@ -4903,6 +4917,7 @@ class TelethonModeratorPipeline:
             tmdb_id=getattr(item, "tmdb_id", None),
             video_frames_b64=v_frames,
             video_filename=v_fname,
+            target_duration_sec=extract_message_duration(video_msg),
             vision_gate={
                 "detected_title": vg_movie_res.get("detected_title"),
                 "confidence": vg_movie_res.get("confidence", "HIGH"),
@@ -5714,6 +5729,37 @@ class TelethonModeratorPipeline:
                 self._last_card_msg = m
                 logger.info(f"[@{bot}] Serial kartasi/tugmalari aniqlandi.")
                 return None
+
+        # Sayt ID si (9219) bot kodiga (2451) mos kelmasa, xavfsiz inline qidiruv fallback (title + Vision Gate)
+        item_title = (getattr(item, "title", None) or "").strip() if item else ""
+        if item_title and hasattr(self.client, "inline_query"):
+            try:
+                q_words = {w for w in re.findall(r"[a-z0-9']+", item_title.lower()) if len(w) >= 2}
+                results = await self.client.inline_query(bot, item_title)
+                best_res = None
+                best_overlap = 0.0
+                for res in results or []:
+                    r_text = f"{getattr(res, 'title', '') or ''} {getattr(res, 'description', '') or ''}".lower()
+                    r_words = set(re.findall(r"[a-z0-9']+", r_text))
+                    overlap = len(q_words & r_words) / len(q_words) if q_words else 0.0
+                    if overlap >= 0.5 and overlap > best_overlap:
+                        best_overlap = overlap
+                        best_res = res
+                if best_res is not None:
+                    clicked = await best_res.click(bot)
+                    if clicked and (getattr(clicked, "file", None) or getattr(clicked, "media", None)):
+                        logger.info(f"✅ [@{bot}] Inline qidiruv orqali video topildi ('{item_title}')!")
+                        return clicked
+                    m_code = re.search(r"kodi?\s*:\s*(\d+)", f"{getattr(best_res, 'title', '')} {getattr(best_res, 'description', '')}", re.IGNORECASE)
+                    if m_code:
+                        sent2 = await self.client.send_message(bot, m_code.group(1))
+                        msgs2 = await poll_new_messages(self.client, bot, sent2.id, timeout=6.0, condition=has_uzmovie_reply)
+                        for m2 in msgs2:
+                            if getattr(m2, "file", None):
+                                return m2
+            except Exception as inl_err:
+                logger.warning(f"[@{bot}] Inline qidiruv zaxirasi xatosi: {inl_err}")
+        return None
 
     async def _fetch_asilmedia_video(
         self,

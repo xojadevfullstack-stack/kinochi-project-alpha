@@ -160,11 +160,14 @@ def next_tick_sleep_seconds(
 def _parse_flood_sleep_seconds(err_text: str) -> int | None:
     """Return cooldown seconds (>= 300) when error indicates donor bot flood limit, else None."""
     low = (err_text or "").lower()
-    if not any(tok in low for tok in ("flood", "daqiqa kutilishi")):
+    if not any(tok in low for tok in ("flood", "daqiqa kutilishi", "soat kutilishi", "chegaraga yetdingiz")):
         return None
-    m_min = re.search(r"(\d+)\s*(?:daqiqa|min)", low)
+    m_hour = re.search(r"(\d+)\s*(?:soat|hour)", low)
+    if m_hour:
+        return min(64800, max(300, int(m_hour.group(1)) * 3600 + 60))
+    m_min = re.search(r"(\d+)\s*(?:daqiqa|minut|\bmin\b)", low)
     if m_min:
-        return min(3600, max(300, int(m_min.group(1)) * 60 + 60))
+        return min(64800, max(300, int(m_min.group(1)) * 60 + 60))
     m_sec = re.search(r"(\d+)\s*(?:sekund|sec|s\b)", low)
     if m_sec:
         return min(3600, max(300, int(m_sec.group(1)) + 60))
