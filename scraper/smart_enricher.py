@@ -1152,6 +1152,14 @@ async def enrich_movie_smart(
                     matched_tmdb["adult"] = True
                 metadata["tmdb_id"] = tmdb_id
                 metadata["tmdb_content_type"] = tmdb_type
+                if details.get("tmdb_status"):
+                    metadata["tmdb_status"] = details["tmdb_status"]
+                if "in_production" in details:
+                    metadata["in_production"] = bool(details.get("in_production"))
+                if details.get("last_air_date"):
+                    metadata["last_air_date"] = details["last_air_date"]
+                if details.get("first_air_date"):
+                    metadata["first_air_date"] = details["first_air_date"]
                 # TMDb posteri faqat mavjud bo'lsa olinadi, lekin source_poster bor bo'lsa uni yo'qotmaymiz
                 if details.get("poster_url"):
                     metadata["poster_url"] = details["poster_url"]

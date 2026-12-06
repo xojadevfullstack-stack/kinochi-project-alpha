@@ -85,6 +85,7 @@ from scraper.autopilot_vision_gate import (
     should_trigger_vision_check,
 )
 from scraper.smm_worker import maybe_enqueue_smm_for_movie
+from app.core.channel_announcer import maybe_enqueue_channel_announcement
 from scraper.video_verifier import VideoVerifier
 from scraper.topic_order_guard import (
     check_series_source_conflict,
@@ -776,6 +777,19 @@ def resolve_page_ids(item: Any, meta: Dict[str, Any]) -> List[int]:
         page_ids.append(8)
 
     return page_ids
+
+
+def resolve_series_status_from_meta(meta: Dict[str, Any] | None) -> str:
+    """Resolve SeriesModel.status ('ongoing' | 'completed') from TMDb metadata."""
+    m = meta or {}
+    explicit = str(m.get("series_status") or "").strip().lower()
+    if explicit in {"ongoing", "completed"}:
+        return explicit
+    tmdb_status = str(m.get("tmdb_status") or "").strip().lower()
+    in_prod = bool(m.get("in_production", False))
+    if tmdb_status in {"ended", "canceled"} and not in_prod:
+        return "completed"
+    return "ongoing"
 
 
 class TelethonModeratorPipeline:
@@ -2317,7 +2331,7 @@ class TelethonModeratorPipeline:
                                     page_ids=resolve_page_ids(item, meta),
                                     source_id=source.id,
                                     source_type=getattr(item, "source", None) or ("kinochilar" if "kinochilar" in getattr(item, "url", "") else "uzmovi"),
-                                    status="ongoing",
+                                    status=resolve_series_status_from_meta(meta),
                                     publish_status="published",
                                     is_18_plus=bool(meta.get("is_18_plus", False))
                                 )
@@ -2403,6 +2417,17 @@ class TelethonModeratorPipeline:
                                 )
                             except Exception as sub_err:
                                 logger.warning(f"Error broadcasting episode notification: {sub_err}")
+                            await maybe_enqueue_channel_announcement(
+                                session,
+                                media_type="series",
+                                media_id=series_id,
+                                season_number=s_num,
+                                episode_number=ep_num,
+                                episode_code=getattr(ep_entity, "short_code", None) or getattr(ep_entity, "code", None),
+                                max_existing_episode=max(existing_eps, default=0),
+                                tmdb_meta=meta,
+                            )
+                            await session.commit()
                     except Exception as db_ep_err:
                         logger.error(f"❌ S{s_num}:E{ep_num} atomik DB tranzaksiyada xatolik: {db_ep_err}")
                         last_ep_error = f"db_transaction_failed:{db_ep_err}"
@@ -2683,6 +2708,8 @@ class TelethonModeratorPipeline:
         storage_chat: Any,
         downloaded_in_session: int,
         log_tag: str = "ANITOOB",
+        tmdb_meta: Optional[Dict[str, Any]] = None,
+        max_existing_episode: Optional[int] = None,
     ) -> str:
         """Validate, save DB episode+translation atomically BEFORE uploading to forum topic."""
         v_fname = getattr(getattr(v_msg, "file", None), "name", None) or ""
@@ -2864,6 +2891,17 @@ class TelethonModeratorPipeline:
                     )
                 except Exception as sub_err:
                     logger.warning(f"Error broadcasting episode notification: {sub_err}")
+                await maybe_enqueue_channel_announcement(
+                    session,
+                    media_type="series",
+                    media_id=series_id,
+                    season_number=target_season_num or 1,
+                    episode_number=current_ep,
+                    episode_code=getattr(ep_entity, "short_code", None) or getattr(ep_entity, "code", None),
+                    max_existing_episode=max_existing_episode,
+                    tmdb_meta=tmdb_meta,
+                )
+                await session.commit()
         except Exception as db_err:
             logger.warning(f"⚠️ [{log_tag}] {current_ep}-qism DB saqlashda xatolik (topic'ga yuklanmadi): {db_err}")
             return "error"
@@ -3390,6 +3428,7 @@ class TelethonModeratorPipeline:
                             source_key=str(getattr(item, 'code', None) or getattr(item, 'url', None) or title)
                         )
                     await maybe_enqueue_smm_for_movie(session, movie_id=movie_id, movie_code=str(created_movie.code), title=title)
+                    await maybe_enqueue_channel_announcement(session, media_type="movie", media_id=movie_id)
                 else:
                     await record_rejection(
                         session=session,
@@ -3607,7 +3646,7 @@ class TelethonModeratorPipeline:
                     page_ids=[1],
                     source_id=source.id if source else None,
                     source_type="animeelar",
-                    status="ongoing",
+                    status=resolve_series_status_from_meta(meta),
                     publish_status="published",
                     is_18_plus=bool(meta.get("is_18_plus", False))
                 )
@@ -3749,6 +3788,8 @@ class TelethonModeratorPipeline:
                 storage_chat=storage_chat,
                 downloaded_in_session=downloaded_in_session,
                 log_tag="ANIMEELAR",
+                tmdb_meta=meta,
+                max_existing_episode=max(existing_episodes_set, default=0),
             )
             if ep_outcome == "vision_unavailable":
                 await QueueManager().update_status_async(item.id, "queued", error_message="vision_unavailable: Vision API kvota/tarmoq kutishda")
@@ -4306,6 +4347,7 @@ class TelethonModeratorPipeline:
                             source_key=str(getattr(item, 'code', None) or getattr(item, 'url', None) or title)
                         )
                     await maybe_enqueue_smm_for_movie(session, movie_id=movie_id, movie_code=str(created_movie.code), title=title)
+                    await maybe_enqueue_channel_announcement(session, media_type="movie", media_id=movie_id)
                 else:
                     await record_rejection(
                         session=session,
@@ -4535,7 +4577,7 @@ class TelethonModeratorPipeline:
                     page_ids=[1],
                     source_id=source.id if source else None,
                     source_type="anitoob",
-                    status="ongoing",
+                    status=resolve_series_status_from_meta(meta),
                     publish_status="published",
                     is_18_plus=bool(meta.get("is_18_plus", False))
                 ))
@@ -4839,6 +4881,8 @@ class TelethonModeratorPipeline:
                 storage_chat=storage_chat,
                 downloaded_in_session=downloaded_in_session,
                 log_tag="ANITOOB",
+                tmdb_meta=meta,
+                max_existing_episode=max(existing_episodes_set, default=0),
             )
             if ep_outcome == "vision_unavailable":
                 await QueueManager().update_status_async(item.id, "queued", error_message="vision_unavailable: Vision API kvota/tarmoq kutishda")
@@ -5446,6 +5490,7 @@ class TelethonModeratorPipeline:
                         source_key=unified_source_key
                     )
                 await maybe_enqueue_smm_for_movie(session, movie_id=movie_id, movie_code=str(movie_code), title=title)
+                await maybe_enqueue_channel_announcement(session, media_type="movie", media_id=movie_id)
                 await session.commit()
                 logger.info(f"🎉 WEBSAYTDA VIDEO TO'LIQ FAOLLASHTIRILDI! ID: {movie_id} | Kod: #{movie_code}")
                 await localize_media_poster_safe(

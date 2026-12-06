@@ -387,6 +387,10 @@ async def update_series(
     series = await service.update_series(series_id, update_dict)
     if not series:
         raise HTTPException(status_code=404, detail="Series not found")
+    if update_dict.get("publish_status") == "published":
+        from app.core.channel_announcer import maybe_enqueue_channel_announcement
+        await maybe_enqueue_channel_announcement(service.repository.session, media_type="series", media_id=series_id)
+        await service.repository.session.commit()
     if "tmdb_id" in update_dict or "poster_url" in update_dict:
         from app.api.v1.posters import schedule_poster_localization
         schedule_poster_localization(
@@ -800,7 +804,16 @@ async def upload_episode_video(
                 if is_valid and s_model:
                     if s_model.publish_status == "pending":
                         await promote_to_published(sess, s_model)
-                        await sess.commit()
+                    from app.core.channel_announcer import maybe_enqueue_channel_announcement
+                    await maybe_enqueue_channel_announcement(
+                        sess,
+                        media_type="series",
+                        media_id=s_model.id,
+                        season_number=getattr(ep_detail, "season_number", None),
+                        episode_number=ep_detail.episode_number,
+                        episode_code=getattr(ep_detail, "short_code", None) or getattr(ep_detail, "code", None),
+                    )
+                    await sess.commit()
                 elif s_model:
                     await record_rejection(
                         session=sess,
@@ -946,7 +959,17 @@ async def link_episode_video(
             series_model = await db.get(SeriesModel, season_model.series_id)
             if series_model and series_model.publish_status == "pending":
                 await promote_to_published(db, series_model)
-                await db.commit()
+            if series_model and series_model.publish_status == "published":
+                from app.core.channel_announcer import maybe_enqueue_channel_announcement
+                await maybe_enqueue_channel_announcement(
+                    db,
+                    media_type="series",
+                    media_id=series_model.id,
+                    season_number=season_model.season_number,
+                    episode_number=episode.episode_number,
+                    episode_code=getattr(episode, "short_code", None) or getattr(episode, "code", None),
+                )
+            await db.commit()
 
         await delete_cache_pattern("cache:series:*")
         await delete_cache_pattern("cache:episode:*")

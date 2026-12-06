@@ -1178,6 +1178,16 @@ async def run_smm_worker_tick(
                 logger.info("Idle poster backfill localized: %s#%s", bf_res.get("media_type"), bf_res.get("media_id"))
         except Exception as bf_exc:
             logger.warning("Idle poster backfill skipped: %s", bf_exc)
+
+    if os.getenv("CHANNEL_ANNOUNCE_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}:
+        try:
+            from app.core.channel_announcer import flush_due_channel_announcements
+
+            announced = await flush_due_channel_announcements(db)
+            if announced:
+                logger.info("Channel announcer sent %s premiere/ongoing post(s)", announced)
+        except Exception as ann_exc:
+            logger.warning("Channel announcer flush skipped: %s", ann_exc)
     return {"generated": generated, "published": published}
 
 
@@ -1189,6 +1199,21 @@ def resolve_smm_session_string() -> str:
     if os.getenv("SMM_ALLOW_SHARED_SESSION", "").strip().lower() in {"1", "true", "yes", "on"}:
         return os.getenv("TELEGRAM_STRING_SESSION", "").strip()
     return ""
+
+
+async def run_channel_announcer_cycle(session_factory: Any = None) -> int:
+    """Flush due channel premiere/ongoing announcements independently of SMM_AUTOPILOT_ENABLED."""
+    if os.getenv("CHANNEL_ANNOUNCE_ENABLED", "1").strip().lower() not in {"1", "true", "yes", "on"}:
+        return 0
+    if session_factory is None:
+        from app.infrastructure.db.session import async_session_factory
+        session_factory = async_session_factory
+    from app.core.channel_announcer import flush_due_channel_announcements
+
+    async with session_factory() as db:
+        sent = await flush_due_channel_announcements(db)
+        await db.commit()
+        return sent
 
 
 async def run_smm_worker_cycle(
@@ -1246,8 +1271,9 @@ async def supervised_run_smm_worker() -> None:
         try:
             _WORKER_STATE["last_tick_at"] = datetime.now(timezone.utc).isoformat()
             enabled = os.getenv("SMM_AUTOPILOT_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
-            if enabled:
-                sess = "" if session_disabled else resolve_smm_session_string()
+            ann_on = os.getenv("CHANNEL_ANNOUNCE_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+            if enabled or ann_on:
+                sess = "" if (session_disabled or not enabled) else resolve_smm_session_string()
                 api_id = os.getenv("TELEGRAM_API_ID", "").strip()
                 api_hash = os.getenv("TELEGRAM_API_HASH", "").strip()
                 if sess and api_id.isdigit() and api_hash and tg_client is None:
@@ -1270,7 +1296,11 @@ async def supervised_run_smm_worker() -> None:
                             )
                         _WORKER_STATE["last_error"] = f"Telethon connect: {tg_exc}"
                         logger.warning("SMM Telethon connect error (publish still active): %s", tg_exc)
-                res = await run_smm_worker_cycle(tg_client=tg_client)
+                if enabled:
+                    res = await run_smm_worker_cycle(tg_client=tg_client)
+                else:
+                    sent_ann = await run_channel_announcer_cycle()
+                    res = {"generated": 0, "published": 0, "announced": sent_ann}
                 _WORKER_STATE["last_result"] = res
                 _WORKER_STATE["last_error"] = None
                 if res.get("generated") or res.get("published"):

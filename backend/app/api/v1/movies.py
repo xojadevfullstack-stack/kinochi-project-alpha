@@ -561,6 +561,10 @@ async def update_movie(
     updated_movie = await service.update_movie(movie_id, **data)
     if not updated_movie:
         raise HTTPException(status_code=404, detail="Movie not found")
+    if data.get("publish_status") == "published":
+        from app.core.channel_announcer import maybe_enqueue_channel_announcement
+        await maybe_enqueue_channel_announcement(db, media_type="movie", media_id=movie_id)
+        await db.commit()
 
     if "tmdb_id" in data or "poster_url" in data:
         from app.api.v1.posters import schedule_poster_localization
@@ -677,6 +681,8 @@ async def upload_movie_video(
                 m_model = await sess.get(MovieModel, movie_id)
                 if is_valid and m_model:
                     await promote_to_published(sess, m_model)
+                    from app.core.channel_announcer import maybe_enqueue_channel_announcement
+                    await maybe_enqueue_channel_announcement(sess, media_type="movie", media_id=movie_id)
                     await sess.commit()
                 elif m_model:
                     await record_rejection(
@@ -820,6 +826,8 @@ async def link_movie_video(
             raise HTTPException(status_code=404, detail="Movie not found")
 
         await promote_to_published(db, movie_model)
+        from app.core.channel_announcer import maybe_enqueue_channel_announcement
+        await maybe_enqueue_channel_announcement(db, media_type="movie", media_id=movie_id)
         await db.commit()
         movie.publish_status = "published"
         await delete_cache_pattern("cache:movies:*")

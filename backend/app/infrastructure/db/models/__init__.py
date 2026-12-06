@@ -28,6 +28,7 @@ from app.infrastructure.db.models.content_request import ContentRequestModel
 from app.infrastructure.db.models.ingest_item import IngestItemModel
 from app.infrastructure.db.models.smm import SmmClipJobModel, SmmSettingsModel
 from app.infrastructure.db.models.media_view_event import MediaViewEventModel
+from app.infrastructure.db.models.channel_announcement import ChannelAnnouncementModel
 
 __all__ = [
     "CategoryModel",
@@ -63,4 +64,5 @@ __all__ = [
     "SmmClipJobModel",
     "SmmSettingsModel",
     "MediaViewEventModel",
+    "ChannelAnnouncementModel",
 ]

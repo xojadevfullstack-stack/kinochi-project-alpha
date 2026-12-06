@@ -577,6 +577,8 @@ class TMDbClient:
             "tvdb_id": tvdb_id,
             "external_ids": ext_ids,
             "original_language": data.get("original_language"),
+            "tmdb_status": data.get("status"),
+            "release_date": release_date,
         }
 
         # TV-specific metadata
@@ -593,6 +595,9 @@ class TMDbClient:
             result["seasons"] = seasons_info
             result["number_of_seasons"] = data.get("number_of_seasons")
             result["number_of_episodes"] = data.get("number_of_episodes")
+            result["in_production"] = bool(data.get("in_production", False))
+            result["first_air_date"] = data.get("first_air_date")
+            result["last_air_date"] = data.get("last_air_date")
 
         # Cache details for 24 hours
         await set_cache(cache_key, result, ttl_seconds=86400)

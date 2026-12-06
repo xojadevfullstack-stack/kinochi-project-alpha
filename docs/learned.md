@@ -349,3 +349,8 @@
 ## Source-Locked Forum Topics & Chronological Topic Rebuilding
 - Concept: **Cross-Source Isolation (`sources_conflict`) + Topic Pre-Scan (`scan_topic_existing_episodes`) + Verify-Before-Rebuild** — Har xil manbalar (`uzmovi`, `asilmedia`, `anitoob`, `animeelar`) bir `tmdb_id` ostida bitta Telegram topikiga video tashlasa dublyaj aralashib ketadi; Telegram topiklari esa faqat pastga qarab o'sgani (`append-only`) uchun orqadagi qism keyin qo'shilganda eski topikni saqlab bo'lmaydi — avval Storage kanaldagi barcha qismlar borligini tasdiqlab, so'ng yangi topikda `1..N` tartibida qayta yig'ib `topic_id` ni almashtirish xavfsiz yechim beradi.
 - Analogy: Gazeta arxiv jildining eski sonlari ichiga keyinchalik o'rtadagi sahifani yopishtirib bo'lmaydi; bitta jildga ikkita boshqa nashriyotning varaqlarini aralashtirmaslik va tartib buzilganda barcha asl nusxalar omborda borligini tekshirib yangi jildga 1-sahifadan boshlab tikish shart.
+
+
+## Debounced Episode Batching & Premiere/Ongoing Gate
+- Concept: **Debounced Outbox (`channel_announcements`) + Gap-Aware TMDb Premiere Gate** — Yangi qismlarni `15` daqiqalik kechiktirilgan oyna bilan bitta jadvalga jamlab (`[1, 2, 3]` -> `"1–3-qismlar"`) yuborish Telegram kanalni spamlamaydi; `SeriesModel.status` o'rniga TMDb `tmdb_status` + `last_air_date` + `release_year` + `episode >= max_existing` tekshiruvi esa eski arxiv seriallar va `gap-fill` qismlar kanalga chiqib ketishini to'sadi.
+- Analogy: Pochta bo'limiga bir kun ichida bitta serialdan 10 ta xat kelsa, har birini alohida jo'natib oluvchini bezovta qilmasdan, 15 daqiqa kutib bitta umumiy konvertda yuborish va konvertga faqat joriy yilgi yangi sonlarni solishga o'xshaydi.
