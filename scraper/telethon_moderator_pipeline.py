@@ -171,6 +171,37 @@ def create_telethon_client(session_path: str = None) -> TelegramClient:
     raise RuntimeError("TELEGRAM_STRING_SESSION yoki yaroqli .session fayli topilmadi!")
 
 
+def _infer_anime_is_single_movie(meta: Dict[str, Any], ep_count: int, title: str) -> bool:
+    """Determine whether an anime entry is a single film using TMDb metadata before episode-count heuristics."""
+    mtype = str(meta.get("tmdb_content_type") or meta.get("type") or "").strip().lower()
+    if mtype == "tv":
+        return False
+    if mtype == "movie":
+        return True
+    return (ep_count == 1) or (
+        "film" in (title or "").lower()
+        and ep_count <= 1
+        and not re.search(r"\b(s\d+|fasl|mavsum)\b", title or "", re.IGNORECASE)
+    )
+
+
+def _is_forwardable_video_msg(msg: Any) -> bool:
+    """Return True only when a Telegram message carries video media rather than a photo or text card."""
+    if not msg:
+        return False
+    if getattr(msg, "video", None):
+        return True
+    if getattr(msg, "photo", None) and not getattr(msg, "document", None):
+        return False
+    f_obj = getattr(msg, "file", None)
+    if not f_obj:
+        return False
+    mime = str(getattr(f_obj, "mime_type", "") or "").lower()
+    if mime and not (mime.startswith("video/") or mime == "application/octet-stream"):
+        return False
+    return True
+
+
 def is_bot_flood_text(text: Optional[str]) -> bool:
     if not text:
         return False
@@ -2960,15 +2991,10 @@ class TelethonModeratorPipeline:
             tmdb_id=getattr(item, "tmdb_id", None)
         )
         title = meta.get("title") or raw_title
-        year = meta.get("year") or year
+        year = meta.get("release_year") or meta.get("year") or year
         target_chat = AUTO_TOPIC_CHAT_ID or STORAGE_CHANNEL_ID
         storage_chat = STORAGE_CHANNEL_ID
-        if meta.get("type") == "tv":
-            is_single_movie = False
-        elif meta.get("type") == "movie":
-            is_single_movie = True
-        else:
-            is_single_movie = (ep_count == 1) or ("film" in title.lower() and ep_count <= 1 and not re.search(r"\b(s\d+|fasl|mavsum)\b", title, re.IGNORECASE))
+        is_single_movie = _infer_anime_is_single_movie(meta, ep_count, title)
 
         # 5b. Qayta dublikat tekshiruvi (boyitilgandan so'ng aniqlangan toza nom va TMDb ID bo'yicha)
         target_tmdb_id = meta.get("tmdb_id") or getattr(item, "tmdb_id", None)
@@ -3099,12 +3125,7 @@ class TelethonModeratorPipeline:
             return False
 
         current_video_msg = ep1_msgs[0]
-        if meta.get("type") == "tv":
-            is_single_movie = False
-        elif meta.get("type") == "movie":
-            is_single_movie = True
-        else:
-            is_single_movie = (ep_count == 1) or ("film" in title.lower() and ep_count <= 1 and not re.search(r"\b(s\d+|fasl|mavsum)\b", title, re.IGNORECASE))
+        is_single_movie = _infer_anime_is_single_movie(meta, ep_count, title)
 
         # ==========================================
         # A) KINO SIKLI (1 qism)
@@ -3819,15 +3840,10 @@ class TelethonModeratorPipeline:
             tmdb_id=getattr(item, "tmdb_id", None)
         )
         title = meta.get("title") or raw_title
-        year = meta.get("year") or year
+        year = meta.get("release_year") or meta.get("year") or year
         target_chat = AUTO_TOPIC_CHAT_ID or STORAGE_CHANNEL_ID
         storage_chat = STORAGE_CHANNEL_ID
-        if meta.get("type") == "tv":
-            is_single_movie = False
-        elif meta.get("type") == "movie":
-            is_single_movie = True
-        else:
-            is_single_movie = (ep_count == 1) or ("film" in title.lower() and ep_count <= 1 and not re.search(r"\b(s\d+|fasl|mavsum)\b", title, re.IGNORECASE))
+        is_single_movie = _infer_anime_is_single_movie(meta, ep_count, title)
 
         # 5b. Qayta dublikat tekshiruvi (boyitilgandan so'ng aniqlangan toza nom va TMDb ID bo'yicha)
         target_tmdb_id = meta.get("tmdb_id") or getattr(item, "tmdb_id", None)
@@ -3997,12 +4013,7 @@ class TelethonModeratorPipeline:
             return False
 
         current_video_msg = ep1_msgs[0]
-        if meta.get("type") == "tv":
-            is_single_movie = False
-        elif meta.get("type") == "movie":
-            is_single_movie = True
-        else:
-            is_single_movie = (ep_count == 1) or ("film" in title.lower() and ep_count <= 1 and not re.search(r"\b(s\d+|fasl|mavsum)\b", title, re.IGNORECASE))
+        is_single_movie = _infer_anime_is_single_movie(meta, ep_count, title)
 
         # ==========================================
         # A) KINO SIKLI (1 qism)
@@ -5747,18 +5758,36 @@ class TelethonModeratorPipeline:
                         best_res = res
                 if best_res is not None:
                     clicked = await best_res.click(bot)
-                    if clicked and (getattr(clicked, "file", None) or getattr(clicked, "media", None)):
+                    if _is_forwardable_video_msg(clicked):
                         logger.info(f"✅ [@{bot}] Inline qidiruv orqali video topildi ('{item_title}')!")
                         return clicked
-                    m_code = re.search(r"kodi?\s*:\s*(\d+)", f"{getattr(best_res, 'title', '')} {getattr(best_res, 'description', '')}", re.IGNORECASE)
+                    code_src = f"{getattr(best_res, 'title', '')} {getattr(best_res, 'description', '')} {getattr(clicked, 'text', '') or ''}"
+                    m_code = re.search(r"kodi?\s*:\s*(\d+)", code_src, re.IGNORECASE)
                     if m_code:
                         sent2 = await self.client.send_message(bot, m_code.group(1))
                         msgs2 = await poll_new_messages(self.client, bot, sent2.id, timeout=6.0, condition=has_uzmovie_reply)
                         for m2 in msgs2:
-                            if getattr(m2, "file", None):
+                            if _is_forwardable_video_msg(m2):
                                 return m2
+                            if getattr(m2, "buttons", None):
+                                unlocked2 = await self.handle_sponsor_lock(bot, m2)
+                                if _is_forwardable_video_msg(unlocked2):
+                                    return unlocked2
+                    self._last_donor_reply = f"{self._last_donor_reply} | inline: video emas"
+                elif not results:
+                    self._last_donor_reply = f"{self._last_donor_reply} | inline: Hech narsa topilmadi"
+                else:
+                    self._last_donor_reply = f"{self._last_donor_reply} | inline: mos natija topilmadi"
             except Exception as inl_err:
+                self._last_donor_reply = f"{self._last_donor_reply} | inline xato: {str(inl_err)[:60]}"
                 logger.warning(f"[@{bot}] Inline qidiruv zaxirasi xatosi: {inl_err}")
+
+        if item and "topilmadi" in (self._last_donor_reply or "").lower() and not self._last_card_msg:
+            msg_reason = f"not_in_donor_bot | {self._last_donor_reply}"
+            item.status = "needs_review"
+            item.reason = msg_reason
+            item.error_message = msg_reason
+            QueueManager().update_status(item.id, "needs_review", error_message=msg_reason)
         return None
 
     async def _fetch_asilmedia_video(

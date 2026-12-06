@@ -308,3 +308,7 @@
 ## Regex Word-Boundary (`\b`) & Zero-Quota Metadata Audit
 - Concept: **Explicit Underscore Boundary (`(?:^|[\W_])`) & Metadata-First Audit** — Regex'da `_` belgisi `\w` (so'z harfi) hisoblanadi, shuning uchun `Yigitlar_1_2_1080` yoki `_S2_12_1920x1080` nomlarida `\b` ishlamaydi; katalog auditida esa avval Telegram Storage metama'lumoti (0 AI kvota) bilan barcha anomaliyalarni ajratib, so'ng Vision ni faqat noaniq raqamli fayllarga qaratish bepul limitni tejaydi.
 - Analogy: Pasportlardagi ism-familiyani o'qishda tire va pastki chiziqni ajratuvchi deb belgilamaslik harflarni birlashtirib yuborganidek; arxivni tekshirishda esa avval jild muqovasidagi yozuvlarni ko'rib chiqib, faqat muqovasi raqamli jildlargagina lupa bilan qarash kabi.
+
+## Forward-Only Zero-Download Gate
+- Concept: **Forward-Only Zero-Download Media Filter (`_is_forwardable_video_msg` + `needs_review`)** — 512MB RAMli serverda katta MP4 fayllarni sayt pleeridan tortib qayta yuklamasdan faqat Telegram botdan forward qilganda, inline natijalarda rasm/link kartalarini videoga adashtirmaslik va donor botda yo'q kinoni `failed` sikliga tiqmay `needs_review` ga ajratish barqarorlikni saqlaydi.
+- Analogy: Pochta saralash punkti og'ir yukni ko'tarmasdan faqat tayyor ombor (`@UzmovieTV_Bot`) manzilidan uzatadi; agar yuk omborda umuman bo'lmasa va rasm-otkritkani yuk deb qabul qilmasa, navbat tiqilib qolmaydi.
