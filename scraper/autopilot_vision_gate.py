@@ -191,7 +191,7 @@ async def verify_autopilot_media_vision(
     season_number: Optional[int] = None,
     episode_number: Optional[int] = None,
     num_frames: int = 3,
-    chunk_size_mb: int = 15,
+    chunk_size_mb: int = 20,
     expected_aliases: Optional[list[str]] = None,
 ) -> Tuple[bool, Optional[str]]:
     """
@@ -243,8 +243,23 @@ async def verify_autopilot_media_vision(
             return False, err_msg
 
         det_lower = det_title.lower()
+        reason_lower = str(reason or "").lower()
+        is_promo_ui = any(
+            pk in det_lower or pk in reason_lower
+            for pk in (
+                "promotional interface",
+                "streaming application",
+                "streaming app",
+                "promo interface",
+                "app promo",
+                "platform promo",
+                "anitoob",
+                "animeelar",
+            )
+        )
         is_inconclusive_title = (
-            not det_title
+            is_promo_ui
+            or not det_title
             or det_lower in ("unknown", "none", "null", "n/a", "unidentified", "unclear", "noma'lum")
             or any(
                 kw in det_lower
@@ -254,6 +269,7 @@ async def verify_autopilot_media_vision(
                     "watermark",
                     "studio intro",
                     "logo",
+                    "promo",
                     "opening credits",
                     "cast credits",
                     "kinochilar",
@@ -278,7 +294,7 @@ async def verify_autopilot_media_vision(
             logger.warning(f"🛑 VisionGate Rejected: {err_msg}")
             return False, err_msg
 
-        if confidence in ("HIGH", "MEDIUM") and kind == "series":
+        if confidence in ("HIGH", "MEDIUM") and kind == "series" and not is_promo_ui:
             if episode_number is not None and det_episode is not None:
                 try:
                     if int(det_episode) != int(episode_number):

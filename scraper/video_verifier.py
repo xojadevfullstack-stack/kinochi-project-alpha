@@ -113,7 +113,7 @@ class VideoVerifier:
         client: Any,
         message: Any,
         num_frames: int = 3,
-        chunk_size_mb: int = 15,
+        chunk_size_mb: int = 20,
         return_metadata: bool = False
     ) -> Any:
         """Fast streaming download of partial video chunk from Telegram and keyframe extraction.
@@ -171,8 +171,8 @@ class VideoVerifier:
             if fps <= 0 or fps > 120:
                 fps = 24.0
 
-            # Seek across distinct timestamps past studio intros (65s, 85s, 45s, 30s, 20s...)
-            candidate_seconds = [65, 85, 45, 55, 35, 25, 40, 20, 15, 10, 5]
+            # Seek across distinct timestamps past studio/promo intros (95s, 75s, 65s, 85s...)
+            candidate_seconds = [95, 75, 65, 85, 55, 45, 35, 25, 40, 20, 15, 10, 5]
             seen_seconds = []
             for sec in candidate_seconds:
                 # Ensure spacing of at least 4 seconds between extracted frames
@@ -272,7 +272,7 @@ Our database expects this video to be:
 Analyze the provided video frame(s) and determine if this video MATCHES the expected content.
 IMPORTANT RULES:
 1. Note that '{expected_title}' may be an Uzbek or Russian translated title of an international movie/series/anime. If the visual frames match the movie/series corresponding to '{expected_title}', set "is_match": true.
-2. If the frames only show generic studio logos, distributor intros, website watermarks (e.g. Kinochilar, Asilmedia, Uzmovi), or generic opening credits where a DIFFERENT specific movie cannot be 100% proven, set "is_match": true and "detected_title": "".
+2. If the frames only show generic studio logos, distributor intros, website/app promotional interfaces or banners displaying multiple anime thumbnails (e.g. AniToob, Animeelar, Kinochilar, Asilmedia, Uzmovi), or generic opening credits where a DIFFERENT specific episode body cannot be 100% proven, set "is_match": true and "detected_title": "".
 3. Set "is_match": false ONLY if you can positively identify a DIFFERENT specific movie, series, or anime in the frames, OR if Expected Season/Episode is given and the frames clearly belong to a DIFFERENT episode/story-arc of the same series (set detected_season and detected_episode accordingly).
 Return STRICT JSON in this exact structure:
 {{
