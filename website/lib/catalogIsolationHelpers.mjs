@@ -73,6 +73,7 @@ export function isAnimeItem(item) {
 }
 
 export function isDoramaItem(item) {
+  if (isAnimeItem(item)) return false;
   return matchesSectionMetadata(item, {
     categoryIds: [40],
     pageIds: [5],

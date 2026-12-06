@@ -57,7 +57,10 @@ class SeriesRepository:
         
         if category_id:
             if category_id == 40:
-                stmt = stmt.filter(or_(SeriesModel.categories.any(id=40), SeriesModel.pages.any(id=5)))
+                stmt = stmt.filter(
+                    or_(SeriesModel.categories.any(id=40), SeriesModel.pages.any(id=5)),
+                    non_anime_condition(SeriesModel),
+                )
             elif category_id == 2:
                 stmt = stmt.filter(anime_condition(SeriesModel))
             elif category_id == 22:
@@ -69,7 +72,10 @@ class SeriesRepository:
                 stmt = stmt.filter(SeriesModel.categories.any(id=category_id))
         if page_id:
             if page_id == 5:
-                stmt = stmt.filter(or_(SeriesModel.pages.any(id=5), SeriesModel.categories.any(id=40)))
+                stmt = stmt.filter(
+                    or_(SeriesModel.pages.any(id=5), SeriesModel.categories.any(id=40)),
+                    non_anime_condition(SeriesModel),
+                )
             elif page_id == 1:
                 stmt = stmt.filter(anime_condition(SeriesModel))
             elif page_id == 8:

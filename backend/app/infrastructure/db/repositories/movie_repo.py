@@ -278,7 +278,10 @@ class MovieRepositoryImpl(IMovieRepository):
 
         if category_id:
             if category_id == 40:
-                query = query.filter(or_(MovieModel.categories.any(id=40), MovieModel.pages.any(id=5)))
+                query = query.filter(
+                    or_(MovieModel.categories.any(id=40), MovieModel.pages.any(id=5)),
+                    non_anime_condition(MovieModel),
+                )
             elif category_id == 2:
                 query = query.filter(anime_condition(MovieModel))
             elif category_id == 22:
@@ -305,7 +308,10 @@ class MovieRepositoryImpl(IMovieRepository):
 
         if page_id:
             if page_id == 5:
-                query = query.filter(or_(MovieModel.pages.any(id=5), MovieModel.categories.any(id=40)))
+                query = query.filter(
+                    or_(MovieModel.pages.any(id=5), MovieModel.categories.any(id=40)),
+                    non_anime_condition(MovieModel),
+                )
             elif page_id == 1:
                 query = query.filter(anime_condition(MovieModel))
             elif page_id == 8:

@@ -80,9 +80,11 @@ test("isDoramaItem and isCartoonItem classify items without leaking anime", () =
   const animeCartoon = { id: 1, is_series: true, categories: [{ id: 2, name: "Anime" }, { id: 22, name: "Animatsiya" }] };
   const cartoon = { id: 2, is_series: false, code: "m2", categories: [{ id: 22, name: "Animatsiya" }] };
   const dorama = { id: 3, is_series: true, categories: [{ id: 40, name: "Doramalar" }] };
+  const mixedAnimeDorama = { id: 4, is_series: true, categories: [{ id: 2, name: "Anime" }, { id: 40, name: "Doramalar" }] };
   assert.equal(isCartoonItem(animeCartoon), false);
   assert.equal(isCartoonItem(cartoon), true);
   assert.equal(isDoramaItem(dorama), true);
+  assert.equal(isDoramaItem(mixedAnimeDorama), false);
   assert.equal(isDoramaItem(cartoon), false);
 });
 

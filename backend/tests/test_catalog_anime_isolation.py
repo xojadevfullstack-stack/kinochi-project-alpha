@@ -256,5 +256,13 @@ async def test_series_exclude_anime_even_with_filters_and_missing_page(catalog_i
         r7 = client.get("/api/v1/series?category_id=22")
         assert r7.status_code == 200
         assert [s["id"] for s in r7.json()["items"]] == [205]
+
+        # 7. Doramas (category_id=40 and page_id=5) return only 204
+        r8 = client.get("/api/v1/series?category_id=40")
+        assert r8.status_code == 200
+        assert [s["id"] for s in r8.json()["items"]] == [204]
+        r9 = client.get("/api/v1/series?page_id=5")
+        assert r9.status_code == 200
+        assert [s["id"] for s in r9.json()["items"]] == [204]
     finally:
         app.dependency_overrides.pop(get_db_session, None)
