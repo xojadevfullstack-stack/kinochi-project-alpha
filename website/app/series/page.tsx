@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { fetchApi } from "@/lib/api";
 import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
@@ -6,6 +7,10 @@ import { CatalogItem } from "@/lib/api/catalog";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
+import {
+  buildCatalogListQuery,
+  getDedicatedTypeRedirectPath,
+} from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +29,11 @@ export default async function SeriesListPage({
 }: {
   searchParams: { category?: string; genre?: string; year?: string; search?: string; type?: string; page_id?: string; sort?: string }
 }) {
+  const typeRedirect = getDedicatedTypeRedirectPath("/series", searchParams.type, searchParams);
+  if (typeRedirect) {
+    redirect(typeRedirect);
+  }
+
   let seriesList: CatalogItem[] = [];
   let total = 0;
   let categories: Category[] = [];
@@ -31,36 +41,17 @@ export default async function SeriesListPage({
   const pageSize = 36;
   
   try {
-    let query = `/series?limit=${pageSize}`;
-    if (searchParams.page_id) {
-      query += `&page_id=${searchParams.page_id}`;
-    }
-    if (searchParams.type === "dorama") {
-      query += `&category_id=40`;
-    } else if (searchParams.type === "anime") {
-      query += `&category_id=2`;
-    } else if (searchParams.type === "cartoon" || searchParams.type === "animation") {
-      query += `&category_id=22`;
-    } else if (searchParams.category) {
-      query += `&category_id=${searchParams.category}`;
-    }
-
-    if (searchParams.genre) {
-      query += `&genre=${encodeURIComponent(searchParams.genre)}`;
-    } else if (searchParams.type === "anime") {
-      query += `&genre=anime`;
-    } else if (searchParams.type === "cartoon" || searchParams.type === "animation") {
-      query += `&genre=animatsiya`;
-    }
-    if (searchParams.year) {
-      query += `&year=${searchParams.year}`;
-    }
-    if (searchParams.search) {
-      query += `&search=${encodeURIComponent(searchParams.search)}`;
-    }
-    if (searchParams.sort) {
-      query += `&sort=${encodeURIComponent(searchParams.sort)}`;
-    }
+    const query = buildCatalogListQuery("/series", {
+      limit: pageSize,
+      pageId: searchParams.page_id,
+      categoryId: searchParams.category,
+      genre: searchParams.genre,
+      year: searchParams.year,
+      search: searchParams.search,
+      sort: searchParams.sort,
+      excludePaged: true,
+      excludeAnime: true,
+    });
 
     const [seriesData, categoriesData, pagesData] = await Promise.all([
       fetchApi(query).catch((e) => {
@@ -159,10 +150,13 @@ export default async function SeriesListPage({
             initialItems={seriesList}
             total={total}
             type="series"
+            categoryId={selectedCategory}
             genre={selectedGenre}
             year={selectedYear}
             search={searchParams.search}
             sort={searchParams.sort}
+            excludePaged={true}
+            excludeAnime={true}
             pageSize={pageSize}
             emptyMessage="Ushbu mezon bo'yicha hozircha seriallar topilmadi."
           />

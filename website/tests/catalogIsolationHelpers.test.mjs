@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildCatalogListQuery,
+  getDedicatedTypeRedirectPath,
+  isAnimeItem,
+  isDedicatedPagedItem,
+  sortCombinedCatalogItems,
+} from "../lib/catalogIsolationHelpers.mjs";
+
+test("isAnimeItem detects anime via category, page, genres, or page_slug", () => {
+  assert.equal(isAnimeItem({ id: 1, categories: [{ id: 2, name: "Anime" }] }), true);
+  assert.equal(isAnimeItem({ id: 2, pages: [{ id: 1, slug: "anime" }] }), true);
+  assert.equal(isAnimeItem({ id: 3, genres: "Anime, Jangari" }), true);
+  assert.equal(isAnimeItem({ id: 4, page_slug: "anime" }), true);
+  assert.equal(isAnimeItem({ id: 5, categories: [{ id: 1, name: "Jangari" }], genres: "Fantastika" }), false);
+});
+
+test("isDedicatedPagedItem flags anime, cartoons, doramas, and paged items", () => {
+  assert.equal(isDedicatedPagedItem({ id: 10, categories: [{ id: 22, name: "Animatsiya" }] }), true);
+  assert.equal(isDedicatedPagedItem({ id: 11, categories: [{ id: 40, name: "Doramalar" }] }), true);
+  assert.equal(isDedicatedPagedItem({ id: 12, pages: [{ id: 5, slug: "Dorama" }] }), true);
+  assert.equal(isDedicatedPagedItem({ id: 13, categories: [{ id: 1, name: "Jangari" }] }), false);
+});
+
+test("getDedicatedTypeRedirectPath routes cross-type filter selections out of /movies and /series", () => {
+  assert.equal(
+    getDedicatedTypeRedirectPath("/movies", "anime", { year: "2024", genre: "anime" }),
+    "/anime?year=2024"
+  );
+  assert.equal(
+    getDedicatedTypeRedirectPath("/series", "anime", { sort: "rating" }),
+    "/anime?sort=rating"
+  );
+  assert.equal(
+    getDedicatedTypeRedirectPath("/anime", "movie", { genre: "anime", year: "2023" }),
+    "/movies?year=2023"
+  );
+  // On /catalog, filtering by type stays on /catalog
+  assert.equal(getDedicatedTypeRedirectPath("/catalog", "anime", {}), null);
+  // Same type on its own page does not redirect
+  assert.equal(getDedicatedTypeRedirectPath("/movies", "movie", {}), null);
+});
+
+test("buildCatalogListQuery preserves exclude_paged, exclude_anime, category_id, and page_id", () => {
+  const qMovies = buildCatalogListQuery("/movies", {
+    skip: 36,
+    limit: 36,
+    genre: "action",
+    excludePaged: true,
+    excludeAnime: true,
+  });
+  assert.equal(qMovies, "/movies?skip=36&limit=36&genre=action&exclude_paged=true&exclude_anime=true");
+
+  const qAnime = buildCatalogListQuery("/series", {
+    skip: 36,
+    limit: 36,
+    categoryId: "2",
+    sort: "rating",
+  });
+  assert.equal(qAnime, "/series?skip=36&limit=36&category_id=2&sort=rating");
+});
+
+test("sortCombinedCatalogItems orders rating descending then release_year", () => {
+  const sorted = sortCombinedCatalogItems(
+    [
+      { id: 1, imdb_rating: 7.2, release_year: 2024 },
+      { id: 2, imdb_rating: 8.9, release_year: 2020 },
+      { id: 3, imdb_rating: 8.9, release_year: 2023 },
+    ],
+    "rating"
+  );
+  assert.deepEqual(sorted.map((x) => x.id), [3, 2, 1]);
+});

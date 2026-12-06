@@ -181,14 +181,14 @@ async def handle_catalog_all_movies(callback: CallbackQuery):
 
         limit = 10
         skip = (page - 1) * limit
-        movies_data = await api_client.get_movies(skip=skip, limit=limit)
+        movies_data = await api_client.get_movies(skip=skip, limit=limit, exclude_paged=True, exclude_anime=True)
         items = movies_data.get("items", [])
         total = movies_data.get("total", 0)
 
         if not items and page > 1:
             page = 1
             skip = 0
-            movies_data = await api_client.get_movies(skip=skip, limit=limit)
+            movies_data = await api_client.get_movies(skip=skip, limit=limit, exclude_paged=True, exclude_anime=True)
             items = movies_data.get("items", [])
             total = movies_data.get("total", 0)
 
@@ -236,14 +236,14 @@ async def handle_catalog_all_series(callback: CallbackQuery):
 
         limit = 10
         skip = (page - 1) * limit
-        series_data = await api_client.get_series(skip=skip, limit=limit)
+        series_data = await api_client.get_series(skip=skip, limit=limit, exclude_paged=True, exclude_anime=True)
         items = series_data.get("items", [])
         total = series_data.get("total", 0)
 
         if not items and page > 1:
             page = 1
             skip = 0
-            series_data = await api_client.get_series(skip=skip, limit=limit)
+            series_data = await api_client.get_series(skip=skip, limit=limit, exclude_paged=True, exclude_anime=True)
             items = series_data.get("items", [])
             total = series_data.get("total", 0)
 

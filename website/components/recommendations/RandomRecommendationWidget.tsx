@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import ShareButton from "@/components/ShareButton";
 import { isAdultContent } from "@/lib/adult";
+import { isAnimeItem } from "@/lib/catalogIsolationHelpers.mjs";
 import AdultPoster from "@/components/AdultPoster";
 import { useAuth } from "@/lib/auth/AuthProvider";
 
@@ -87,9 +88,9 @@ export default function RandomRecommendationWidget({ movies = [], series = [], p
     if (selectedCategory === "all") {
       list = [...formattedMovies, ...formattedSeries];
     } else if (selectedCategory === "movies") {
-      list = formattedMovies;
+      list = formattedMovies.filter((m) => !isAnimeItem(m));
     } else if (selectedCategory === "series") {
-      list = formattedSeries;
+      list = formattedSeries.filter((s) => !isAnimeItem(s));
     } else if (selectedCategory.startsWith("page_")) {
       const pageId = Number(selectedCategory.replace("page_", ""));
       const targetPage = pages.find(p => p.id === pageId);

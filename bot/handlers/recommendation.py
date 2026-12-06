@@ -75,10 +75,10 @@ async def handle_get_recommendation(callback: CallbackQuery):
 
         try:
             if cat_type == "movie":
-                data = await api_client.get_movies(skip=skip, limit=1)
+                data = await api_client.get_movies(skip=skip, limit=1, exclude_paged=True, exclude_anime=True)
                 items = data.get("items", [])
                 if not items and skip > 0:
-                    data = await api_client.get_movies(skip=0, limit=1)
+                    data = await api_client.get_movies(skip=0, limit=1, exclude_paged=True, exclude_anime=True)
                     items = data.get("items", [])
                     skip = 0
                 if items:
@@ -86,10 +86,10 @@ async def handle_get_recommendation(callback: CallbackQuery):
                     item_type = "movie"
 
             elif cat_type == "series":
-                data = await api_client.get_series(skip=skip, limit=1)
+                data = await api_client.get_series(skip=skip, limit=1, exclude_paged=True, exclude_anime=True)
                 items = data.get("items", [])
                 if not items and skip > 0:
-                    data = await api_client.get_series(skip=0, limit=1)
+                    data = await api_client.get_series(skip=0, limit=1, exclude_paged=True, exclude_anime=True)
                     items = data.get("items", [])
                     skip = 0
                 if items:

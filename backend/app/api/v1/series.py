@@ -132,6 +132,7 @@ async def list_series(
     category_id: int | None = None,
     page_id: int | None = None,
     exclude_paged: bool = False,
+    exclude_anime: bool = False,
     include_adult: bool = Query(True, description="Include 18+ content"),
     publish_status: str | None = Depends(resolve_publish_status),
     search: str | None = Query(None, description="Qidiruv"),
@@ -142,11 +143,12 @@ async def list_series(
 ):
     """List series (Public: published)."""
     target_status = publish_status
-    cache_key = f"cache:series:list:{skip}:{limit}:{category_id}:{page_id}:{exclude_paged}:{include_adult}:{target_status}:{search}:{year}:{genre}:{sort}"
+    cache_key = f"cache:series:list:{skip}:{limit}:{category_id}:{page_id}:{exclude_paged}:{exclude_anime}:{include_adult}:{target_status}:{search}:{year}:{genre}:{sort}"
     cached = await get_cache(cache_key)
     if cached:
         return cached
 
+    extra_kwargs = {"exclude_anime": True} if exclude_anime else {}
     items, total = await service.get_all_series(
         skip=skip,
         limit=limit,
@@ -159,6 +161,7 @@ async def list_series(
         genre=genre,
         sort=sort,
         include_adult=include_adult,
+        **extra_kwargs,
     )
     
     # Calculate pages

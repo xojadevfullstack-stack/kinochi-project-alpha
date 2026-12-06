@@ -149,6 +149,8 @@ class MovieService:
         for k in ("genre", "year", "search", "sort"):
             if k in kwargs and kwargs[k] is not None:
                 call_kwargs[k] = kwargs[k]
+        if kwargs.get("exclude_anime"):
+            call_kwargs["exclude_anime"] = True
         return await self.movie_repo.list_movies(**call_kwargs)
 
     async def update_movie(

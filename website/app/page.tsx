@@ -126,8 +126,8 @@ export default async function Home() {
 
   try {
     const [moviesRes, seriesRes, pagesRes, globalMoviesRes, globalSeriesRes, collectionsRes] = await Promise.all([
-      fetchApi("/movies?limit=20&exclude_paged=true"),
-      fetchApi("/series?limit=20&exclude_paged=true"),
+      fetchApi("/movies?limit=20&exclude_paged=true&exclude_anime=true"),
+      fetchApi("/series?limit=20&exclude_paged=true&exclude_anime=true"),
       fetchApi("/pages"),
       fetchApi("/movies?limit=10"),
       fetchApi("/series?limit=10"),

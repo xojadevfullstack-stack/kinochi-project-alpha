@@ -4,7 +4,99 @@ from typing import Any
 from sqlalchemy import Select, and_, func, or_
 from app.infrastructure.db.models.category import CategoryModel
 from app.infrastructure.db.models.movie import MovieModel
+from app.infrastructure.db.models.page import PageModel
 from app.infrastructure.db.models.series import SeriesModel, SeasonModel, EpisodeModel
+
+
+UZ_GENRE_ALIASES: dict[str, tuple[str, ...]] = {
+    "action": ("Jangari",),
+    "comedy": ("Komediya",),
+    "drama": ("Drama",),
+    "horror": ("Qo'rqinchli", "Dahshatli"),
+    "sci-fi": ("Fantastika", "Ilmiy fantastika", "Science Fiction"),
+    "scifi": ("Fantastika", "Ilmiy fantastika", "Science Fiction"),
+    "fantasy": ("Fentezi", "Fantastika"),
+    "animation": ("Animatsiya", "Multfilm"),
+    "anime": ("Anime",),
+    "adventure": ("Sarguzasht",),
+    "thriller": ("Triller",),
+    "crime": ("Jinoyat", "Kriminal"),
+    "documentary": ("Hujjatli",),
+    "romance": ("Melodrama", "Romantika"),
+    "family": ("Oilaviy",),
+    "mystery": ("Detektiv", "Sirli"),
+    "detective": ("Detektiv", "Sirli"),
+    "history": ("Tarixiy",),
+    "war": ("Harbiy", "Urush"),
+    "military": ("Harbiy", "Urush"),
+    "music": ("Musiqa", "Musiqiy"),
+    "western": ("Vestern",),
+}
+
+
+def build_genre_conditions(model: Any, genre: str) -> list[Any]:
+    """Build genre SQL filters matching category name/slug and model.genres for UI genre IDs."""
+    clean_g = (genre or "").strip()
+    if not clean_g:
+        return []
+    terms = [clean_g]
+    for alias in UZ_GENRE_ALIASES.get(clean_g.lower(), ()):
+        if alias not in terms:
+            terms.append(alias)
+    conds: list[Any] = []
+    has_genres_col = hasattr(model, "genres")
+    for term in terms:
+        pat = f"%{term}%"
+        conds.extend(
+            [
+                model.categories.any(CategoryModel.name.ilike(pat)),
+                model.categories.any(CategoryModel.slug.ilike(pat)),
+            ]
+        )
+        if has_genres_col:
+            conds.append(model.genres.ilike(pat))
+    return conds
+
+
+def anime_condition(model: Any):
+    """Condition matching anime items by page (id=1), category (id=2), genre, or title."""
+    clauses = [
+        model.pages.any(or_(PageModel.id == 1, func.lower(PageModel.slug).contains("anime"))),
+        model.categories.any(
+            or_(
+                CategoryModel.id == 2,
+                func.lower(CategoryModel.name).contains("anime"),
+                func.lower(CategoryModel.slug).contains("anime"),
+            )
+        ),
+        model.title.ilike("%anime%"),
+    ]
+    if hasattr(model, "genres"):
+        clauses.append(and_(model.genres.isnot(None), model.genres.ilike("%anime%")))
+    return or_(*clauses)
+
+
+def non_anime_condition(model: Any):
+    """Condition excluding anime items cleanly with NULL-safe text checks."""
+    clauses = [
+        ~model.pages.any(or_(PageModel.id == 1, func.lower(PageModel.slug).contains("anime"))),
+        ~model.categories.any(
+            or_(
+                CategoryModel.id == 2,
+                func.lower(CategoryModel.name).contains("anime"),
+                func.lower(CategoryModel.slug).contains("anime"),
+            )
+        ),
+        or_(model.title.is_(None), ~model.title.ilike("%anime%")),
+    ]
+    if hasattr(model, "genres"):
+        clauses.append(or_(model.genres.is_(None), ~model.genres.ilike("%anime%")))
+    return and_(*clauses)
+
+
+def exclude_anime_media(stmt: Select[Any], model: Any) -> Select[Any]:
+    """Exclude anime items from SQL statements for movies and series."""
+    return stmt.where(non_anime_condition(model))
 
 
 ADULT_KEYWORDS = ("18+", "18-plus", "kattalar", "adult", "erotika", "erotik", "ecchi", "hentai")

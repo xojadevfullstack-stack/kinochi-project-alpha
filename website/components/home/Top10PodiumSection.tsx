@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AdultPoster from "@/components/AdultPoster";
 import { isAdultContent } from "@/lib/adult";
+import { isAnimeItem } from "@/lib/catalogIsolationHelpers.mjs";
 
 interface Top10PodiumItem {
   id: number;
@@ -15,6 +16,10 @@ interface Top10PodiumItem {
   tmdb_rating?: number | null;
   views_count?: number | null;
   is_18_plus?: boolean;
+  genres?: string | null;
+  page_slug?: string;
+  categories?: { id?: number; name?: string; slug?: string }[];
+  pages?: { id?: number; slug?: string }[];
 }
 
 export default function Top10PodiumSection({ items }: { items: Top10PodiumItem[] }) {
@@ -25,8 +30,8 @@ export default function Top10PodiumSection({ items }: { items: Top10PodiumItem[]
     if (!Array.isArray(items) || items.length === 0) return [];
     const filtered = items.filter((item) => {
       const isSeries = !!item.is_series || !item.code;
-      if (filterType === "movie") return !isSeries;
-      if (filterType === "series") return isSeries;
+      if (filterType === "movie") return !isSeries && !isAnimeItem(item);
+      if (filterType === "series") return isSeries && !isAnimeItem(item);
       return true;
     });
     const sorted = [...filtered].sort((a, b) => {

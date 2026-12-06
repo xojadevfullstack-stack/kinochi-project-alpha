@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { fetchApi } from "@/lib/api";
 import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
@@ -7,6 +8,11 @@ import BackButton from "@/components/BackButton";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
+import {
+  buildCatalogListQuery,
+  getDedicatedTypeRedirectPath,
+  sortCombinedCatalogItems,
+} from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -18,29 +24,38 @@ export const metadata: Metadata = {
 export default async function AnimeListPage({
   searchParams
 }: {
-  searchParams: { genre?: string; year?: string; search?: string; sort?: string }
+  searchParams: { genre?: string; year?: string; search?: string; sort?: string; type?: string }
 }) {
+  const typeRedirect = getDedicatedTypeRedirectPath("/anime", searchParams.type, searchParams);
+  if (typeRedirect) {
+    redirect(typeRedirect);
+  }
+
   let animes: CatalogItem[] = [];
   let total = 0;
   let categories: any[] = [];
   const pageSize = 36;
 
   try {
-    const genreParam = searchParams.genre ? `&genre=${encodeURIComponent(searchParams.genre)}` : "";
-    const yearParam = searchParams.year ? `&year=${searchParams.year}` : "";
-    const searchParam = searchParams.search ? `&search=${encodeURIComponent(searchParams.search)}` : "";
-    const sortParam = searchParams.sort ? `&sort=${encodeURIComponent(searchParams.sort)}` : "";
+    const common = {
+      limit: pageSize,
+      categoryId: 2,
+      genre: searchParams.genre,
+      year: searchParams.year,
+      search: searchParams.search,
+      sort: searchParams.sort,
+    };
 
     const [seriesData, moviesData, categoriesData] = await Promise.all([
-      fetchApi(`/series?limit=${pageSize}&category_id=2${genreParam}${yearParam}${searchParam}${sortParam}`).catch(() => ({ items: [], total: 0 })),
-      fetchApi(`/movies?limit=12&category_id=2${genreParam}${yearParam}${searchParam}${sortParam}`).catch(() => ({ items: [], total: 0 })),
+      fetchApi(buildCatalogListQuery("/series", common)).catch(() => ({ items: [], total: 0 })),
+      fetchApi(buildCatalogListQuery("/movies", common)).catch(() => ({ items: [], total: 0 })),
       fetchApi("/categories").catch(() => []),
     ]);
 
     const sItems = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
     const mItems = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
 
-    animes = [...sItems, ...mItems];
+    animes = sortCombinedCatalogItems([...sItems, ...mItems], searchParams.sort);
     total = (seriesData?.total || 0) + (moviesData?.total || 0);
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
   } catch (err) {
@@ -113,12 +128,16 @@ export default async function AnimeListPage({
           </div>
 
           <CatalogGrid
+            key={`anime-${selectedGenre || 'all'}-${selectedYear || 'all'}-${searchParams.search || ''}-${searchParams.sort || 'all'}`}
             initialItems={animes}
             total={total}
+            type="all"
+            categoryId="2"
             genre={selectedGenre}
             year={selectedYear}
             search={searchParams.search}
             sort={searchParams.sort}
+            pageSize={pageSize}
             emptyMessage="Ushbu mezon bo'yicha hozircha animelar topilmadi."
           />
         </div>

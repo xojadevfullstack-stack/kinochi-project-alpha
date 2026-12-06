@@ -50,7 +50,10 @@ export default async function CategoryPage({
   const pageSize = 36;
   
   try {
-    let query = `/movies?limit=${pageSize}&category_id=${params.id}`;
+    let query = `/movies?limit=${pageSize}&category_id=${params.id}`;
+    if (params.id !== "2") {
+      query += "&exclude_anime=true";
+    }
     if (searchParams.genre) {
       query += `&genre=${encodeURIComponent(searchParams.genre)}`;
     }
@@ -124,7 +127,8 @@ export default async function CategoryPage({
           categoryId={params.id}
           genre={searchParams.genre}
           year={searchParams.year}
-          sort={searchParams.sort}
+          sort={searchParams.sort}
+          excludeAnime={params.id !== "2"}
           pageSize={pageSize}
           emptyMessage="Ushbu kategoriyada hozircha kinolar mavjud emas."
         />

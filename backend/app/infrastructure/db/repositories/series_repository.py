@@ -8,9 +8,13 @@ from app.infrastructure.db.models.series import SeriesModel, SeasonModel, Episod
 from app.infrastructure.db.models.category import CategoryModel
 from app.infrastructure.db.models.translation import EpisodeTranslationModel
 from app.infrastructure.db.query_filters import (
+    anime_condition,
+    build_genre_conditions,
     build_multilingual_title_conditions,
     exclude_adult_media,
+    exclude_anime_media,
     non_adult_condition,
+    non_anime_condition,
     published_only,
 )
 from app.domain.series.entities import SeriesCreate, SeriesUpdate, SeasonCreate, SeasonUpdate, EpisodeCreate, EpisodeUpdate
@@ -35,6 +39,7 @@ class SeriesRepository:
         genre: str | None = None,
         sort: str | None = None,
         include_adult: bool = True,
+        exclude_anime: bool = False,
         **kwargs
     ) -> Tuple[List[SeriesModel], int]:
         stmt = select(SeriesModel).options(
@@ -54,29 +59,35 @@ class SeriesRepository:
             if category_id == 40:
                 stmt = stmt.filter(or_(SeriesModel.categories.any(id=40), SeriesModel.pages.any(id=5)))
             elif category_id == 2:
-                stmt = stmt.filter(or_(SeriesModel.categories.any(id=2), SeriesModel.pages.any(id=1)))
+                stmt = stmt.filter(anime_condition(SeriesModel))
             elif category_id == 22:
-                stmt = stmt.filter(or_(SeriesModel.categories.any(id=22), SeriesModel.pages.any(id=8)), ~SeriesModel.categories.any(id=2), ~SeriesModel.pages.any(id=1))
+                stmt = stmt.filter(
+                    or_(SeriesModel.categories.any(id=22), SeriesModel.pages.any(id=8)),
+                    non_anime_condition(SeriesModel),
+                )
             else:
                 stmt = stmt.filter(SeriesModel.categories.any(id=category_id))
         if page_id:
             if page_id == 5:
                 stmt = stmt.filter(or_(SeriesModel.pages.any(id=5), SeriesModel.categories.any(id=40)))
             elif page_id == 1:
-                stmt = stmt.filter(or_(SeriesModel.pages.any(id=1), SeriesModel.categories.any(id=2)))
+                stmt = stmt.filter(anime_condition(SeriesModel))
             elif page_id == 8:
-                stmt = stmt.filter(or_(SeriesModel.pages.any(id=8), SeriesModel.categories.any(id=22)), ~SeriesModel.categories.any(id=2), ~SeriesModel.pages.any(id=1))
+                stmt = stmt.filter(
+                    or_(SeriesModel.pages.any(id=8), SeriesModel.categories.any(id=22)),
+                    non_anime_condition(SeriesModel),
+                )
             else:
                 stmt = stmt.filter(SeriesModel.pages.any(id=page_id))
         elif exclude_paged:
-            filters = [~SeriesModel.pages.any()]
-            if not category_id and not search and not genre:
-                filters.extend([
-                    ~SeriesModel.categories.any(CategoryModel.id == 2),
-                    ~SeriesModel.categories.any(CategoryModel.name.ilike("%anime%")),
-                    ~SeriesModel.title.ilike("%anime%")
-                ])
-            stmt = stmt.filter(*filters)
+            stmt = stmt.filter(
+                ~SeriesModel.pages.any(),
+                ~SeriesModel.categories.any(CategoryModel.id.in_([2, 22, 40])),
+                non_anime_condition(SeriesModel),
+            )
+
+        if exclude_anime:
+            stmt = exclude_anime_media(stmt, SeriesModel)
 
         if search:
             clean_s = search.strip()
@@ -96,12 +107,9 @@ class SeriesRepository:
             stmt = stmt.filter(SeriesModel.release_year == year)
 
         if genre:
-            stmt = stmt.filter(
-                or_(
-                    SeriesModel.categories.any(CategoryModel.slug.ilike(f"%{genre}%")),
-                    SeriesModel.categories.any(CategoryModel.name.ilike(f"%{genre}%")),
-                )
-            )
+            genre_conds = build_genre_conditions(SeriesModel, genre)
+            if genre_conds:
+                stmt = stmt.filter(or_(*genre_conds))
 
         total_stmt = select(func.count()).select_from(stmt.subquery())
         total = await self.session.scalar(total_stmt)

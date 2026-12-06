@@ -1,12 +1,15 @@
 import { Suspense } from "react";
 import { fetchApi } from "@/lib/api";
 import { Metadata } from "next";
-import Link from "next/link";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
+import {
+  buildCatalogListQuery,
+  sortCombinedCatalogItems,
+} from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -99,39 +102,22 @@ export default async function FullCatalogPage({
   if (searchParams.sort) paramParts.push(`sort=${encodeURIComponent(searchParams.sort)}`);
   const commonParams = paramParts.length > 0 ? `&${paramParts.join("&")}` : "";
 
-  const sortCatalogItems = (items: CatalogItem[]): CatalogItem[] => {
-    const sort = searchParams.sort;
-    if (sort === "rating" || sort === "imdb") {
-      return [...items].sort((a, b) => {
-        const rA = Number(a.imdb_rating ?? 0);
-        const rB = Number(b.imdb_rating ?? 0);
-        if (rB !== rA) return rB - rA;
-        const yA = Number(a.release_year ?? 0);
-        const yB = Number(b.release_year ?? 0);
-        if (yB !== yA) return yB - yA;
-        return Number(b.id || 0) - Number(a.id || 0);
-      });
-    } else if (sort === "latest") {
-      return [...items].sort((a, b) => {
-        const tA = new Date(a.updated_at || a.created_at || 0).getTime();
-        const tB = new Date(b.updated_at || b.created_at || 0).getTime();
-        if (tB !== tA) return tB - tA;
-        return Number(b.id || 0) - Number(a.id || 0);
-      });
-    } else {
-      return [...items].sort((a, b) => {
-        const tA = new Date(a.updated_at || a.created_at || 0).getTime();
-        const tB = new Date(b.updated_at || b.created_at || 0).getTime();
-        if (tB !== tA) return tB - tA;
-        return Number(b.id || 0) - Number(a.id || 0);
-      });
-    }
-  };
-
   try {
     if (isMovie) {
       const [moviesData, categoriesData] = await Promise.all([
-        fetchApi(`/movies?limit=${pageSize}${commonParams}`).catch(() => ({ items: [], total: 0 })),
+        fetchApi(
+          buildCatalogListQuery("/movies", {
+            limit: pageSize,
+            categoryId: searchParams.category,
+            pageId: searchParams.page_id,
+            genre: searchParams.genre,
+            year: searchParams.year,
+            search: searchParams.search,
+            sort: searchParams.sort,
+            excludePaged: true,
+            excludeAnime: true,
+          })
+        ).catch(() => ({ items: [], total: 0 })),
         fetchApi("/categories").catch(() => []),
       ]);
       movies = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
@@ -139,7 +125,19 @@ export default async function FullCatalogPage({
       categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
     } else if (isSeries) {
       const [seriesData, categoriesData] = await Promise.all([
-        fetchApi(`/series?limit=${pageSize}${commonParams}`).catch(() => ({ items: [], total: 0 })),
+        fetchApi(
+          buildCatalogListQuery("/series", {
+            limit: pageSize,
+            categoryId: searchParams.category,
+            pageId: searchParams.page_id,
+            genre: searchParams.genre,
+            year: searchParams.year,
+            search: searchParams.search,
+            sort: searchParams.sort,
+            excludePaged: true,
+            excludeAnime: true,
+          })
+        ).catch(() => ({ items: [], total: 0 })),
         fetchApi("/categories").catch(() => []),
       ]);
       movies = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
@@ -153,7 +151,7 @@ export default async function FullCatalogPage({
       ]);
       const seriesItems = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
       const movieItems = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
-      movies = sortCatalogItems([...seriesItems, ...movieItems]);
+      movies = sortCombinedCatalogItems([...seriesItems, ...movieItems], searchParams.sort);
       total = (seriesData?.total || 0) + (moviesData?.total || 0);
       categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
     } else if (isCartoon) {
@@ -164,7 +162,7 @@ export default async function FullCatalogPage({
       ]);
       const movieItems = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
       const seriesItems = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
-      movies = sortCatalogItems([...movieItems, ...seriesItems]);
+      movies = sortCombinedCatalogItems([...movieItems, ...seriesItems], searchParams.sort);
       total = (moviesData?.total || 0) + (seriesData?.total || 0);
       categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
     } else if (isDorama) {
@@ -175,7 +173,7 @@ export default async function FullCatalogPage({
       ]);
       const seriesItems = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
       const movieItems = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
-      movies = sortCatalogItems([...seriesItems, ...movieItems]);
+      movies = sortCombinedCatalogItems([...seriesItems, ...movieItems], searchParams.sort);
       total = (seriesData?.total || 0) + (moviesData?.total || 0);
       categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
     } else {
@@ -188,7 +186,7 @@ export default async function FullCatalogPage({
 
       const movieItems = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
       const seriesItems = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
-      movies = sortCatalogItems([...movieItems, ...seriesItems]);
+      movies = sortCombinedCatalogItems([...movieItems, ...seriesItems], searchParams.sort);
       total = (moviesData?.total || 0) + (seriesData?.total || 0);
       categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
     }
@@ -295,11 +293,16 @@ export default async function FullCatalogPage({
             initialItems={movies}
             total={total}
             type={isSeries ? "series" : isMovie ? "movies" : "all"}
-            categoryId={selectedCategory}
+            categoryId={
+              selectedCategory ||
+              (isAnime ? "2" : isCartoon ? "22" : isDorama ? "40" : undefined)
+            }
             genre={selectedGenre}
             year={selectedYear}
             search={searchParams.search}
             sort={searchParams.sort}
+            excludePaged={isMovie || isSeries}
+            excludeAnime={isMovie || isSeries}
             emptyMessage="Ushbu mezon bo'yicha hozircha kontent topilmadi."
           />
         </div>

@@ -6,6 +6,10 @@ import { CatalogItem } from "@/lib/api/catalog";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
+import {
+  buildCatalogListQuery,
+  sortCombinedCatalogItems,
+} from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -37,45 +41,74 @@ export default async function PremieresPage({
   let categories: Category[] = [];
   const pageSize = 36;
 
+  const selectedType = searchParams.type;
+  const isMovieType = selectedType === "movie" || selectedType === "movies";
+  const isSeriesType = selectedType === "series";
+  const isAnimeType = selectedType === "anime";
+  const isDoramaType = selectedType === "dorama" || selectedType === "doramas";
+  const isCartoonType =
+    selectedType === "cartoon" || selectedType === "cartoons" || selectedType === "animation";
+  const forcedCatId = isAnimeType
+    ? "2"
+    : isCartoonType
+    ? "22"
+    : isDoramaType
+    ? "40"
+    : searchParams.category;
+  const isCombinedType = isAnimeType || isDoramaType || isCartoonType;
+
   try {
-    const isSeriesSearch = searchParams.type === "series";
-    const endpoint = isSeriesSearch ? "/series" : "/movies";
-    let query = `${endpoint}?limit=${pageSize}`;
+    if (isCombinedType) {
+      const common = {
+        limit: pageSize,
+        categoryId: forcedCatId,
+        genre: searchParams.genre,
+        year: searchParams.year,
+        search: searchParams.search,
+        sort: searchParams.sort,
+      };
+      const [moviesData, seriesData, categoriesData] = await Promise.all([
+        fetchApi(buildCatalogListQuery("/movies", common)).catch(() => ({ items: [], total: 0 })),
+        fetchApi(buildCatalogListQuery("/series", common)).catch(() => ({ items: [], total: 0 })),
+        fetchApi("/categories").catch(() => []),
+      ]);
+      const mList = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
+      const sList = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
+      items = sortCombinedCatalogItems([...mList, ...sList], searchParams.sort);
+      total = (moviesData?.total ?? 0) + (seriesData?.total ?? 0);
+      categories = Array.isArray(categoriesData) ? categoriesData : categoriesData?.items || [];
+    } else {
+      const endpoint = isSeriesType ? "/series" : "/movies";
+      const query = buildCatalogListQuery(endpoint, {
+        limit: pageSize,
+        categoryId: forcedCatId,
+        genre: searchParams.genre,
+        year: searchParams.year,
+        search: searchParams.search,
+        sort: searchParams.sort,
+        excludePaged: isMovieType || isSeriesType,
+        excludeAnime: isMovieType || isSeriesType,
+      });
 
-    if (searchParams.category) {
-      query += `&category_id=${searchParams.category}`;
-    }
-    if (searchParams.genre) {
-      query += `&genre=${encodeURIComponent(searchParams.genre)}`;
-    }
-    if (searchParams.year) {
-      query += `&year=${searchParams.year}`;
-    }
-    if (searchParams.search) {
-      query += `&search=${encodeURIComponent(searchParams.search)}`;
-    }
-    if (searchParams.sort) {
-      query += `&sort=${encodeURIComponent(searchParams.sort)}`;
-    }
+      const [contentData, categoriesData] = await Promise.all([
+        fetchApi(query).catch((e) => {
+          console.error("fetch premieres failed:", e);
+          return { items: [], total: 0 };
+        }),
+        fetchApi("/categories").catch((e) => {
+          console.error("fetch categories failed:", e);
+          return [];
+        }),
+      ]);
 
-    const [contentData, categoriesData] = await Promise.all([
-      fetchApi(query).catch((e) => {
-        console.error("fetch premieres failed:", e);
-        return { items: [], total: 0 };
-      }),
-      fetchApi("/categories").catch((e) => {
-        console.error("fetch categories failed:", e);
-        return [];
-      }),
-    ]);
-
-    const rawItems = contentData?.items || [];
-    items = rawItems.map((m: any) => ({
-      ...m,
-      is_series: isSeriesSearch || !!m.is_series,
-    }));
-    total = contentData?.total ?? items.length;
-    categories = Array.isArray(categoriesData) ? categoriesData : categoriesData?.items || [];
+      const rawItems = contentData?.items || [];
+      items = rawItems.map((m: any) => ({
+        ...m,
+        is_series: isSeriesType || !!m.is_series,
+      }));
+      total = contentData?.total ?? items.length;
+      categories = Array.isArray(categoriesData) ? categoriesData : categoriesData?.items || [];
+    }
   } catch (error) {
     console.error("Failed to load premieres:", error);
   }
@@ -83,7 +116,6 @@ export default async function PremieresPage({
   const selectedYear = searchParams.year;
   const selectedCategory = searchParams.category;
   const selectedGenre = searchParams.genre;
-  const selectedType = searchParams.type;
 
   const activeCategoryName = categories.find((c) => String(c.id) === String(selectedCategory))?.name;
   const activeTypeName = DEFAULT_MEDIA_TYPES.find((t) => t.id === selectedType)?.name;
@@ -155,12 +187,14 @@ export default async function PremieresPage({
           <CatalogGrid
             initialItems={items}
             total={total}
-            type="movies"
+            type={isCombinedType ? "all" : isSeriesType ? "series" : "movies"}
             year={selectedYear}
             genre={selectedGenre}
-            categoryId={selectedCategory}
+            categoryId={forcedCatId}
             search={searchParams.search}
             sort={searchParams.sort}
+            excludePaged={isMovieType || isSeriesType}
+            excludeAnime={isMovieType || isSeriesType}
             emptyMessage="Premyeralar hozircha mavjud emas"
           />
         </div>

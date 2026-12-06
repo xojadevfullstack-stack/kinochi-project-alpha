@@ -205,11 +205,22 @@ class APIClient:
             logger.error(f"Error verifying subscription for channel {channel_id}: {e}")
             return False
 
-    async def get_movies(self, skip: int = 0, limit: int = 10, page_id: Optional[int] = None) -> Dict[str, Any]:
+    async def get_movies(
+        self,
+        skip: int = 0,
+        limit: int = 10,
+        page_id: Optional[int] = None,
+        exclude_paged: bool = False,
+        exclude_anime: bool = False,
+    ) -> Dict[str, Any]:
         try:
-            params = {"skip": skip, "limit": limit}
+            params: Dict[str, Any] = {"skip": skip, "limit": limit}
             if page_id:
                 params["page_id"] = page_id
+            if exclude_paged:
+                params["exclude_paged"] = "true"
+            if exclude_anime:
+                params["exclude_anime"] = "true"
             response = await self.client.get("/movies", params=params)
             response.raise_for_status()
             return response.json()
@@ -217,11 +228,22 @@ class APIClient:
             logger.error(f"Error fetching movies: {e}")
             return {"items": [], "total": 0}
 
-    async def get_series(self, skip: int = 0, limit: int = 10, page_id: Optional[int] = None) -> Dict[str, Any]:
+    async def get_series(
+        self,
+        skip: int = 0,
+        limit: int = 10,
+        page_id: Optional[int] = None,
+        exclude_paged: bool = False,
+        exclude_anime: bool = False,
+    ) -> Dict[str, Any]:
         try:
-            params = {"skip": skip, "limit": limit}
+            params: Dict[str, Any] = {"skip": skip, "limit": limit}
             if page_id:
                 params["page_id"] = page_id
+            if exclude_paged:
+                params["exclude_paged"] = "true"
+            if exclude_anime:
+                params["exclude_anime"] = "true"
             response = await self.client.get("/series", params=params)
             response.raise_for_status()
             return response.json()

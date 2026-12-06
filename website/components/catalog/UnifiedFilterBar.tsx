@@ -10,6 +10,7 @@ import {
   DEFAULT_YEARS,
   DEFAULT_MEDIA_TYPES,
 } from "@/lib/filterConstants";
+import { getDedicatedTypeRedirectPath } from "@/lib/catalogIsolationHelpers.mjs";
 
 export type { CategoryItem, GenreItem, MediaTypeItem };
 export { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES };
@@ -204,6 +205,17 @@ export default function UnifiedFilterBar({
 
   const updateFilter = (key: string, value?: string | number | null) => {
     const params = getCurrentParams();
+    if (key === "type") {
+      const redirectPath = getDedicatedTypeRedirectPath(
+        baseUrl,
+        value !== undefined && value !== null ? String(value) : null,
+        Object.fromEntries(params.entries())
+      );
+      if (redirectPath) {
+        router.push(redirectPath);
+        return;
+      }
+    }
     if (value !== undefined && value !== null && value !== "" && value !== "all") {
       params.set(key, String(value));
     } else {
@@ -220,16 +232,14 @@ export default function UnifiedFilterBar({
     router.push(baseUrl);
   };
 
-  // Convert real categories from DB
-  const categoryOptions: DropdownOption[] = categories.map((c) => ({
-    id: String(c.id),
-    name: c.name,
-  }));
+  const isMoviesOrSeriesBase = baseUrl === "/movies" || baseUrl === "/series";
 
-  const genreOptions: DropdownOption[] = genres.map((g) => ({
-    id: g.id,
-    name: g.name,
-  }));
+  const genreOptions: DropdownOption[] = genres
+    .filter((g) => !(isMoviesOrSeriesBase && g.id.toLowerCase() === "anime"))
+    .map((g) => ({
+      id: g.id,
+      name: g.name,
+    }));
 
   const typeOptions: DropdownOption[] = types.map((t) => ({
     id: t.id,

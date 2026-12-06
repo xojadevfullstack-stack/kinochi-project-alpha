@@ -319,13 +319,14 @@ async def list_movies(
     sort: str | None = Query(None, description="Sort order: rating, latest, popular, az"),
     page_id: int | None = None,
     exclude_paged: bool = False,
+    exclude_anime: bool = False,
     include_adult: bool = Query(True, description="Include 18+ content"),
     publish_status: str | None = Depends(resolve_publish_status),
     service: MovieService = Depends(get_movie_service)
 ):
     """List movies, optionally filtered by category, genre, year, search, sort and publish_status (Public: published)."""
     target_status = publish_status
-    cache_key = f"cache:movies:list:{skip}:{limit}:{category_id}:{genre}:{year}:{search}:{sort}:{page_id}:{exclude_paged}:{include_adult}:{target_status}"
+    cache_key = f"cache:movies:list:{skip}:{limit}:{category_id}:{genre}:{year}:{search}:{sort}:{page_id}:{exclude_paged}:{exclude_anime}:{include_adult}:{target_status}"
     cached = await get_cache(cache_key)
     if cached:
         return cached
@@ -340,6 +341,7 @@ async def list_movies(
         sort=sort,
         page_id=page_id,
         exclude_paged=exclude_paged,
+        exclude_anime=exclude_anime,
         publish_status=target_status,
         include_adult=include_adult,
     )

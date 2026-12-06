@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { fetchApi } from "@/lib/api";
 import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
@@ -7,6 +8,11 @@ import BackButton from "@/components/BackButton";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
+import {
+  buildCatalogListQuery,
+  getDedicatedTypeRedirectPath,
+  sortCombinedCatalogItems,
+} from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -18,41 +24,41 @@ export const metadata: Metadata = {
 export default async function CartoonsListPage({
   searchParams
 }: {
-  searchParams: { genre?: string; year?: string; search?: string; sort?: string }
+  searchParams: { genre?: string; year?: string; search?: string; sort?: string; type?: string }
 }) {
+  const typeRedirect = getDedicatedTypeRedirectPath("/cartoons", searchParams.type, searchParams);
+  if (typeRedirect) {
+    redirect(typeRedirect);
+  }
+
   let cartoons: CatalogItem[] = [];
   let total = 0;
   let categories: any[] = [];
   const pageSize = 36;
 
   try {
-    let query = `/movies?limit=${pageSize}&category_id=22`;
-    if (searchParams.genre) {
-      query += `&genre=${encodeURIComponent(searchParams.genre)}`;
-    }
-    if (searchParams.year) {
-      query += `&year=${searchParams.year}`;
-    }
-    if (searchParams.search) {
-      query += `&search=${encodeURIComponent(searchParams.search)}`;
-    }
-    if (searchParams.sort) {
-      query += `&sort=${encodeURIComponent(searchParams.sort)}`;
-    }
+    const common = {
+      limit: pageSize,
+      categoryId: 22,
+      genre: searchParams.genre,
+      year: searchParams.year,
+      search: searchParams.search,
+      sort: searchParams.sort,
+    };
 
     const [moviesData, seriesData, categoriesData] = await Promise.all([
-      fetchApi(query).catch((e) => {
+      fetchApi(buildCatalogListQuery("/movies", common)).catch((e) => {
         console.error("fetch cartoons failed:", e);
         return { items: [], total: 0 };
       }),
-      fetchApi(`/series?limit=12&category_id=22${searchParams.year ? `&year=${searchParams.year}` : ""}${searchParams.genre ? `&genre=${encodeURIComponent(searchParams.genre)}` : ""}`).catch(() => ({ items: [], total: 0 })),
+      fetchApi(buildCatalogListQuery("/series", common)).catch(() => ({ items: [], total: 0 })),
       fetchApi("/categories").catch(() => []),
     ]);
 
     const mItems = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
     const sItems = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
 
-    cartoons = [...mItems, ...sItems];
+    cartoons = sortCombinedCatalogItems([...mItems, ...sItems], searchParams.sort);
     total = (moviesData?.total || 0) + (seriesData?.total || 0);
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
   } catch (err) {
@@ -125,12 +131,16 @@ export default async function CartoonsListPage({
           </div>
 
           <CatalogGrid
+            key={`cartoons-${selectedGenre || 'all'}-${selectedYear || 'all'}-${searchParams.search || ''}-${searchParams.sort || 'all'}`}
             initialItems={cartoons}
             total={total}
+            type="all"
+            categoryId="22"
             genre={selectedGenre}
             year={selectedYear}
             search={searchParams.search}
             sort={searchParams.sort}
+            pageSize={pageSize}
             emptyMessage="Ushbu mezon bo'yicha hozircha multfilmlar topilmadi."
           />
         </div>

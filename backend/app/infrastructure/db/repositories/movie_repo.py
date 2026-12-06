@@ -16,8 +16,12 @@ from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.category import CategoryModel
 from app.infrastructure.db.models.translation import MovieTranslationModel
 from app.infrastructure.db.query_filters import (
+    anime_condition,
+    build_genre_conditions,
     build_multilingual_title_conditions,
     exclude_adult_media,
+    exclude_anime_media,
+    non_anime_condition,
     published_only,
 )
 
@@ -257,6 +261,7 @@ class MovieRepositoryImpl(IMovieRepository):
         search: str | None = None,
         sort: str | None = None,
         include_adult: bool = True,
+        exclude_anime: bool = False,
     ) -> tuple[Sequence[Movie], int]:
         query = select(MovieModel).options(
             selectinload(MovieModel.categories),
@@ -275,49 +280,19 @@ class MovieRepositoryImpl(IMovieRepository):
             if category_id == 40:
                 query = query.filter(or_(MovieModel.categories.any(id=40), MovieModel.pages.any(id=5)))
             elif category_id == 2:
-                query = query.filter(or_(MovieModel.categories.any(id=2), MovieModel.pages.any(id=1)))
+                query = query.filter(anime_condition(MovieModel))
             elif category_id == 22:
-                query = query.filter(or_(MovieModel.categories.any(id=22), MovieModel.pages.any(id=8)), ~MovieModel.categories.any(id=2), ~MovieModel.pages.any(id=1))
+                query = query.filter(
+                    or_(MovieModel.categories.any(id=22), MovieModel.pages.any(id=8)),
+                    non_anime_condition(MovieModel),
+                )
             else:
                 query = query.filter(MovieModel.categories.any(id=category_id))
 
         if genre:
-            clean_g = genre.strip()
-            genre_map = {
-                "action": "Jangari",
-                "comedy": "Komediya",
-                "drama": "Drama",
-                "horror": "Qo'rqinchli",
-                "sci-fi": "Fantastika",
-                "scifi": "Fantastika",
-                "fantasy": "Fentezi",
-                "animation": "Multfilm",
-                "anime": "Anime",
-                "adventure": "Sarguzasht",
-                "thriller": "Triller",
-                "crime": "Jinoyat",
-                "documentary": "Hujjatli",
-                "romance": "Melodrama",
-                "family": "Oilaviy",
-                "mystery": "Detektiv",
-                "history": "Tarixiy",
-                "war": "Harbiy",
-                "music": "Musiqa",
-                "western": "Vestern",
-            }
-            uz_g = genre_map.get(clean_g.lower())
-            genre_conds = [
-                MovieModel.genres.ilike(f"%{clean_g}%"),
-                MovieModel.categories.any(CategoryModel.name.ilike(f"%{clean_g}%")),
-                MovieModel.categories.any(CategoryModel.slug.ilike(f"%{clean_g}%"))
-            ]
-            if uz_g:
-                genre_conds.extend([
-                    MovieModel.genres.ilike(f"%{uz_g}%"),
-                    MovieModel.categories.any(CategoryModel.name.ilike(f"%{uz_g}%")),
-                    MovieModel.categories.any(CategoryModel.slug.ilike(f"%{uz_g}%"))
-                ])
-            query = query.filter(or_(*genre_conds))
+            genre_conds = build_genre_conditions(MovieModel, genre)
+            if genre_conds:
+                query = query.filter(or_(*genre_conds))
 
         if year:
             query = query.filter(MovieModel.release_year == year)
@@ -325,26 +300,31 @@ class MovieRepositoryImpl(IMovieRepository):
         if search:
             clean_s = search.strip()
             s_conditions = build_multilingual_title_conditions(MovieModel, clean_s)
-            s_conditions.append(MovieModel.genres.ilike(f"%{clean_s}%"))
+            s_conditions.append(MovieModel.genres.ilike(f'%{clean_s}%'))
             query = query.filter(or_(*s_conditions))
 
         if page_id:
             if page_id == 5:
                 query = query.filter(or_(MovieModel.pages.any(id=5), MovieModel.categories.any(id=40)))
             elif page_id == 1:
-                query = query.filter(or_(MovieModel.pages.any(id=1), MovieModel.categories.any(id=2)))
+                query = query.filter(anime_condition(MovieModel))
             elif page_id == 8:
-                query = query.filter(or_(MovieModel.pages.any(id=8), MovieModel.categories.any(id=22)), ~MovieModel.categories.any(id=2), ~MovieModel.pages.any(id=1))
+                query = query.filter(
+                    or_(MovieModel.pages.any(id=8), MovieModel.categories.any(id=22)),
+                    non_anime_condition(MovieModel),
+                )
             else:
                 query = query.filter(MovieModel.pages.any(id=page_id))
-        elif exclude_paged and not category_id and not genre and not search:
+        elif exclude_paged:
             query = query.filter(
                 ~MovieModel.pages.any(),
-                ~MovieModel.categories.any(CategoryModel.id == 2),
-                ~MovieModel.categories.any(CategoryModel.name.ilike("%anime%")),
-                ~MovieModel.title.ilike("%anime%")
+                ~MovieModel.categories.any(CategoryModel.id.in_([2, 22, 40])),
+                non_anime_condition(MovieModel),
             )
-            
+
+        if exclude_anime:
+            query = exclude_anime_media(query, MovieModel)
+
         if not include_adult:
             query = exclude_adult_media(query, MovieModel)
         count_query = select(func.count()).select_from(query.subquery())

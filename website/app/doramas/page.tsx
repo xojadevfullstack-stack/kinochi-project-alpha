@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { fetchApi } from "@/lib/api";
 import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
@@ -7,6 +8,11 @@ import BackButton from "@/components/BackButton";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
+import {
+  buildCatalogListQuery,
+  getDedicatedTypeRedirectPath,
+  sortCombinedCatalogItems,
+} from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -18,25 +24,34 @@ export const metadata: Metadata = {
 export default async function DoramasListPage({
   searchParams
 }: {
-  searchParams: { genre?: string; year?: string; search?: string; sort?: string }
+  searchParams: { genre?: string; year?: string; search?: string; sort?: string; type?: string }
 }) {
+  const typeRedirect = getDedicatedTypeRedirectPath("/doramas", searchParams.type, searchParams);
+  if (typeRedirect) {
+    redirect(typeRedirect);
+  }
+
   let doramas: CatalogItem[] = [];
   let total = 0;
   let categories: any[] = [];
   const pageSize = 36;
 
   try {
-    const genreParam = searchParams.genre ? `&genre=${encodeURIComponent(searchParams.genre)}` : "";
-    const yearParam = searchParams.year ? `&year=${searchParams.year}` : "";
-    const searchParam = searchParams.search ? `&search=${encodeURIComponent(searchParams.search)}` : "";
-    const sortParam = searchParams.sort ? `&sort=${encodeURIComponent(searchParams.sort)}` : "";
+    const common = {
+      limit: pageSize,
+      categoryId: 40,
+      genre: searchParams.genre,
+      year: searchParams.year,
+      search: searchParams.search,
+      sort: searchParams.sort,
+    };
 
     const [seriesData, moviesData, categoriesData] = await Promise.all([
-      fetchApi(`/series?limit=${pageSize}&category_id=40${genreParam}${yearParam}${searchParam}${sortParam}`).catch((e) => {
+      fetchApi(buildCatalogListQuery("/series", common)).catch((e) => {
         console.error("fetch doramas series failed:", e);
         return { items: [], total: 0 };
       }),
-      fetchApi(`/movies?limit=12&category_id=40${genreParam}${yearParam}${searchParam}${sortParam}`).catch((e) => {
+      fetchApi(buildCatalogListQuery("/movies", common)).catch((e) => {
         console.error("fetch doramas movies failed:", e);
         return { items: [], total: 0 };
       }),
@@ -46,7 +61,7 @@ export default async function DoramasListPage({
     const sItems = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
     const mItems = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
 
-    doramas = [...sItems, ...mItems];
+    doramas = sortCombinedCatalogItems([...sItems, ...mItems], searchParams.sort);
     total = (seriesData?.total || 0) + (moviesData?.total || 0);
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
   } catch (err) {
@@ -119,12 +134,16 @@ export default async function DoramasListPage({
           </div>
 
           <CatalogGrid
+            key={`doramas-${selectedGenre || 'all'}-${selectedYear || 'all'}-${searchParams.search || ''}-${searchParams.sort || 'all'}`}
             initialItems={doramas}
             total={total}
+            type="all"
+            categoryId="40"
             genre={selectedGenre}
             year={selectedYear}
             search={searchParams.search}
             sort={searchParams.sort}
+            pageSize={pageSize}
             emptyMessage="Ushbu mezon bo'yicha hozircha doramalar topilmadi."
           />
         </div>

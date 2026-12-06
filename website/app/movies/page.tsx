@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { fetchApi } from "@/lib/api";
 import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
@@ -6,6 +7,10 @@ import { CatalogItem } from "@/lib/api/catalog";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
+import {
+  buildCatalogListQuery,
+  getDedicatedTypeRedirectPath,
+} from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +29,11 @@ export default async function MoviesListPage({
 }: {
   searchParams: { category?: string; genre?: string; year?: string; search?: string; type?: string; page_id?: string; sort?: string }
 }) {
+  const typeRedirect = getDedicatedTypeRedirectPath("/movies", searchParams.type, searchParams);
+  if (typeRedirect) {
+    redirect(typeRedirect);
+  }
+
   let movies: CatalogItem[] = [];
   let total = 0;
   let categories: Category[] = [];
@@ -31,38 +41,17 @@ export default async function MoviesListPage({
   const pageSize = 36;
   
   try {
-    let query = `/movies?limit=${pageSize}`;
-    if (searchParams.page_id) {
-      query += `&page_id=${searchParams.page_id}`;
-    }
-    if (searchParams.category) {
-      query += `&category_id=${searchParams.category}`;
-    } else if (searchParams.type === "dorama") {
-      query += `&category_id=40`;
-    } else if (searchParams.type === "anime") {
-      query += `&category_id=2`;
-    } else if (searchParams.type === "cartoon" || searchParams.type === "animation") {
-      query += `&category_id=22`;
-    }
-
-    if (searchParams.genre) {
-      query += `&genre=${encodeURIComponent(searchParams.genre)}`;
-    } else {
-      if (searchParams.type === "anime" && searchParams.category) {
-        query += `&genre=anime`;
-      } else if ((searchParams.type === "cartoon" || searchParams.type === "animation") && searchParams.category) {
-        query += `&genre=animatsiya`;
-      }
-    }
-    if (searchParams.year) {
-      query += `&year=${searchParams.year}`;
-    }
-    if (searchParams.search) {
-      query += `&search=${encodeURIComponent(searchParams.search)}`;
-    }
-    if (searchParams.sort) {
-      query += `&sort=${encodeURIComponent(searchParams.sort)}`;
-    }
+    const query = buildCatalogListQuery("/movies", {
+      limit: pageSize,
+      pageId: searchParams.page_id,
+      categoryId: searchParams.category,
+      genre: searchParams.genre,
+      year: searchParams.year,
+      search: searchParams.search,
+      sort: searchParams.sort,
+      excludePaged: true,
+      excludeAnime: true,
+    });
 
     const [moviesData, categoriesData, pagesData] = await Promise.all([
       fetchApi(query).catch((e) => {
@@ -161,10 +150,13 @@ export default async function MoviesListPage({
             initialItems={movies}
             total={total}
             type="movies"
+            categoryId={selectedCategory}
             genre={selectedGenre}
             year={selectedYear}
             search={searchParams.search}
             sort={searchParams.sort}
+            excludePaged={true}
+            excludeAnime={true}
             pageSize={pageSize}
             emptyMessage="Ushbu mezon bo'yicha hozircha kinolar topilmadi."
           />

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import MovieCard from "./MovieCard";
 import { CatalogItem, getPageContent } from "@/lib/api/catalog";
 import { fetchApi } from "@/lib/api";
+import { buildCatalogListQuery, sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
 import EmptyState from "@/components/ui/EmptyState";
 import MediaLoader from "@/components/ui/MediaLoader";
 
@@ -18,6 +19,8 @@ export type CatalogGridProps = {
   year?: string;
   search?: string;
   sort?: string;
+  excludePaged?: boolean;
+  excludeAnime?: boolean;
   pageSize?: number;
   emptyMessage?: string;
 };
@@ -33,6 +36,8 @@ export default function CatalogGrid({
   year,
   search,
   sort,
+  excludePaged = false,
+  excludeAnime = false,
   pageSize = 36,
   emptyMessage = "Hozircha ma'lumotlar mavjud emas."
 }: CatalogGridProps) {
@@ -57,70 +62,70 @@ export default function CatalogGrid({
       let nextTotal = total;
 
       if (type === "movies") {
-        let url = `/movies?skip=${items.length}&limit=${pageSize}`;
-        if (categoryId) url += `&category_id=${categoryId}`;
-        if (genre) url += `&genre=${encodeURIComponent(genre)}`;
-        if (year) url += `&year=${year}`;
-        if (search) url += `&search=${encodeURIComponent(search)}`;
-        if (sort) url += `&sort=${encodeURIComponent(sort)}`;
+        const url = buildCatalogListQuery("/movies", {
+          skip: items.length,
+          limit: pageSize,
+          categoryId,
+          genre,
+          year,
+          search,
+          sort,
+          excludePaged,
+          excludeAnime,
+        });
         const res = await fetchApi(url);
         newItems = (res?.items || []).map((m: any) => ({ ...m, is_series: false }));
         if (res?.total !== undefined) nextTotal = res.total;
       } else if (type === "series") {
-        let url = `/series?skip=${items.length}&limit=${pageSize}`;
-        if (categoryId) url += `&category_id=${categoryId}`;
-        if (genre) url += `&genre=${encodeURIComponent(genre)}`;
-        if (year) url += `&year=${year}`;
-        if (search) url += `&search=${encodeURIComponent(search)}`;
-        if (sort) url += `&sort=${encodeURIComponent(sort)}`;
+        const url = buildCatalogListQuery("/series", {
+          skip: items.length,
+          limit: pageSize,
+          categoryId,
+          genre,
+          year,
+          search,
+          sort,
+          excludePaged,
+          excludeAnime,
+        });
         const res = await fetchApi(url);
         newItems = (res?.items || []).map((s: any) => ({ ...s, is_series: true }));
         if (res?.total !== undefined) nextTotal = res.total;
+      } else if (type === "page" && pageId) {
+        const halfSkip = Math.floor(items.length / 2);
+        const common = { skip: halfSkip, limit: pageSize, pageId, categoryId, genre, year, search, sort };
+        const [mRes, sRes] = await Promise.all([
+          fetchApi(buildCatalogListQuery("/movies", common)).catch(() => ({ items: [], total: 0 })),
+          fetchApi(buildCatalogListQuery("/series", common)).catch(() => ({ items: [], total: 0 })),
+        ]);
+        const mItems = (mRes?.items || []).map((m: any) => ({ ...m, is_series: false }));
+        const sItems = (sRes?.items || []).map((s: any) => ({ ...s, is_series: true }));
+        newItems = sortCombinedCatalogItems([...mItems, ...sItems], sort);
+        if (mRes?.total !== undefined && sRes?.total !== undefined) nextTotal = mRes.total + sRes.total;
       } else if (type === "page" && pageSlug) {
         const res = await getPageContent(pageSlug, items.length, pageSize, categoryId);
         newItems = res.items || [];
         if (res.total !== undefined) nextTotal = res.total;
       } else if (type === "all") {
         const halfSkip = Math.floor(items.length / 2);
-        let mUrl = `/movies?skip=${halfSkip}&limit=${pageSize}`;
-        let sUrl = `/series?skip=${halfSkip}&limit=${pageSize}`;
-        if (categoryId) { mUrl += `&category_id=${categoryId}`; sUrl += `&category_id=${categoryId}`; }
-        if (genre) { mUrl += `&genre=${encodeURIComponent(genre)}`; sUrl += `&genre=${encodeURIComponent(genre)}`; }
-        if (year) { mUrl += `&year=${year}`; sUrl += `&year=${year}`; }
-        if (search) { mUrl += `&search=${encodeURIComponent(search)}`; sUrl += `&search=${encodeURIComponent(search)}`; }
-        if (sort) { mUrl += `&sort=${encodeURIComponent(sort)}`; sUrl += `&sort=${encodeURIComponent(sort)}`; }
+        const common = {
+          skip: halfSkip,
+          limit: pageSize,
+          categoryId,
+          genre,
+          year,
+          search,
+          sort,
+          excludePaged,
+          excludeAnime,
+        };
         const [mRes, sRes] = await Promise.all([
-          fetchApi(mUrl).catch(() => ({ items: [], total: 0 })),
-          fetchApi(sUrl).catch(() => ({ items: [], total: 0 }))
+          fetchApi(buildCatalogListQuery("/movies", common)).catch(() => ({ items: [], total: 0 })),
+          fetchApi(buildCatalogListQuery("/series", common)).catch(() => ({ items: [], total: 0 })),
         ]);
         const mItems = (mRes?.items || []).map((m: any) => ({ ...m, is_series: false }));
         const sItems = (sRes?.items || []).map((s: any) => ({ ...s, is_series: true }));
-        newItems = [...mItems, ...sItems];
-        if (sort === "rating" || sort === "imdb") {
-          newItems.sort((a, b) => {
-            const rA = Number(a.imdb_rating ?? 0);
-            const rB = Number(b.imdb_rating ?? 0);
-            if (rB !== rA) return rB - rA;
-            const yA = Number(a.release_year ?? 0);
-            const yB = Number(b.release_year ?? 0);
-            if (yB !== yA) return yB - yA;
-            return Number(b.id || 0) - Number(a.id || 0);
-          });
-        } else if (sort === "latest") {
-          newItems.sort((a, b) => {
-            const tA = new Date(a.updated_at || a.created_at || 0).getTime();
-            const tB = new Date(b.updated_at || b.created_at || 0).getTime();
-            if (tB !== tA) return tB - tA;
-            return Number(b.id || 0) - Number(a.id || 0);
-          });
-        } else {
-          newItems.sort((a, b) => {
-            const tA = new Date(a.updated_at || a.created_at || 0).getTime();
-            const tB = new Date(b.updated_at || b.created_at || 0).getTime();
-            if (tB !== tA) return tB - tA;
-            return Number(b.id || 0) - Number(a.id || 0);
-          });
-        }
+        newItems = sortCombinedCatalogItems([...mItems, ...sItems], sort);
         if (mRes?.total !== undefined && sRes?.total !== undefined) nextTotal = mRes.total + sRes.total;
       }
 

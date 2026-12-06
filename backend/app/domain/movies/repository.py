@@ -40,7 +40,8 @@ class IMovieRepository(ABC):
         publish_status: str | None = None,
         genre: str | None = None,
         year: int | None = None,
-        search: str | None = None
+        search: str | None = None,
+        exclude_anime: bool = False,
     ) -> tuple[Sequence[Movie], int]:
         """Returns a tuple of (movies, total_count)"""
         pass
