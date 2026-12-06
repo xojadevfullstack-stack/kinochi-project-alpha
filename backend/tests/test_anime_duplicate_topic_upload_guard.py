@@ -246,7 +246,9 @@ async def test_anitoob_partial_series_finishes_published_never_in_progress():
         existing_ep_nums=list(range(1, 11)) + [12],
         card_ep_count=13,
     )
-    pipeline.client.get_messages = AsyncMock(side_effect=[[ep11_msg], [ep11_msg]])
+    pipeline.client.get_messages = AsyncMock(
+        side_effect=lambda chat, **kw: [] if chat == -100111 else [ep11_msg]
+    )
 
     session = AsyncMock()
     session.commit = AsyncMock()

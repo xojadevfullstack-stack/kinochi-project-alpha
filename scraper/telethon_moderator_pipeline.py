@@ -86,6 +86,12 @@ from scraper.autopilot_vision_gate import (
 )
 from scraper.smm_worker import maybe_enqueue_smm_for_movie
 from scraper.video_verifier import VideoVerifier
+from scraper.topic_order_guard import (
+    check_series_source_conflict,
+    rebuild_series_topic_in_order,
+    scan_topic_existing_episodes,
+    would_break_topic_order,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1486,6 +1492,8 @@ class TelethonModeratorPipeline:
 
             if series_id:
                 db_series = await series_service.get_series_by_id(series_id)
+                if db_series and await self._guard_cross_source_or_abort(session, item, series_id, src_name, series_obj=db_series):
+                    return False
                 if db_series and db_series.source and db_series.source.topic_id:
                     thread_id = db_series.source.topic_id
 
@@ -1536,6 +1544,7 @@ class TelethonModeratorPipeline:
         uploaded_count = 0
         last_ep_error: str | None = None
         storage_chat = STORAGE_CHANNEL_ID
+        needs_topic_order_rebuild = False
 
         for s_num, s_r_idx, s_c_idx, s_b_name in season_entries:
             logger.info(f"\n==========================================")
@@ -2206,6 +2215,11 @@ class TelethonModeratorPipeline:
                                 return False
                             continue
                         created_new_topic_now = True
+                        cache = getattr(self, "_topic_eps_cache", None)
+                        if cache is None:
+                            cache = {}
+                            self._topic_eps_cache = cache
+                        cache[(str(target_chat), int(thread_id))] = set()
                         QueueManager().update_status(
                             item.id,
                             "in_progress",
@@ -2243,20 +2257,28 @@ class TelethonModeratorPipeline:
                         f"🎬 <b>{html.escape(title)}</b>\n"
                         f"🔢 <b>{s_num}-Mavsum, {ep_num}-Qism</b>"
                     )
-                    topic_msg = await self._upload_video_to_chat(
-                        video_msg=storage_msg,
-                        target_chat=target_chat,
-                        reply_to=thread_id,
-                        caption=ep_caption
-                    )
-                    if not topic_msg:
-                        logger.error(f"❌ {ep_num}-qism Topicga yuklanmadi!")
-                        if series_id is None and s_num == 1 and ep_num == 1:
-                            if created_new_topic_now:
-                                await self._delete_topic_safe(target_chat, thread_id)
-                            QueueManager().update_status(item.id, "failed", error_message=f"topic_video_upload_failed (topic_id={thread_id})")
-                            return False
-                        continue
+                    topic_eps = await self._get_topic_eps(target_chat, thread_id)
+                    if (int(s_num), int(ep_num)) in topic_eps:
+                        logger.info(f"⏭ [TOPIC GUARD] {s_num}-Mavsum, {ep_num}-qism topikda allaqachon bor, qayta yuklanmadi.")
+                        topic_msg = None
+                    else:
+                        if would_break_topic_order(topic_eps, s_num, ep_num):
+                            needs_topic_order_rebuild = True
+                        topic_msg = await self._upload_video_to_chat(
+                            video_msg=storage_msg,
+                            target_chat=target_chat,
+                            reply_to=thread_id,
+                            caption=ep_caption
+                        )
+                        if not topic_msg:
+                            logger.error(f"❌ {ep_num}-qism Topicga yuklanmadi!")
+                            if series_id is None and s_num == 1 and ep_num == 1:
+                                if created_new_topic_now:
+                                    await self._delete_topic_safe(target_chat, thread_id)
+                                QueueManager().update_status(item.id, "failed", error_message=f"topic_video_upload_failed (topic_id={thread_id})")
+                                return False
+                            continue
+                        topic_eps.add((int(s_num), int(ep_num)))
 
                     # 3. M1/M2 Atomik DB tranzaksiya:
                     # S1:E1 bo'lsa va series_id None bo'lsa -> Source + Series(published) + Season(1) + Episode(1) + Translation bitta tranzaksiyada!
@@ -2426,7 +2448,7 @@ class TelethonModeratorPipeline:
                     print(f"  ✅ [{s_num}-mavsum] {ep_num}-qism saqlandi va ulandi ({season_total_done}/{total_eps_in_season})", flush=True)
 
                     # Topic ichiga tasdiqlash xabari
-                    if ep_entity:
+                    if ep_entity and topic_msg:
                         ep_code_val = getattr(ep_entity, "code", None) or ep_entity.display_code
                         confirm_text = (
                             f"✅ <b>{ep_num}-qism</b> saqlandi va indekslandi.\n"
@@ -2502,6 +2524,10 @@ class TelethonModeratorPipeline:
                     pass
 
         if uploaded_count > 0:
+            if needs_topic_order_rebuild and series_id and target_chat and storage_chat:
+                rebuilt_tid = await rebuild_series_topic_in_order(self, series_id, storage_chat=storage_chat, target_chat=target_chat)
+                if rebuilt_tid:
+                    thread_id = rebuilt_tid
             await QueueManager().update_status_async(
                 item.id,
                 "published",
@@ -2608,6 +2634,39 @@ class TelethonModeratorPipeline:
 
         print(f"  📥 '{item.title}' videosi botdan qabul qilindi. AI va Topic jarayoni...", flush=True)
         return await self._process_pipeline(item=item, video_msg=video_msg, target_bot=target_bot, card_msg=self._last_card_msg)
+
+    async def _get_topic_eps(self, target_chat: Any, thread_id: Optional[int]) -> set[Tuple[int, int]]:
+        if not target_chat or not thread_id:
+            return set()
+        cache = getattr(self, "_topic_eps_cache", None)
+        if cache is None:
+            cache = {}
+            self._topic_eps_cache = cache
+        key = (str(target_chat), int(thread_id))
+        if key not in cache:
+            cache[key] = await scan_topic_existing_episodes(self.client, target_chat, int(thread_id))
+        return cache[key]
+
+    async def _guard_cross_source_or_abort(
+        self,
+        session: Any,
+        item: QueueItem,
+        series_id: Optional[int],
+        incoming_source: str,
+        series_obj: Any = None,
+    ) -> bool:
+        """Return True when cross-source conflict detected and mark queue item needs_review."""
+        payload_d = item.payload if isinstance(getattr(item, "payload", None), dict) else {}
+        allow_cross = bool(payload_d.get("allow_cross_source"))
+        conflict, db_src = await check_series_source_conflict(
+            session, series_id, incoming_source, allow_cross_source=allow_cross, series_obj=series_obj
+        )
+        if not conflict:
+            return False
+        err = f"cross_source_conflict:db={db_src},incoming={incoming_source}"
+        logger.warning(f"🛡️ [MANBA IZOLYATSIYASI] Series ID={series_id} ({db_src}) topikiga '{incoming_source}' aralashishi bloklandi.")
+        await QueueManager().update_status_async(item.id, "needs_review", error_message=err)
+        return True
 
     async def _save_and_publish_anime_episode(
         self,
@@ -2809,9 +2868,23 @@ class TelethonModeratorPipeline:
             logger.warning(f"⚠️ [{log_tag}] {current_ep}-qism DB saqlashda xatolik (topic'ga yuklanmadi): {db_err}")
             return "error"
 
-        topic_msg = await self._upload_video_to_chat(
-            video_msg=storage_msg, target_chat=target_chat, reply_to=thread_id, caption=ep_caption
-        )
+        topic_eps = await self._get_topic_eps(target_chat, thread_id)
+        topic_key = (int(target_season_num or 1), int(current_ep))
+        topic_msg = None
+        if topic_key in topic_eps:
+            logger.info(f"⏭ [{log_tag}] {topic_key[0]}-Mavsum {current_ep}-qism topikda allaqachon mavjud, qayta yuklanmadi.")
+        else:
+            if thread_id and would_break_topic_order(topic_eps, topic_key[0], topic_key[1]):
+                rebuild_map = getattr(self, "_topic_needs_rebuild", None)
+                if rebuild_map is None:
+                    rebuild_map = {}
+                    self._topic_needs_rebuild = rebuild_map
+                rebuild_map[int(series_id)] = True
+            topic_msg = await self._upload_video_to_chat(
+                video_msg=storage_msg, target_chat=target_chat, reply_to=thread_id, caption=ep_caption
+            )
+            if topic_msg:
+                topic_eps.add(topic_key)
         print(f"  ✅ [{log_tag}] {current_ep}-qism saqlandi!", flush=True)
         ep_code_val = getattr(ep_entity, "code", None) or ep_entity.display_code
         season_pfx_conf = f"{target_season_num}-mavsum " if target_season_num else ""
@@ -2821,12 +2894,13 @@ class TelethonModeratorPipeline:
             f"🔑 Qism kodi: <code>{ep_code_val}</code>\n"
             f"📺 Serial kodi: <code>s_{series_id}</code>"
         )
-        try:
-            await self.client.send_message(
-                target_chat, message=confirm_text, reply_to=(topic_msg.id if topic_msg else thread_id), parse_mode="html"
-            )
-        except Exception as conf_err:
-            logger.warning(f"Tasdiqlash xabari yuborilmadi: {conf_err}")
+        if topic_msg:
+            try:
+                await self.client.send_message(
+                    target_chat, message=confirm_text, reply_to=topic_msg.id, parse_mode="html"
+                )
+            except Exception as conf_err:
+                logger.warning(f"Tasdiqlash xabari yuborilmadi: {conf_err}")
         if log_tag == "ANITOOB":
             await self._notify(
                 f"✅ <b>[Qism saqlandi]</b> {html.escape(title)}\n"
@@ -2885,6 +2959,13 @@ class TelethonModeratorPipeline:
             final_status = "already_exists"
         else:
             final_status = "published"
+
+        if new_uploaded_in_session > 0 and series_id:
+            rebuild_map = getattr(self, "_topic_needs_rebuild", None) or {}
+            if rebuild_map.pop(int(series_id), False) and AUTO_TOPIC_CHAT_ID and STORAGE_CHANNEL_ID:
+                await rebuild_series_topic_in_order(
+                    self, int(series_id), storage_chat=STORAGE_CHANNEL_ID, target_chat=AUTO_TOPIC_CHAT_ID
+                )
 
         await QueueManager().update_status_async(
             item.id,
@@ -3093,6 +3174,9 @@ class TelethonModeratorPipeline:
         if sec_dup.matched_type == "series" and not is_single_movie:
             if not existing_series_id and sec_dup.matched_id:
                 existing_series_id = sec_dup.matched_id
+                async with async_session_factory() as s_sess2:
+                    if await self._guard_cross_source_or_abort(s_sess2, item, existing_series_id, getattr(item, "source", "anitoob") or "anitoob"):
+                        return False
                 logger.info(f"🔄 [ANITOOB] Serial bazada mavjud (ID: {existing_series_id}). Fasl/qismlar qo'shiladi...")
         elif sec_dup.is_duplicate and is_single_movie and sec_dup.matched_type == "movie":
             logger.info(f"ℹ️ [ANITOOB] Film TMDb ID ({meta.get('tmdb_id')}) orqali bazada allaqachon mavjud: ID={sec_dup.matched_id} ('{sec_dup.matched_title}'). O'tkazib yuborildi.")
@@ -3374,6 +3458,8 @@ class TelethonModeratorPipeline:
         if existing_series_id:
             series_id = existing_series_id
             async with async_session_factory() as session:
+                if await self._guard_cross_source_or_abort(session, item, series_id, getattr(item, "source", "animeelar") or "animeelar"):
+                    return False
                 series_repo = SeriesRepository(session)
                 series_service = SeriesService(repository=series_repo, telegram_api=telegram_client)
                 s_obj = await series_service.get_series_by_id(series_id)
@@ -3923,6 +4009,8 @@ class TelethonModeratorPipeline:
                 from sqlalchemy import select as sa_select
                 from sqlalchemy.orm import selectinload as sa_selectinload
                 async with async_session_factory() as s_sess:
+                    if await self._guard_cross_source_or_abort(s_sess, item, existing_series_id, getattr(item, "source", "anitoob") or "anitoob"):
+                        return False
                     s_res = await s_sess.execute(
                         sa_select(SeasonModel).options(sa_selectinload(SeasonModel.episodes)).where(
                             SeasonModel.series_id == existing_series_id,
@@ -3963,6 +4051,9 @@ class TelethonModeratorPipeline:
         if sec_dup.matched_type == "series" and not is_single_movie:
             if not existing_series_id and sec_dup.matched_id:
                 existing_series_id = sec_dup.matched_id
+                async with async_session_factory() as s_sess2:
+                    if await self._guard_cross_source_or_abort(s_sess2, item, existing_series_id, getattr(item, "source", "anitoob") or "anitoob"):
+                        return False
                 logger.info(f"🔄 [ANITOOB] Serial bazada mavjud (ID: {existing_series_id}). Fasl/qismlar qo'shiladi...")
         elif sec_dup.is_duplicate and is_single_movie and sec_dup.matched_type == "movie":
             logger.info(f"ℹ️ [ANITOOB] Film TMDb ID ({meta.get('tmdb_id')}) orqali bazada allaqachon mavjud: ID={sec_dup.matched_id} ('{sec_dup.matched_title}'). O'tkazib yuborildi.")
@@ -5451,6 +5542,12 @@ class TelethonModeratorPipeline:
                     break
                 elif hasattr(u, 'id'):
                     topic_id = u.id
+            if topic_id:
+                cache = getattr(self, "_topic_eps_cache", None)
+                if cache is None:
+                    cache = {}
+                    self._topic_eps_cache = cache
+                cache[(str(chat_id), int(topic_id))] = set()
             return topic_id
         except Exception as e:
             logger.error(f"Topic ochishda xatolik: {e}")

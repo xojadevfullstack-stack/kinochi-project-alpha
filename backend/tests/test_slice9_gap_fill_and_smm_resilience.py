@@ -50,6 +50,7 @@ async def test_anitoob_does_not_false_skip_gapped_series_even_when_len_exceeds_e
         title="Titanlar hujumi (Attack on Titan)",
         tmdb_id=142901,
         release_year=2013,
+        source_type="anitoob",
         source_id=src.id,
     )
     db_session.add(ser)
@@ -109,6 +110,7 @@ async def test_anitoob_targeted_gap_fill_uploads_only_requested_missing_episode(
         title="Titanlar hujumi (Attack on Titan) GapTest",
         tmdb_id=142902,
         release_year=2013,
+        source_type="anitoob",
         source_id=src.id,
     )
     db_session.add(ser)
