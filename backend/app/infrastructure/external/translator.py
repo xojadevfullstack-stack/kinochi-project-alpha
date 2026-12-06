@@ -4,6 +4,7 @@ Translates movie and series descriptions into natural, engaging Uzbek (Latin scr
 """
 import hashlib
 import logging
+import re
 from typing import Tuple
 import httpx
 from app.core.config import settings
@@ -96,7 +97,34 @@ GEMINI_MODELS = [
     "gemini-3.1-flash-lite",
     "gemini-flash-latest",
     "gemini-3.5-flash",
+    "gemini-3-flash-preview",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it",
 ]
+
+
+def _chunk_text_for_mymemory(text: str, max_len: int = 420) -> list[str]:
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if len(clean) <= max_len:
+        return [clean] if clean else []
+    sentences = re.split(r"(?<=[.!?])\s+", clean)
+    chunks: list[str] = []
+    cur = ""
+    for sent in sentences:
+        if len(sent) > max_len:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            for i in range(0, len(sent), max_len):
+                chunks.append(sent[i:i + max_len])
+        elif cur and len(cur) + 1 + len(sent) > max_len:
+            chunks.append(cur)
+            cur = sent
+        else:
+            cur = f"{cur} {sent}".strip() if cur else sent
+    if cur:
+        chunks.append(cur)
+    return chunks
 
 
 class TranslatorService:
@@ -159,19 +187,28 @@ class TranslatorService:
         except Exception as e:
             logger.warning(f"Google clients5 fallback error: {e}")
 
-        # 3. MyMemory API (for concise texts/titles <= 450 chars)
-        if len(text) <= 450 and source_lang in ("ru", "en"):
+        # 3. MyMemory API (chunked for long texts when needed)
+        if source_lang in ("ru", "en"):
             try:
+                chunks = _chunk_text_for_mymemory(text, max_len=420)
+                out_parts: list[str] = []
                 async with httpx.AsyncClient(timeout=7.0, headers=headers) as client:
-                    resp = await client.get(
-                        "https://api.mymemory.translated.net/get",
-                        params={"q": text, "langpair": f"{source_lang}|uz"},
-                    )
-                    if resp.status_code == 200:
+                    for ch in chunks:
+                        resp = await client.get(
+                            "https://api.mymemory.translated.net/get",
+                            params={"q": ch, "langpair": f"{source_lang}|uz"},
+                        )
+                        if resp.status_code != 200:
+                            out_parts = []
+                            break
                         data = resp.json()
                         translated = (data.get("responseData") or {}).get("translatedText") or ""
-                        if translated.strip() and "MYMEMORY WARNING" not in translated.upper():
-                            return translated.strip()
+                        if not translated.strip() or "MYMEMORY WARNING" in translated.upper():
+                            out_parts = []
+                            break
+                        out_parts.append(translated.strip())
+                if out_parts:
+                    return " ".join(out_parts).strip()
             except Exception as e:
                 logger.warning(f"MyMemory fallback error: {e}")
 

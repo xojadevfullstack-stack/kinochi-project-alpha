@@ -242,7 +242,7 @@ def render_rubric_reels_mp4(
         seg_files = []
         for idx, (st, dur) in enumerate(windows):
             probe_jpg = os.path.join(td, f"p_{idx}.jpg")
-            subprocess.run([ffmpeg, "-y", "-ss", f"{st + dur * 0.5:.2f}", "-i", video_path, "-frames:v", "1", "-vf", "scale=480:270", probe_jpg], capture_output=True, timeout=30)
+            subprocess.run([ffmpeg, "-y", "-threads", "1", "-ss", f"{st + dur * 0.5:.2f}", "-i", video_path, "-frames:v", "1", "-vf", "scale=480:270", probe_jpg], capture_output=True, timeout=30)
             fx = compute_subject_focus_x(probe_jpg) if os.path.exists(probe_jpg) else 0.50
             is_outro = idx == len(windows) - 1
             blur_f = ",gblur=sigma=26,eq=contrast=1.06:brightness=-0.34:saturation=0.72" if is_outro else ",unsharp=5:5:0.4:3:3:0.0,eq=contrast=1.07:saturation=1.10"

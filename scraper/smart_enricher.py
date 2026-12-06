@@ -100,6 +100,10 @@ ANIME_TITLE_MAP: Dict[str, Dict[str, str]] = {
     "qora klever": {"en": "Black Clover", "orig": "Black Clover", "ru": "Чёрный клевер", "uz": "Qora klever", "tmdb_id": 73223, "type": "tv"},
     "black clover": {"en": "Black Clover", "orig": "Black Clover", "ru": "Чёрный клевер", "uz": "Qora klever", "tmdb_id": 73223, "type": "tv"},
     "dandadan": {"en": "Dan Da Dan", "orig": "Dandadan", "ru": "Дандадан"},
+    "dan da dan": {"en": "Dan Da Dan", "orig": "Dandadan", "ru": "Дандадан"},
+    "terror sadosi": {"en": "Terror in Resonance", "orig": "Zankyou no Terror", "ru": "Эхо террора", "tmdb_id": 61222, "type": "tv"},
+    "ragnarok yozuvi": {"en": "Record of Ragnarok", "orig": "Shuumatsu no Walkure", "ru": "Повесть о конце света", "tmdb_id": 115219, "type": "tv"},
+    "sening uchun abadiy": {"en": "To Your Eternity", "orig": "Fumetsu no Anata e", "ru": "Для тебя, Бессмертный", "tmdb_id": 100991, "type": "tv"},
     "dororo": {"en": "Dororo", "orig": "Dororo", "ru": "Дороро"},
     "kaiju 8": {"en": "Kaiju No. 8", "orig": "Kaijuu 8-gou", "ru": "Кайдзю номер восемь", "uz": "Kaiju: 8-son", "tmdb_id": 207468, "type": "tv"},
     "kaiju ra 8-son": {"en": "Kaiju No. 8", "orig": "Kaijuu 8-gou", "ru": "Кайдзю номер восемь", "uz": "Kaiju: 8-son", "tmdb_id": 207468, "type": "tv"},
@@ -480,13 +484,20 @@ def clean_synopsis_text(raw_text: Optional[str], fallback_title: str = "", media
     synopsis = " ".join(cleaned_lines).strip()
     synopsis = re.sub(r'[*_~`#|│]', '', synopsis)
 
-    # Ruscha qismini ajratib qirqish (odatda o'zbekcha matndan keyin ruscha matn takrorlanadi)
+    # Parenthetical kirill izohlarini tozalash va faqat haqiqiy ruscha takror blokini ajratish
+    synopsis = re.sub(r'\(\s*[А-Яа-яЁё0-9\s,.\-:]+\s*\)', '', synopsis)
+    synopsis = re.sub(r'\[\s*[А-Яа-яЁё0-9\s,.\-:]+\s*\]', '', synopsis)
     cyrillic_match = re.search(r'([А-Яа-яЁё]{4,})', synopsis)
     if cyrillic_match:
         start_pos = cyrillic_match.start()
+        tail = synopsis[start_pos:]
+        tail_latin = len(re.findall(r'[A-Za-z]', tail))
+        tail_cyr = len(re.findall(r'[А-Яа-яЁё]', tail))
         latin_prefix = synopsis[:start_pos].strip()
-        if len(latin_prefix) > 30:
+        if len(latin_prefix) > 30 and tail_cyr >= 12 and tail_latin < 25:
             synopsis = latin_prefix.rstrip(' .–—,;:') + "."
+        else:
+            synopsis = re.sub(r'\b[А-Яа-яЁё]+\b', '', synopsis)
 
     synopsis = re.sub(r'\s+', ' ', synopsis).strip()
     if len(synopsis) < 25 or is_telegram_caption_junk(synopsis):
@@ -529,6 +540,7 @@ def score_tmdb_candidate(
     source: Optional[str] = None,
     expected_en_title: Optional[str] = None,
     expected_ru_title: Optional[str] = None,
+    target_duration_sec: Optional[int] = None,
 ) -> float:
     """
     TMDb nomzodini baholaydi (yuqori ball = aniq moslik).
@@ -666,6 +678,16 @@ def score_tmdb_candidate(
     for jk in junk_keywords:
         if jk in cand_name and jk not in q_and_exp:
             return -200.0
+
+    # 6. Davomiylik nomutanosibligi: to'liq metraj film (>80m) uchun qisqa metraj (<40m) nomzodiga jazo
+    cand_runtime = candidate.get("runtime")
+    if target_duration_sec and cand_runtime:
+        try:
+            rt_min = int(cand_runtime)
+            if target_duration_sec >= 4800 and 0 < rt_min < 40:
+                score -= 80.0
+        except (ValueError, TypeError):
+            pass
 
     return score
 
@@ -1016,7 +1038,8 @@ async def enrich_movie_smart(
                         expected_en_title=expected_en,
                         expected_ru_title=expected_ru,
                         media_type=media_type,
-                        source=source
+                        source=source,
+                        target_duration_sec=kwargs.get("target_duration_sec"),
                     )
                     if score > best_score:
                         best_score = score
@@ -1136,11 +1159,19 @@ async def enrich_movie_smart(
                     or (raw_overview and len(raw_overview) > 50)
                 )
                 if raw_overview and needs_trans:
-                    trans_desc, _ = await translator_service.translate_to_uzbek(raw_overview)
-                    if trans_desc:
+                    trans_desc, trans_ok = await translator_service.translate_to_uzbek(raw_overview)
+                    if trans_ok and trans_desc and not re.search(r'[А-Яа-яЁё]{4,}', trans_desc):
                         clean_trans = clean_synopsis_text(trans_desc, metadata.get("title") or clean_title, detected_type)
-                        if clean_trans and not clean_trans.startswith("🍿"):
+                        if clean_trans and not clean_trans.startswith("🍿") and not re.search(r'[А-Яа-яЁё]{4,}', clean_trans):
                             metadata["description"] = clean_trans
+                    elif details.get("overview_en"):
+                        en_desc, en_ok = await translator_service.translate_to_uzbek(details["overview_en"])
+                        if en_ok and en_desc and not re.search(r'[А-Яа-яЁё]{4,}', en_desc):
+                            clean_en = clean_synopsis_text(en_desc, metadata.get("title") or clean_title, detected_type)
+                            if clean_en and not clean_en.startswith("🍿"):
+                                metadata["description"] = clean_en
+                if metadata.get("description") and re.search(r'[А-Яа-яЁё]{4,}', metadata["description"]):
+                    metadata["description"] = None
 
                 metadata["source_used"] = "tmdb"
                 logger.info(f"✅ TMDb tasdiqlangan ma'lumot berdi (ID: {tmdb_id}, Poster: {metadata['poster_url']})")

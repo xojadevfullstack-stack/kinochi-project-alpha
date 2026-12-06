@@ -187,47 +187,49 @@ async def run_poster_localization_task(
         from sqlalchemy.orm import selectinload
 
         from app.core.cache import delete_cache_pattern
+        from app.core.quota_budget import get_render_media_lock
         from app.infrastructure.db.models.movie import MovieModel
         from app.infrastructure.db.models.series import SeriesModel
         from app.infrastructure.db.session import async_session_factory
         from app.infrastructure.external.poster_localizer import localize_poster_and_upload
 
-        async with async_session_factory() as db:
-            if media_type == "movie":
-                stmt = select(MovieModel).where(MovieModel.id == media_id)
-                obj = (await db.execute(stmt)).scalar_one_or_none()
-                if not obj:
-                    return None
-                topic_chat_id = getattr(obj, "source_chat_id", None)
-                topic_id = getattr(obj, "source_topic_id", None)
-                code = getattr(obj, "code", None)
-            else:
-                stmt = select(SeriesModel).options(selectinload(SeriesModel.source)).where(SeriesModel.id == media_id)
-                obj = (await db.execute(stmt)).scalar_one_or_none()
-                if not obj:
-                    return None
-                src = getattr(obj, "source", None)
-                topic_chat_id = getattr(src, "chat_id", None) if src else None
-                topic_id = getattr(src, "topic_id", None) if src else None
-                code = None
+        async with get_render_media_lock():
+            async with async_session_factory() as db:
+                if media_type == "movie":
+                    stmt = select(MovieModel).where(MovieModel.id == media_id)
+                    obj = (await db.execute(stmt)).scalar_one_or_none()
+                    if not obj:
+                        return None
+                    topic_chat_id = getattr(obj, "source_chat_id", None)
+                    topic_id = getattr(obj, "source_topic_id", None)
+                    code = getattr(obj, "code", None)
+                else:
+                    stmt = select(SeriesModel).options(selectinload(SeriesModel.source)).where(SeriesModel.id == media_id)
+                    obj = (await db.execute(stmt)).scalar_one_or_none()
+                    if not obj:
+                        return None
+                    src = getattr(obj, "source", None)
+                    topic_chat_id = getattr(src, "chat_id", None) if src else None
+                    topic_id = getattr(src, "topic_id", None) if src else None
+                    code = None
 
-            safe_topic_id = await _safe_topic_id_if_unique(db, media_type, int(obj.id), topic_id)
-            new_url = await localize_poster_and_upload(
-                title=obj.title,
-                tmdb_id=getattr(obj, "tmdb_id", None),
-                content_type="tv" if media_type == "series" else "movie",
-                manual_poster_url=getattr(obj, "poster_url", None),
-                code=code,
-                topic_chat_id=topic_chat_id,
-                topic_id=safe_topic_id,
-                original_title=getattr(obj, "original_title", None),
-            )
-            if new_url and new_url != obj.poster_url:
-                obj.poster_url = new_url
-                await db.commit()
-                await delete_cache_pattern("cache:movies:*" if media_type == "movie" else "cache:series:*")
-                await delete_cache_pattern("cache:search:*")
-            return new_url
+                safe_topic_id = await _safe_topic_id_if_unique(db, media_type, int(obj.id), topic_id)
+                new_url = await localize_poster_and_upload(
+                    title=obj.title,
+                    tmdb_id=getattr(obj, "tmdb_id", None),
+                    content_type="tv" if media_type == "series" else "movie",
+                    manual_poster_url=getattr(obj, "poster_url", None),
+                    code=code,
+                    topic_chat_id=topic_chat_id,
+                    topic_id=safe_topic_id,
+                    original_title=getattr(obj, "original_title", None),
+                )
+                if new_url and new_url != obj.poster_url:
+                    obj.poster_url = new_url
+                    await db.commit()
+                    await delete_cache_pattern("cache:movies:*" if media_type == "movie" else "cache:series:*")
+                    await delete_cache_pattern("cache:search:*")
+                return new_url
     except Exception as exc:
         logger.warning("Poster localization background task failed (%s #%s): %s", media_type, media_id, exc)
         return None
@@ -329,6 +331,7 @@ async def backfill_one_unlocalized_poster(
         return {"localized": 0, "skipped": 0, "capped": True}
 
     from app.core.cache import delete_cache_pattern
+    from app.core.quota_budget import get_render_media_lock
     from app.infrastructure.db.models.movie import MovieModel
     from app.infrastructure.db.models.series import SeriesModel
     from app.infrastructure.external.poster_localizer import localize_poster_and_upload
@@ -366,16 +369,17 @@ async def backfill_one_unlocalized_poster(
             continue
         await _inc_backfill_daily_count(day_key)
         safe_topic_id = await _safe_topic_id_if_unique(db, media_type, int(obj.id), topic_id)
-        new_url = await localize_poster_and_upload(
-            title=obj.title,
-            tmdb_id=getattr(obj, "tmdb_id", None),
-            content_type="tv" if media_type == "series" else "movie",
-            manual_poster_url=getattr(obj, "poster_url", None),
-            code=code,
-            topic_chat_id=topic_chat_id,
-            topic_id=safe_topic_id,
-            original_title=getattr(obj, "original_title", None),
-        )
+        async with get_render_media_lock():
+            new_url = await localize_poster_and_upload(
+                title=obj.title,
+                tmdb_id=getattr(obj, "tmdb_id", None),
+                content_type="tv" if media_type == "series" else "movie",
+                manual_poster_url=getattr(obj, "poster_url", None),
+                code=code,
+                topic_chat_id=topic_chat_id,
+                topic_id=safe_topic_id,
+                original_title=getattr(obj, "original_title", None),
+            )
         if new_url and new_url != obj.poster_url:
             obj.poster_url = new_url
             await db.flush()

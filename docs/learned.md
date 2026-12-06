@@ -79,6 +79,10 @@
 - Concept: **Idempotent Retry + BackgroundTasks Fallback** — Qayta urinishda avval muvaffaqiyatli chiqqan (`published`) tarmoqlarni o'tkazib yuborish dublikat postlarni oldini oladi; `publish_now` bosilganda esa fon worker kutmasdan `BackgroundTasks` orqali darhol ishga tushirish tez reaksiya beradi.
 - Analogy: 5 ta do'konga posilka yuborganda 2 tasi allaqachon qabul qilgan bo'lsa, qayta jo'natishda faqat yetib bormagan 3 tasiga yuborish va kuryerni kechki mashinani kutmasdan hoziroq yo'lga chiqarish.
 
+## Poison-Pill Retry Bounds & Sequential S1:E1 Continuity
+- Concept: **Bounded Attempt Stamping (`[1/2]`->`failed`) + Fail-Fast Sequential Series Lock** — Konteyner xotiradan yiqilganda (`OOM`) muammoli SMM klip (`poison pill`) cheksiz qayta ishga tushib jadvalni to'xtatmasligi uchun urinish soni stage ichida belgilanadi va 2-marta ham yiqilsa `failed` ga o'tkaziladi; serialda esa `1-qism` yoki ketma-ket navbatdagi qism o'tmasa, keyingi qismlarga sakramay jarayon to'xtatiladi.
+- Analogy: Yuk mashinasi bitta og'ir toshdan ikki marta sinsa, uchinchi marta o'sha toshni yana yuklab yo'lni to'sib qo'ymasdan uni chetga olib qolgan yuklarni yetkazish; serial kitobining 1-bobini bosmasdan 2-3-boblarini sotuvga chiqarmaslik.
+
 ## Stateless HMAC Signed Stream Token
 - Concept: **Stateless HMAC-SHA256 Token** — Render backend video baytlarini tashimasdan va VPS'ga Supabase bazasini ochmasdan, faqat `chat_id`, `message_id` va `exp` ni umumiy maxfiy kalit bilan imzolab beradi; stream server esa `hmac.compare_digest` bilan imzoni tekshirib to'g'ridan-to'g'ri MTProto'dan uzatadi.
 - Analogy: Kassada maxsus muhr bosilgan va vaqti yozilgan kino chiptasi — eshikdagi nazoratchi markaziy bazaga qo'ng'iroq qilib tekshirmasdan, faqat muhr haqiqiyligi va chipta muddatini ko'rib zalga kiritadi.

@@ -69,7 +69,8 @@ def is_schedule_due(
         return False
     cur_hhmm = now.strftime("%H:%M")
     cur_hour = now.strftime("%H:")
-    slot_match = any(s == cur_hhmm or s.startswith(cur_hour) for s in schedule_hours)
+    due_slots = [s for s in schedule_hours if s and s <= cur_hhmm]
+    slot_match = any(s == cur_hhmm or s.startswith(cur_hour) for s in schedule_hours) or (daily_count < len(due_slots))
     if not slot_match:
         return False
     if last_published_at:
@@ -642,9 +643,13 @@ async def process_generating_job(
     bot_handle = cfg.bot_username or os.getenv("BOT_USERNAME", "@MediaPlusOfficialBot")
     out_file = os.path.join(uploads_dir, f"clip_{job.id}.mp4")
 
+    prev_stage = (getattr(job, "progress_stage", None) or "").strip()
+    attempt_prefix = "[2/2] " if prev_stage.startswith("[1/2]") else "[1/2] "
+
     async def _on_progress(pct: int, stage: str) -> None:
         job.progress_pct = pct
-        job.progress_stage = stage
+        clean_stage = stage[6:] if stage.startswith(("[1/2] ", "[2/2] ")) else stage
+        job.progress_stage = f"{attempt_prefix}{clean_stage}"[:64]
         await db.flush()
         try:
             await db.commit()
@@ -652,6 +657,7 @@ async def process_generating_job(
             pass
 
     try:
+        await _on_progress(1, "Tayyorlanmoqda...")
         scene_meta = await _resolve_scene_meta(db, job) if job.start_sec <= 0 else {}
         poster_url = await _resolve_media_poster_url(db, job)
         storage_msg = await _fetch_storage_message_safe(tg_client, storage_chat_id, storage_msg_id)
@@ -824,17 +830,25 @@ async def process_publish_job(
     display_code, _, _, _ = await _resolve_job_media(db, job)
 
     target_path = (job.clip_path or f"uploads/smm/clip_{job.id}.mp4").strip()
-    if not os.path.exists(target_path) and getattr(job, "clip_storage_message_id", None) and tg_client and storage_chat_id:
-        try:
-            os.makedirs(os.path.dirname(os.path.abspath(target_path)), exist_ok=True)
-            msg = await tg_client.get_messages(storage_chat_id, ids=int(job.clip_storage_message_id))
-            if msg and getattr(msg, "media", None):
-                tmp_path = f"{target_path}.tmp.{uuid.uuid4().hex}"
-                await tg_client.download_media(msg, file=tmp_path)
-                if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
-                    os.replace(tmp_path, target_path)
-        except Exception as exc:
-            logger.warning("SMM clip restore before publish failed for job #%s: %s", job.id, exc)
+    if not os.path.exists(target_path) and getattr(job, "clip_storage_message_id", None):
+        if tg_client and storage_chat_id:
+            try:
+                os.makedirs(os.path.dirname(os.path.abspath(target_path)), exist_ok=True)
+                msg = await tg_client.get_messages(storage_chat_id, ids=int(job.clip_storage_message_id))
+                if msg and getattr(msg, "media", None):
+                    tmp_path = f"{target_path}.tmp.{uuid.uuid4().hex}"
+                    await tg_client.download_media(msg, file=tmp_path)
+                    if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
+                        os.replace(tmp_path, target_path)
+            except Exception as exc:
+                logger.warning("SMM clip restore before publish failed for job #%s: %s", job.id, exc)
+        if not os.path.exists(target_path):
+            try:
+                from app.api.v1.smm import _restore_clip_from_telegram
+
+                await _restore_clip_from_telegram(target_path, int(job.clip_storage_message_id))
+            except Exception as rest_exc:
+                logger.warning("SMM fallback clip restore failed for job #%s: %s", job.id, rest_exc)
 
     if not dispatcher:
         dispatcher = MultiPlatformDispatcher()
@@ -860,15 +874,19 @@ async def process_publish_job(
         )
         pub_iso = datetime.now(timezone.utc).isoformat()
         for plat, res in results.items():
+            prev_p = status_map.get(plat) if isinstance(status_map.get(plat), dict) else {}
+            prev_retries = int(prev_p.get("retries") or 0)
             is_policy_skip = (not res.success) and any(
                 k in str(res.error or "") for k in ("tavsiya qoidasi:", "Reels 90s dan oshsa", "watermark")
             )
+            new_status = "published" if res.success else ("skipped" if is_policy_skip else "failed")
             status_map[plat] = {
                 "enabled": True,
-                "status": "published" if res.success else ("skipped" if is_policy_skip else "failed"),
+                "status": new_status,
                 "post_id": res.post_id,
                 "error": res.error,
                 **({"published_at": pub_iso} if res.success else {}),
+                **({"retries": prev_retries + (1 if prev_p.get("status") == "failed" else 0)} if new_status == "failed" else {}),
             }
             if not res.success and not is_policy_skip:
                 await send_admin_alert(
@@ -884,7 +902,85 @@ async def process_publish_job(
     job.progress_stage = "Nashr qilindi" if any_ok else "Nashrda xatolik"
     await db.flush()
     await db.refresh(job)
+    all_done = all(
+        (status_map.get(p) or {}).get("status") in ("published", "skipped")
+        for p in (cfg.enabled_platforms or [])
+    )
+    if all_done and getattr(job, "clip_storage_message_id", None) and target_path and os.path.exists(target_path):
+        try:
+            os.remove(target_path)
+        except OSError:
+            pass
     return job
+
+
+def _effective_publish_dt(job: SmmClipJobModel) -> Optional[datetime]:
+    """Resolve real publish timestamp from platforms_status[*].published_at before falling back to scheduled_at/updated_at."""
+    ps = job.platforms_status if isinstance(job.platforms_status, dict) else {}
+    pub_dts: list[datetime] = []
+    for v in ps.values():
+        if isinstance(v, dict) and v.get("status") == "published" and v.get("published_at"):
+            try:
+                dt = datetime.fromisoformat(str(v["published_at"]).replace("Z", "+00:00"))
+                pub_dts.append(dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+            except ValueError:
+                pass
+    if pub_dts:
+        return max(pub_dts)
+    ref = getattr(job, "scheduled_at", None) or getattr(job, "updated_at", None)
+    if ref and ref.tzinfo is None:
+        return ref.replace(tzinfo=timezone.utc)
+    return ref
+
+
+async def _fail_crashed_generating_jobs(db: AsyncSession, cfg: SmmSettingsModel) -> int:
+    """Break infinite OOM/crash loops by failing generating jobs that already crashed on attempt 2."""
+    stuck = (
+        await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "generating"))
+    ).scalars().all()
+    failed_cnt = 0
+    for j in stuck:
+        st_txt = (getattr(j, "progress_stage", None) or "").strip()
+        if st_txt.startswith("[2/2]"):
+            j.status = "failed"
+            j.progress_stage = "Render crash: 2 urinishda ham to'xtadi"
+            failed_cnt += 1
+            await send_admin_alert(
+                f"smm_crash:{j.id}",
+                f"🛑 <b>SMM Klip Render Crash (#{j.id})</b>\n🎬 {j.title} (#{j.movie_code})\n❌ 2 urinishda ham Render xotira/vaqt limitidan chiqdi va failed ga o'tkazildi.",
+                admin_telegram_id=getattr(cfg, "admin_telegram_id", None),
+            )
+    if failed_cnt:
+        await db.flush()
+    return failed_cnt
+
+
+async def _pick_partial_failed_retry_job(
+    db: AsyncSession,
+    cfg: SmmSettingsModel,
+    since_utc: datetime,
+) -> Optional[SmmClipJobModel]:
+    """Find one recently completed job with a retryable failed platform (excluding policy skips)."""
+    rows = (
+        await db.execute(
+            select(SmmClipJobModel)
+            .where(SmmClipJobModel.status == "completed", SmmClipJobModel.created_at >= since_utc)
+            .order_by(SmmClipJobModel.id.desc())
+            .limit(10)
+        )
+    ).scalars().all()
+    enabled = set(cfg.enabled_platforms or [])
+    for j in rows:
+        ps = j.platforms_status if isinstance(j.platforms_status, dict) else {}
+        if any(
+            p in enabled
+            and isinstance(ps.get(p), dict)
+            and ps[p].get("status") == "failed"
+            and int(ps[p].get("retries") or 0) < 2
+            for p in ps
+        ):
+            return j
+    return None
 
 
 async def run_smm_worker_tick(
@@ -894,10 +990,12 @@ async def run_smm_worker_tick(
     base_public_url: str = "",
     now_local: Optional[datetime] = None,
 ) -> dict:
-    """Execute one non-blocking SMM worker tick (generate 1 clip + publish 1 due job)."""
+    """Execute one non-blocking SMM worker tick (recover crashes, publish due, generate 1 clip)."""
     cfg = (await db.execute(select(SmmSettingsModel).where(SmmSettingsModel.id == 1))).scalar_one_or_none()
     if not cfg:
         return {"generated": 0, "published": 0}
+
+    await _fail_crashed_generating_jobs(db, cfg)
 
     now_local = now_local or datetime.now(TASHKENT_TZ)
     day_start_utc = now_local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
@@ -905,10 +1003,49 @@ async def run_smm_worker_tick(
     monthly_limit = max(1, int(os.getenv("SMM_MONTHLY_LIMIT", "90")))
     daily_limit = max(1, int(cfg.daily_limit or 3))
 
-    daily_cnt = (await db.execute(select(func.count()).select_from(SmmClipJobModel).where(SmmClipJobModel.status == "completed", SmmClipJobModel.updated_at >= day_start_utc))).scalar() or 0
-    monthly_cnt = (await db.execute(select(func.count()).select_from(SmmClipJobModel).where(SmmClipJobModel.status == "completed", SmmClipJobModel.updated_at >= month_start_utc))).scalar() or 0
+    completed_month = (
+        await db.execute(
+            select(SmmClipJobModel).where(
+                SmmClipJobModel.status == "completed",
+                SmmClipJobModel.updated_at >= month_start_utc,
+            )
+        )
+    ).scalars().all()
+    pub_dts = [dt for j in completed_month if (dt := _effective_publish_dt(j)) is not None]
+    daily_cnt = sum(1 for dt in pub_dts if dt >= day_start_utc)
+    monthly_cnt = sum(1 for dt in pub_dts if dt >= month_start_utc)
+    last_pub = max(pub_dts) if pub_dts else None
 
     generated, published = 0, 0
+    now_utc = datetime.now(timezone.utc)
+    pub_job = (await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "publishing").order_by(SmmClipJobModel.id.asc()).limit(1))).scalar_one_or_none()
+    if not pub_job:
+        pub_job = (
+            await db.execute(
+                select(SmmClipJobModel)
+                .where(
+                    SmmClipJobModel.status == "scheduled",
+                    SmmClipJobModel.scheduled_at.isnot(None),
+                    SmmClipJobModel.scheduled_at <= now_utc,
+                )
+                .order_by(SmmClipJobModel.id.asc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    if pub_job:
+        await process_publish_job(
+            db,
+            pub_job,
+            cfg,
+            base_public_url=base_public_url,
+            tg_client=tg_client,
+            storage_chat_id=storage_chat_id,
+        )
+        published = 1
+        daily_cnt += 1
+        monthly_cnt += 1
+        last_pub = now_utc
+
     gen_job = (
         await db.execute(
             select(SmmClipJobModel)
@@ -965,30 +1102,16 @@ async def run_smm_worker_tick(
             if int(buffered) == 0 or need_prime_rubric:
                 gen_job = await auto_pick_catalog_movie(db, now_local=now_local, rubric_only=(int(buffered) > 0 and need_prime_rubric))
     if gen_job and tg_client and storage_chat_id:
+        import gc
         from app.core.quota_budget import get_render_media_lock
 
         async with get_render_media_lock():
             updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
+        gc.collect()
         if updated_gen.status != "failed":
             generated = 1
 
-    pub_job = (await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "publishing").order_by(SmmClipJobModel.id.asc()).limit(1))).scalar_one_or_none()
-    if not pub_job:
-        now_utc = datetime.now(timezone.utc)
-        pub_job = (
-            await db.execute(
-                select(SmmClipJobModel)
-                .where(
-                    SmmClipJobModel.status == "scheduled",
-                    SmmClipJobModel.scheduled_at.isnot(None),
-                    SmmClipJobModel.scheduled_at <= now_utc,
-                )
-                .order_by(SmmClipJobModel.id.asc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
     if not pub_job and cfg.mode == "FULL_AUTO":
-        last_pub = (await db.execute(select(func.max(SmmClipJobModel.updated_at)).where(SmmClipJobModel.status == "completed"))).scalar()
         if is_schedule_due(
             cfg.schedule_hours,
             now_local,
@@ -1004,17 +1127,29 @@ async def run_smm_worker_tick(
                 else (SmmClipJobModel.id.asc(),)
             )
             pub_job = (await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "scheduled").order_by(*sched_order).limit(1))).scalar_one_or_none()
+            if pub_job:
+                await process_publish_job(
+                    db,
+                    pub_job,
+                    cfg,
+                    base_public_url=base_public_url,
+                    tg_client=tg_client,
+                    storage_chat_id=storage_chat_id,
+                )
+                published = 1
 
-    if pub_job:
-        await process_publish_job(
-            db,
-            pub_job,
-            cfg,
-            base_public_url=base_public_url,
-            tg_client=tg_client,
-            storage_chat_id=storage_chat_id,
-        )
-        published = 1
+    if not pub_job and generated == 0:
+        retry_job = await _pick_partial_failed_retry_job(db, cfg, day_start_utc - timedelta(days=2))
+        if retry_job:
+            await process_publish_job(
+                db,
+                retry_job,
+                cfg,
+                base_public_url=base_public_url,
+                tg_client=tg_client,
+                storage_chat_id=storage_chat_id,
+            )
+            published = 1
 
     if generated == 0 and published == 0 and os.getenv("POSTER_BACKFILL_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}:
         try:

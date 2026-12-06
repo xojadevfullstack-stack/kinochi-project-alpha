@@ -305,6 +305,34 @@ def is_split_part_video_message(m: Any) -> bool:
 
 
 
+def _has_episode_token(fn: str, tx: str, n: int) -> bool:
+    ep_patterns = [
+        rf"\b{n}\s*[-_]?\s*qism\b",
+        rf"\b{n}\s*[-_]?\s*seriya\b",
+        rf"\b{n}\s*[-_]?\s*(?:ep|episode)\b",
+        rf"\b(?:q|ep)0*{n}\b",
+        rf"\bf\d+q0*{n}\b",
+        rf"\bs\d+\s*[-_.]?\s*e0*{n}\b",
+        rf"(?<![a-z0-9])e0*{n}(?![a-z0-9])",
+        rf"(?:^|[._\-\s\[(])0*{n}(?:\.\w{{2,4}}$|[._\-\s\])])",
+    ]
+    return any(re.search(pat, fn) or re.search(pat, tx) for pat in ep_patterns)
+
+
+def _extract_anitoob_cap_ep(cap: str, target_season: int = 1) -> Optional[int]:
+    if not cap:
+        return None
+    low = cap.lower()
+    m_se = re.search(r'\bs0*(\d+)\s*[-_.]?\s*e0*(\d+)\b', low)
+    if m_se:
+        return int(m_se.group(2)) if int(m_se.group(1)) == target_season else None
+    m_sea = re.search(r'(\d+)\s*[-_]?\s*(?:fasl|mavsum)\b', low)
+    if m_sea and int(m_sea.group(1)) != target_season:
+        return None
+    m_q = re.search(r'(\d+)\s*[-_]?\s*qism\b', low) or re.search(r'qismi?\s*:\s*(\d+)', low)
+    return int(m_q.group(1)) if m_q else None
+
+
 def matches_episode(m: Any, ep_num: int, total_eps: int = 12) -> bool:
     """
     Video xabar berilgan qism raqamiga (ep_num) mos kelishini aniqlash.
@@ -313,30 +341,12 @@ def matches_episode(m: Any, ep_num: int, total_eps: int = 12) -> bool:
         return True
     fn = (getattr(getattr(m, "file", None), "name", "") or "").lower()
     tx = (getattr(m, "text", "") or getattr(m, "caption", "") or "").lower()
-    ep_patterns = [
-        rf"\b{ep_num}\s*[-_]?\s*qism\b",
-        rf"\b{ep_num}\s*[-_]?\s*seriya\b",
-        rf"\b{ep_num}\s*[-_]?\s*ep\b",
-        rf"\bq0*{ep_num}\b",
-        rf"\bep0*{ep_num}\b",
-        rf"\bf\d+q0*{ep_num}\b",
-    ]
-    for pat in ep_patterns:
-        if re.search(pat, fn) or re.search(pat, tx):
-            return True
-    other_ep_found = False
-    for other in range(1, total_eps + 5):
-        if other == ep_num:
-            continue
-        if re.search(rf"\b{other}\s*[-_]?\s*qism\b", fn) or re.search(rf"\b{other}\s*[-_]?\s*qism\b", tx):
-            other_ep_found = True
-            break
-        if re.search(rf"\bq0*{other}\b", fn) or re.search(rf"\bf\d+q0*{other}\b", fn):
-            other_ep_found = True
-            break
-    if not other_ep_found:
+    if _has_episode_token(fn, tx, ep_num):
         return True
-    return False
+    for other in range(1, min(total_eps + 5, 1900)):
+        if other != ep_num and _has_episode_token(fn, tx, other):
+            return False
+    return True
 
 
 def extract_message_duration(m: Any) -> Optional[int]:
@@ -1626,8 +1636,6 @@ class TelethonModeratorPipeline:
                     print(f"  ⏭ [{s_num}-mavsum] {ep_k}-qism allaqachon bazada bor ({season_total_done}/{total_eps_in_season}), o'tkazib yuborildi.", flush=True)
                 else:
                     ep_pass_queue.append(ep_k)
-            # Ikkinchi zaxira urinish (agar biror oraliq qism, masalan 9-qism, bot kechikishi tufayli tushib qolsa, sikl oxirida qayta olinadi)
-            ep_pass_queue.extend(list(ep_pass_queue))
             permanently_skipped_eps: set[int] = set()
 
             for ep_num in ep_pass_queue:
@@ -1727,11 +1735,11 @@ class TelethonModeratorPipeline:
                     break
 
                 if target_r_idx is None:
-                    logger.warning(f"⚠️ {s_num}-Mavsum, {ep_num}-qism tugmasi menyuda topilmadi, o'tkazib yuborildi.")
-                    if series_id is None and s_num == 1 and ep_num == 1:
-                        QueueManager().update_status(item.id, "rejected", error_message="s1_e1_button_not_found")
+                    logger.warning(f"⚠️ {s_num}-Mavsum, {ep_num}-qism tugmasi menyuda topilmadi, tartib buzilmasligi uchun to'xtatildi.")
+                    if s_num == 1 and ep_num == 1 and 1 not in existing_eps:
+                        await QueueManager().update_status_async(item.id, "rejected", error_message="s1_e1_button_not_found")
                         return False
-                    continue
+                    break
 
                 season_total_done = len(existing_eps)
                 logger.info(f"\n--- 📺 {s_num}-Mavsum, {ep_num}-qism yuklanmoqda ({btn_name}) [Qism: {ep_num}/{total_eps_in_season}, yuklangan: {season_total_done}] ---")
@@ -1876,12 +1884,13 @@ class TelethonModeratorPipeline:
                     if not ep_video_msg:
                         logger.warning(f"❌ {s_num}-Mavsum, {ep_num}-qism videosi botdan qabul qilinmadi!")
                         if getattr(item, "status", None) == "needs_review":
-                            QueueManager().update_status(item.id, "needs_review", error_message=getattr(item, "reason", "series_video_title_mismatch"))
+                            await QueueManager().update_status_async(item.id, "needs_review", error_message=getattr(item, "reason", "series_video_title_mismatch"))
                             return False
-                        if series_id is None and s_num == 1 and ep_num == 1:
-                            QueueManager().update_status(item.id, "rejected", error_message="s1_e1_video_not_received")
+                        if s_num == 1 and ep_num == 1 and 1 not in existing_eps:
+                            await QueueManager().update_status_async(item.id, "rejected", error_message="s1_e1_video_not_received")
                             return False
-                        continue
+                        last_ep_error = last_ep_error or f"ep_{ep_num}_video_not_received"
+                        break
 
                     # 4d: Fasl/qism raqami donor tugma matni + fayl nomi + caption'dan, ziddiyat bo'lsa needs_review
                     v_fname = getattr(getattr(ep_video_msg, "file", None), "name", None) or ""
@@ -1929,10 +1938,11 @@ class TelethonModeratorPipeline:
                     )
                     if not storage_msg:
                         logger.error(f"❌ {ep_num}-qism Storage kanalga yuklanmadi!")
-                        if series_id is None and s_num == 1 and ep_num == 1:
-                            QueueManager().update_status(item.id, "failed", error_message="s1_e1_storage_upload_failed")
+                        if s_num == 1 and ep_num == 1 and 1 not in existing_eps:
+                            await QueueManager().update_status_async(item.id, "failed", error_message="s1_e1_storage_upload_failed")
                             return False
-                        continue
+                        last_ep_error = last_ep_error or f"ep_{ep_num}_storage_upload_failed"
+                        break
 
                     ep_bot_file_id = None
                     try:
@@ -1975,15 +1985,18 @@ class TelethonModeratorPipeline:
                         d_codes = ",".join(d.get("code", "unknown") for d in f_defects)
                         last_ep_error = f"final_check_failed:{d_codes}"
                         permanently_skipped_eps.add(ep_num)
-                        if series_id is None and s_num == 1 and ep_num == 1:
+                        if s_num == 1 and ep_num == 1 and 1 not in existing_eps:
                             await QueueManager().update_status_async(item.id, "rejected", error_message=f"s1_e1_final_check_failed:{d_codes}")
                             return False
-                        continue
+                        break
 
                     # 1.5 Vision-First Smart Enricher (yangi serialning 1-qismi uchun kadrdan haqiqiy nom + TMDb boyitish)
                     if series_id is None and s_num == 1 and ep_num == 1:
                         try:
-                            s1e1_frames = await self.verifier.extract_frames_from_message(self.client, storage_msg, num_frames=3, chunk_size_mb=15)
+                            from app.core.quota_budget import get_render_media_lock
+
+                            async with get_render_media_lock():
+                                s1e1_frames = await self.verifier.extract_frames_from_message(self.client, storage_msg, num_frames=3, chunk_size_mb=15)
                             s1e1_fname = getattr(getattr(storage_msg, "file", None), "name", None) or getattr(getattr(ep_video_msg, "file", None), "name", None)
                             vg_res = {}
                             if s1e1_frames:
@@ -2059,10 +2072,10 @@ class TelethonModeratorPipeline:
                             )
                         last_ep_error = f"vision_mismatch:{v_err}"
                         permanently_skipped_eps.add(ep_num)
-                        if series_id is None and s_num == 1 and ep_num == 1:
+                        if s_num == 1 and ep_num == 1 and 1 not in existing_eps:
                             await QueueManager().update_status_async(item.id, "rejected", error_message=f"vision_mismatch:{v_err}")
                             return False
-                        continue
+                        break
 
                     # 1.7 Topicga yuklashdan OLDIN DB/multi-title dublikat tekshiruvi (Telegramga takroriy video yubormaslik uchun!)
                     existing_orphan_ep_id = None
@@ -2331,6 +2344,13 @@ class TelethonModeratorPipeline:
 
                     uploaded_count += 1
                     existing_eps.add(ep_num)
+                    if uploaded_count == 1 and series_id:
+                        await localize_media_poster_safe(
+                            "series",
+                            series_id,
+                            tmdb_id=meta.get("tmdb_id"),
+                            poster_url=meta.get("poster_url"),
+                        )
                     season_total_done = len(existing_eps)
                     logger.info(f"✅ {s_num}-Mavsum, {ep_num}-qism to'liq yuklandi va bazaga bog'landi! (Storage Msg: {storage_msg.id})")
                     print(f"  ✅ [{s_num}-mavsum] {ep_num}-qism saqlandi va ulandi ({season_total_done}/{total_eps_in_season})", flush=True)
@@ -3560,9 +3580,9 @@ class TelethonModeratorPipeline:
                     latest_btn_msg = v_msg
 
             if not v_msg or not is_video_message(v_msg):
-                logger.warning(f"❌ {current_ep}-qism videosi olinmadi, keyingisiga o'tilmoqda.")
-                current_ep += 1
-                continue
+                logger.warning(f"❌ {current_ep}-qism videosi olinmadi, tartib buzilmasligi uchun to'xtatildi.")
+                failed_ep_count += 1
+                break
 
             ep_outcome = await self._save_and_publish_anime_episode(
                 item=item,
@@ -3588,11 +3608,17 @@ class TelethonModeratorPipeline:
                 continue
             if ep_outcome in ("rejected", "error", "retry_skip"):
                 failed_ep_count += 1
-                current_ep += 1
-                continue
+                break
 
             downloaded_in_session += 1
             new_uploaded_in_session += 1
+            if new_uploaded_in_session == 1 and series_id and not existing_series_id:
+                await localize_media_poster_safe(
+                    "series",
+                    series_id,
+                    tmdb_id=meta.get("tmdb_id"),
+                    poster_url=meta.get("poster_url") or item.poster_url,
+                )
             existing_episodes_set.add(current_ep)
             item.downloaded_episodes = downloaded_in_session
             await QueueManager().update_status_async(
@@ -3727,13 +3753,19 @@ class TelethonModeratorPipeline:
 
         if not year or not genres_text:
             try:
-                from scraper.anitoob_parser import get_anitoob_catalog
+                from scraper.anitoob_parser import fetch_anitoob_metadata_async, get_anitoob_catalog
                 cat = get_anitoob_catalog()
                 c_info = cat.get(str(code), {})
                 if not year:
                     year = c_info.get("year")
                 if not genres_text and c_info.get("genres"):
                     genres_text = ", ".join(c_info.get("genres", []))
+                if not year or not genres_text:
+                    html_info = await fetch_anitoob_metadata_async(str(code))
+                    if isinstance(html_info, dict):
+                        year = year or html_info.get("year")
+                        if not genres_text and html_info.get("genres"):
+                            genres_text = ", ".join(html_info.get("genres", []))
             except Exception:
                 pass
 
@@ -4345,8 +4377,6 @@ class TelethonModeratorPipeline:
                 ))
                 season_id = s_season.id
                 await session.commit()
-                season_id = s_season.id
-                await session.commit()
 
         total_ep_count = ep_count
         downloaded_in_session = len(existing_episodes_set)
@@ -4365,10 +4395,9 @@ class TelethonModeratorPipeline:
             recent_bot_msgs = await self.client.get_messages(target_bot, limit=burst_limit)
             for m in reversed(recent_bot_msgs):
                 if m.id > card_msg.id and is_video_message(m):
-                    cap = (m.message or "").lower()
-                    m_q = re.search(r'(\d+)\s*-\s*qism', cap) or re.search(r'qismi?\s*:\s*(\d+)', cap)
-                    if m_q:
-                        ep_video_map[int(m_q.group(1))] = m
+                    ep_k = _extract_anitoob_cap_ep(m.message or "", target_season=target_season_num)
+                    if ep_k:
+                        ep_video_map[ep_k] = m
             if ep_video_map:
                 logger.info(f"📦 [ANITOOB] Botdan {len(ep_video_map)} ta qism xabari aniqlandi: {sorted(list(ep_video_map.keys()))}")
                 total_ep_count = max(total_ep_count, max(ep_video_map.keys()))
@@ -4406,10 +4435,9 @@ class TelethonModeratorPipeline:
                     recent_check = await self.client.get_messages(target_bot, limit=60)
                     for m in reversed(recent_check):
                         if m.id > card_msg.id and is_video_message(m):
-                            cap = (m.message or "").lower()
-                            m_q = re.search(r'(\d+)\s*-\s*qism', cap) or re.search(r'qismi?\s*:\s*(\d+)', cap)
-                            if m_q and int(m_q.group(1)) not in ep_video_map:
-                                ep_video_map[int(m_q.group(1))] = m
+                            ep_k = _extract_anitoob_cap_ep(m.message or "", target_season=target_season_num)
+                            if ep_k and ep_k not in ep_video_map:
+                                ep_video_map[ep_k] = m
                     v_msg = ep_video_map.get(current_ep)
                 except Exception:
                     pass
@@ -4631,11 +4659,17 @@ class TelethonModeratorPipeline:
                 continue
             if ep_outcome in ("rejected", "error", "retry_skip"):
                 failed_ep_count += 1
-                current_ep += 1
-                continue
+                break
 
             downloaded_in_session += 1
             new_uploaded_in_session += 1
+            if new_uploaded_in_session == 1 and series_id and not existing_series_id:
+                await localize_media_poster_safe(
+                    "series",
+                    series_id,
+                    tmdb_id=meta.get("tmdb_id"),
+                    poster_url=meta.get("poster_url") or item.poster_url,
+                )
             existing_episodes_set.add(current_ep)
             item.downloaded_episodes = downloaded_in_session
             consecutive_missing = 0

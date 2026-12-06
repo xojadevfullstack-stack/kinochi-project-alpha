@@ -153,6 +153,35 @@ def should_trigger_vision_check(kind: str, payload: Optional[Dict[str, Any]] = N
     return True
 
 
+def _compact_title(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
+
+
+def _is_detected_title_alias(expected_title: str, detected_title: str, extra_aliases: Optional[list[str]] = None) -> bool:
+    det_c = _compact_title(detected_title)
+    if len(det_c) < 3:
+        return False
+    candidates = [expected_title, *(extra_aliases or [])]
+    try:
+        from scraper.smart_enricher import ANIME_TITLE_MAP
+        exp_c = _compact_title(expected_title)
+        for k, entry in ANIME_TITLE_MAP.items():
+            pool = [k, entry.get("uz", ""), entry.get("en", ""), entry.get("orig", ""), entry.get("ru", "")]
+            if any(_compact_title(p) == exp_c or (exp_c and exp_c in _compact_title(p)) for p in pool if p):
+                candidates.extend(pool)
+    except Exception:
+        pass
+    for cand in candidates:
+        cand_c = _compact_title(cand)
+        if not cand_c:
+            continue
+        if det_c == cand_c:
+            return True
+        if len(det_c) >= 5 and len(cand_c) >= 5 and (det_c in cand_c or cand_c in det_c):
+            return True
+    return False
+
+
 async def verify_autopilot_media_vision(
     client,
     verifier,
@@ -162,7 +191,8 @@ async def verify_autopilot_media_vision(
     season_number: Optional[int] = None,
     episode_number: Optional[int] = None,
     num_frames: int = 3,
-    chunk_size_mb: int = 15
+    chunk_size_mb: int = 15,
+    expected_aliases: Optional[list[str]] = None,
 ) -> Tuple[bool, Optional[str]]:
     """
     Avtopilot uchun yengil va xavfsiz AI Vision darvozasi:
@@ -229,9 +259,19 @@ async def verify_autopilot_media_vision(
                     "kinochilar",
                     "asilmedia",
                     "uzmovi",
+                    "generic anime",
+                    "anime scene",
+                    "anime opening",
+                    "opening scene",
+                    "title card",
+                    "closing credits",
+                    "end credits",
                 )
             )
         )
+
+        if not is_match and _is_detected_title_alias(title, det_title, extra_aliases=expected_aliases):
+            is_match = True
 
         if not is_match and confidence in ("HIGH", "MEDIUM") and not is_inconclusive_title:
             err_msg = f"Vision Mismatch ({len(frames)} frames): Kutilgan '{title}' S{season_number}E{episode_number}, lekin kadrda '{det_title}' ({reason})"

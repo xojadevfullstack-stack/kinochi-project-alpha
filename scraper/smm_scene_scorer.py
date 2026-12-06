@@ -296,7 +296,9 @@ def _sample_window_visuals(video_path: str, start_sec: float, duration_sec: floa
             ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
             if ok:
                 frames_b64.append(base64.b64encode(buf).decode("utf-8"))
+    import gc
     cap.release()
+    gc.collect()
     mean_motion = motion_sum / max(1, steps)
     motion_score = min(45.0, mean_motion * 1.6)
     cut_score = min(35.0, cut_count * 6.0)
@@ -415,7 +417,9 @@ async def select_best_scene_start(
         cap = cv2.VideoCapture(video_path)
         fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
         total_dur = (cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps) if fps > 0 else 0.0
-        cap.release()
+        import gc
+    cap.release()
+    gc.collect()
 
     end_limit = min(total_dur, scan_end_sec) if scan_end_sec else total_dur
     usable_span = max(0.0, end_limit - scan_start_sec - clip_duration)
@@ -423,7 +427,9 @@ async def select_best_scene_start(
     candidates: List[Dict[str, Any]] = []
 
     curr = scan_start_sec
-    while curr <= scan_start_sec + usable_span + 0.01 and len(candidates) < 6:
+    import os
+    max_cand = 4 if os.getenv("SMM_LOW_RAM", "true").strip().lower() in {"1", "true", "yes", "on"} else 6
+    while curr <= scan_start_sec + usable_span + 0.01 and len(candidates) < max_cand:
         vis_score, frames_b64 = await asyncio.to_thread(_sample_window_visuals, video_path, curr, clip_duration)
         prof = await asyncio.to_thread(_measure_audio_profile, ffmpeg, video_path, curr, min(clip_duration, 20.0))
         audio_score = score_audio_profile(prof)
@@ -522,7 +528,9 @@ async def evaluate_rendered_clip_quality(
         cnt = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
         if fps > 0 and cnt > 0:
             total_dur = cnt / fps
-        cap.release()
+        import gc
+    cap.release()
+    gc.collect()
     probe_dur = max(1.5, min(20.0, total_dur - 0.3))
     prof = await asyncio.to_thread(_measure_audio_profile, ffmpeg, video_path, 0.0, probe_dur)
     sil_ratio = float(prof.get("silent_ratio", 0.0))
