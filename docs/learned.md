@@ -335,3 +335,12 @@
 ## Denormalized Multilingual Search Aliases & Thought-Part Filtering
 - Concept: **Denormalized Multilingual Search Columns (`title_ru`, `title_en`, `original_title`, `search_aliases`) + `extract_gemini_text`** — TMDb dan tayyor keladigan `ru`/`en`/`orig` nomlarni va ularning kirill-lotin translit/apostrofsiz shakllarini bitta jadvalda saqlash `JOIN` siz barcha tildagi qidiruvlarni ta'minlaydi; Gemma 4 javoblarida esa `thought: True` qismini tashlab oxirgi matnni olish tarjima kesilishining oldini oladi.
 - Analogy: Kutubxona kartotekasida har bir kitobning o'zbekcha, ruscha, inglizcha va asl nomlarini bitta varaqning o'ziga yozib qo'yishga o'xshaydi — kitobxon qaysi tilda so'rasa ham darhol topiladi; muharrirning qoralama fikrlarini (`thought`) esa yakuniy sarlavha bilan aralashtirmasdan ajratib tashlash kerak.
+
+## Orthogonal Query Predicates & Pagination State Parity
+- Concept: **Unconditional SQL Exclusion Predicate + Pagination Query Parity** — `if exclude_paged and not genre and not search:` ko'rinishidagi shartli cheklash foydalanuvchi istalgan filtrni bosganda bo'lim devorini yiqitib yuboradi; xuddi shuningdek client-side `"Yana yuklash"` (`CatalogGrid`) server SSR yuborgan `exclude_anime`/`exclude_paged`/`category_id` parametrlarini to'liq takrorlamasa 2-sahifadan boshlab begona kontent kirib keladi.
+- Analogy: Muzeyning "Kinolar" zali eshigidagi qorovul faqat "hamma uchun" kirganda tekshirib, "2024-yil" yoki "Jangari" chiptasi borlarni tekshirmay o'tkazib yuborishiga o'xshaydi — qorovul ham kirishda, ham keyingi zallarga o'tishda (`Load More`) bir xilda tekshirishi shart.
+
+
+## Gap-Aware Set Subtraction vs Episode Count & Mutable Retry Window
+- Concept: **Set-Difference Completeness (`range(1, N+1) - existing_set`) + `updated_at` Retry Window** — Serialda `len(episodes) >= ep_count` bilan tekshirish `18`-qism tushib qolgan `65` qismli (`1..66`) faslni "to'liq" deb adashib tashlab ketadi; haqiqiy to'liqlik to'plamlar ayirmasi (`target_episodes` yoki `1..ep_count` dan `existing` ni ayirish) bilan o'lchanadi, shuningdek qayta urinish navbatlarida (`_pick_partial_failed_retry_job`) faqat `created_at` emas, `updated_at` ni ham tekshirish kechikib tuzatilgan tokenlarga ishni davom ettirish imkonini beradi.
+- Analogy: 25 tomlik ensiklopediyada 65 ta jurnal turgani bilan 18-tom yo'qligini faqat ro'yxat raqamlarini bittalab solishtirib topish mumkin; shuningdek, kecha yozilgan, lekin bugun qayta ko'rib chiqilgan arizani arxivda qoldirmaslik uchun "so'nggi o'zgartirilgan sana" bo'yicha ham qidirish kerak.

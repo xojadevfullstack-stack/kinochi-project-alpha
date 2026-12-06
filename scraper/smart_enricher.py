@@ -170,6 +170,11 @@ ANIME_TITLE_MAP: Dict[str, Dict[str, str]] = {
     "aura: koga": {"en": "Aura: Koga Maryuin's Last War", "orig": "AURA ～魔竜院光牙最後の闘い～", "ru": "Аура: Последняя битва Светлокрылого воина", "uz": "Aura: Koga Maryuinning so'nggi jangi", "tmdb_id": 225086, "type": "movie"},
     "ishlayotgan yovuz qirol": {"en": "The Demon King Who Lost His Job", "orig": "失业魔王", "ru": "Безработный владыка демонов", "uz": "Ishlayotgan yovuz qirol (The Demon King Who Lost His Job)", "tmdb_id": 283322, "type": "tv"},
     "ishsiz qolgan iblis qiroli": {"en": "The Demon King Who Lost His Job", "orig": "失业魔王", "ru": "Безработный владыка демонов", "uz": "Ishlayotgan yovuz qirol (The Demon King Who Lost His Job)", "tmdb_id": 283322, "type": "tv"},
+    "garoyib raqamli sirk": {"en": "The Amazing Digital Circus", "orig": "The Amazing Digital Circus", "ru": "Удивительный цифровой цирк", "uz": "Ajoyib raqamli sirk", "tmdb_id": 261145, "type": "tv"},
+    "g'aroyib raqamli sirk": {"en": "The Amazing Digital Circus", "orig": "The Amazing Digital Circus", "ru": "Удивительный цифровой цирк", "uz": "Ajoyib raqamli sirk", "tmdb_id": 261145, "type": "tv"},
+    "ajoyib raqamli sirk": {"en": "The Amazing Digital Circus", "orig": "The Amazing Digital Circus", "ru": "Удивительный цифровой цирк", "uz": "Ajoyib raqamli sirk", "tmdb_id": 261145, "type": "tv"},
+    "platina yakun": {"en": "Platinum End", "orig": "プラチナエンド", "ru": "Платиновый предел", "uz": "Platinum End", "tmdb_id": 114892, "type": "tv"},
+    "platinum end": {"en": "Platinum End", "orig": "プラチナエンド", "ru": "Платиновый предел", "uz": "Platinum End", "tmdb_id": 114892, "type": "tv"},
 }
 
 

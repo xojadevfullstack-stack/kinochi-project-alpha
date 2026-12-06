@@ -50,15 +50,19 @@ async def fetch_zernio_tiktok_stats(zernio_api_key: str) -> dict[str, dict[str, 
     if not zernio_api_key:
         return {}
     metrics_by_id: dict[str, dict[str, Any]] = {}
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(
-            "https://zernio.com/api/v1/analytics?limit=100",
-            headers={"Authorization": f"Bearer {zernio_api_key}"},
-        )
-        if resp.status_code != 200:
-            logger.warning("Zernio analytics returned %s: %s", resp.status_code, resp.text[:200])
-            return {}
-        data = resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                "https://zernio.com/api/v1/analytics?limit=100",
+                headers={"Authorization": f"Bearer {zernio_api_key}"},
+            )
+            if resp.status_code != 200:
+                logger.warning("Zernio analytics returned %s: %s", resp.status_code, resp.text[:200])
+                return {}
+            data = resp.json()
+    except Exception as exc:
+        logger.warning("Zernio analytics fetch failed: %s", exc)
+        return {}
     for post in data.get("posts") or []:
         if (post.get("platform") or "").lower() != "tiktok":
             continue
@@ -134,14 +138,19 @@ async def fetch_youtube_video_stats(video_ids: list[str], api_key: str) -> dict[
     async with httpx.AsyncClient(timeout=12.0) as client:
         for i in range(0, len(video_ids), 50):
             chunk = video_ids[i : i + 50]
-            resp = await client.get(
-                "https://www.googleapis.com/youtube/v3/videos",
-                params={"part": "statistics", "id": ",".join(chunk), "key": api_key},
-            )
-            if resp.status_code != 200:
-                logger.warning("YouTube Data API returned %s: %s", resp.status_code, resp.text[:200])
+            try:
+                resp = await client.get(
+                    "https://www.googleapis.com/youtube/v3/videos",
+                    params={"part": "statistics", "id": ",".join(chunk), "key": api_key},
+                )
+                if resp.status_code != 200:
+                    logger.warning("YouTube Data API returned %s: %s", resp.status_code, resp.text[:200])
+                    continue
+                items = resp.json().get("items") or []
+            except Exception as exc:
+                logger.warning("YouTube Data API fetch failed: %s", exc)
                 continue
-            for item in resp.json().get("items") or []:
+            for item in items:
                 vid = item.get("id")
                 st = item.get("statistics") or {}
                 if vid:

@@ -171,6 +171,37 @@ def create_telethon_client(session_path: str = None) -> TelegramClient:
     raise RuntimeError("TELEGRAM_STRING_SESSION yoki yaroqli .session fayli topilmadi!")
 
 
+def _parse_target_episodes(payload: Any) -> set[int]:
+    """Extract positive integer episode targets from an ingest item payload."""
+    if not isinstance(payload, dict):
+        return set()
+    raw = payload.get("target_episodes")
+    if not isinstance(raw, (list, tuple, set)):
+        return set()
+    out: set[int] = set()
+    for val in raw:
+        try:
+            n = int(val)
+            if n > 0:
+                out.add(n)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _missing_episodes_in_range(
+    existing_ep_nums: set[int],
+    ep_count: int,
+    target_episodes: Optional[set[int]] = None,
+) -> set[int]:
+    """Return missing episode numbers needed for explicit targets or full 1..ep_count range."""
+    if target_episodes:
+        return set(target_episodes) - set(existing_ep_nums)
+    if ep_count and ep_count > 0:
+        return set(range(1, ep_count + 1)) - set(existing_ep_nums)
+    return set()
+
+
 def _infer_anime_is_single_movie(meta: Dict[str, Any], ep_count: int, title: str) -> bool:
     """Determine whether an anime entry is a single film using TMDb metadata before episode-count heuristics."""
     mtype = str(meta.get("tmdb_content_type") or meta.get("type") or "").strip().lower()
@@ -3812,18 +3843,23 @@ class TelethonModeratorPipeline:
             media_type="movie" if ep_count == 1 else "series",
             episodes_count=ep_count
         )
-        existing_series_id = None
-        if (dup_check.is_duplicate or getattr(dup_check, "is_incomplete", False)) and dup_check.matched_type == "series":
+        payload_dict = item.payload if isinstance(getattr(item, "payload", None), dict) else {}
+        raw_target_series_id = payload_dict.get("target_series_id")
+        locked_series_id = int(raw_target_series_id) if str(raw_target_series_id or "").isdigit() else None
+        target_eps_set = _parse_target_episodes(payload_dict)
+
+        existing_series_id = locked_series_id
+        if not existing_series_id and (dup_check.is_duplicate or getattr(dup_check, "is_incomplete", False)) and dup_check.matched_type == "series":
             existing_series_id = dup_check.matched_id
 
         cand_s_num = (
-            (item.payload.get("season_number") if isinstance(getattr(item, "payload", None), dict) else None)
+            payload_dict.get("season_number")
             or extract_season_number_from_text(item.title)
             or extract_season_number_from_text(raw_title)
             or extract_season_number_from_text(card_text)
             or 1
         )
-        if dup_check.is_duplicate:
+        if dup_check.is_duplicate and not target_eps_set and not locked_series_id:
             if dup_check.matched_type == "movie":
                 logger.info(f"ℹ️ Anime film bazada allaqachon mavjud: ID={dup_check.matched_id} ('{dup_check.matched_title}'). O'tkazib yuborildi.")
                 print(f"ℹ️ [ANITOOB] '{raw_title}' bazada film sifatida allaqachon mavjud, o'tkazib yuborildi.", flush=True)
@@ -3853,19 +3889,19 @@ class TelethonModeratorPipeline:
         year = meta.get("release_year") or meta.get("year") or year
         target_chat = AUTO_TOPIC_CHAT_ID or STORAGE_CHANNEL_ID
         storage_chat = STORAGE_CHANNEL_ID
-        is_single_movie = _infer_anime_is_single_movie(meta, ep_count, title)
+        is_single_movie = False if (locked_series_id or target_eps_set) else _infer_anime_is_single_movie(meta, ep_count, title)
 
         # 5b. Qayta dublikat tekshiruvi (boyitilgandan so'ng aniqlangan toza nom va TMDb ID bo'yicha)
         target_tmdb_id = meta.get("tmdb_id") or getattr(item, "tmdb_id", None)
         target_season_num = (
-            (item.payload.get("season_number") if isinstance(getattr(item, "payload", None), dict) else None)
+            payload_dict.get("season_number")
             or extract_season_number_from_text(item.title)
             or extract_season_number_from_text(raw_title)
             or extract_season_number_from_text(card_text)
             or 1
         )
 
-        if target_tmdb_id and not is_single_movie:
+        if not locked_series_id and target_tmdb_id and not is_single_movie:
             try:
                 from sqlalchemy import select as sa_select
                 from sqlalchemy.orm import selectinload as sa_selectinload
@@ -3894,7 +3930,17 @@ class TelethonModeratorPipeline:
                         )
                     )
                     existing_season = s_res.scalar_one_or_none()
-                    if existing_season and len(existing_season.episodes) >= ep_count and ep_count > 0:
+                    existing_ep_nums = {
+                        int(ep.episode_number)
+                        for ep in (existing_season.episodes or [])
+                        if getattr(ep, "episode_number", None) is not None
+                    } if existing_season else set()
+                    missing_needed = _missing_episodes_in_range(existing_ep_nums, ep_count, target_eps_set)
+                    should_skip_existing = bool(existing_season) and (
+                        (bool(target_eps_set) and not missing_needed)
+                        or (not target_eps_set and ep_count > 0 and not missing_needed)
+                    )
+                    if should_skip_existing:
                         logger.info(f"ℹ️ [ANITOOB] Serial {target_season_num}-mavsumi allaqachon to'liq mavjud ({len(existing_season.episodes)}/{ep_count} qism). O'tkazib yuborildi.")
                         print(f"ℹ️ [ANITOOB] '{title}' (S{target_season_num}) bazada to'liq mavjud, o'tkazib yuborildi.", flush=True)
                         await self._notify(
@@ -4437,6 +4483,10 @@ class TelethonModeratorPipeline:
         except Exception as map_err:
             logger.warning(f"AniToob video xaritasi olishda ogohlantirish: {map_err}")
 
+        remaining_target_eps = set(target_eps_set - existing_episodes_set) if target_eps_set else set()
+        if target_eps_set:
+            total_ep_count = max(total_ep_count, max(target_eps_set))
+
         await self._notify(
             f"🚀 <b>[Boshlandi]</b> {html.escape(title)}\n"
             f"🌟 Mavsum: {target_season_num}-mavsum\n"
@@ -4446,15 +4496,25 @@ class TelethonModeratorPipeline:
         )
 
         while current_ep <= total_ep_count:
-            if max_episodes and downloaded_in_session >= max_episodes:
+            if target_eps_set and not remaining_target_eps:
+                logger.info("🎯 [ANITOOB] Barcha belgilangan yetishmayotgan qismlar yuklandi.")
+                break
+            if max_episodes and not target_eps_set and downloaded_in_session >= max_episodes:
                 logger.info(f"🛑 Belgilangan limitga ({max_episodes}) yetildi.")
                 break
+            if target_eps_set and current_ep not in target_eps_set:
+                current_ep += 1
+                continue
 
             if current_ep in existing_episodes_set:
                 logger.info(f"⏩ {current_ep}-qism bazada allaqachon mavjud, o'tkazib yuborildi.")
+                if target_eps_set:
+                    remaining_target_eps.discard(current_ep)
                 current_ep += 1
                 consecutive_missing = 0
                 continue
+            if target_eps_set:
+                remaining_target_eps.discard(current_ep)
 
             print(f"  🎬 [ANITOOB] {current_ep}-qism yuklanmoqda...", flush=True)
             await self._notify(
@@ -4716,7 +4776,7 @@ class TelethonModeratorPipeline:
             consecutive_missing = 0
             await QueueManager().update_status_async(
                 item.id,
-                "published" if (downloaded_in_session >= total_ep_count and not max_episodes) else "in_progress",
+                "published" if (downloaded_in_session >= total_ep_count and not max_episodes and not remaining_target_eps) else "in_progress",
                 downloaded_episodes=downloaded_in_session,
                 episodes_count=total_ep_count,
             )

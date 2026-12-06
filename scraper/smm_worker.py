@@ -976,7 +976,13 @@ async def _pick_partial_failed_retry_job(
     rows = (
         await db.execute(
             select(SmmClipJobModel)
-            .where(SmmClipJobModel.status == "completed", SmmClipJobModel.created_at >= since_utc)
+            .where(
+                SmmClipJobModel.status == "completed",
+                or_(
+                    SmmClipJobModel.created_at >= since_utc,
+                    SmmClipJobModel.updated_at >= since_utc,
+                ),
+            )
             .order_by(SmmClipJobModel.id.desc())
             .limit(10)
         )
