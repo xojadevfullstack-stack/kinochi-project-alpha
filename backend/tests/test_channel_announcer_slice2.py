@@ -181,3 +181,92 @@ async def test_enqueue_batches_episodes_skips_gap_fill_and_flushes_with_inline_b
     refreshed = await db_session.get(ChannelAnnouncementModel, a1.id)
     assert refreshed.status == "sent"
     assert refreshed.telegram_message_id == 888
+
+
+def test_build_post_includes_description_runtime_and_series_counts():
+    from app.core.channel_announcer import build_channel_announcement_post
+
+    cap_m, _ = build_channel_announcement_post(
+        kind="movie",
+        title="Chayon",
+        release_year=2026,
+        rating=6.0,
+        genres="Triller",
+        runtime=90,
+        description="O'smir qizning xatosi otasining sirini fosh qiladi va xavfli voqealar boshlanadi.",
+        code="4317",
+        bot_username="MediaPlusOfficialBot",
+        start_payload="4317",
+    )
+    assert "⏱ Davomiyligi: 90 daqiqa" in cap_m
+    assert "📝 <i>" in cap_m
+    assert "Chayon" in cap_m
+    assert len(cap_m) <= 1024
+
+    cap_s, _ = build_channel_announcement_post(
+        kind="anime",
+        title="Witch Watch",
+        release_year=2025,
+        rating=7.8,
+        genres="Anime, Komediya",
+        total_seasons=1,
+        total_episodes=12,
+        description="Yosh sehrgar qiz Niko va uning do'sti Morixoning sarguzashtlari.",
+        code="s_1096",
+        bot_username="MediaPlusOfficialBot",
+        start_payload="s_1096",
+    )
+    assert "📺 Mavjud: 1-mavsum • 12 ta qism" in cap_s
+    assert "📝 <i>" in cap_s
+    assert len(cap_s) <= 1024
+
+
+@pytest.mark.asyncio
+async def test_send_telegram_announcement_retries_multipart_when_file_id_returns_400():
+    from app.core.channel_announcer import _send_telegram_announcement
+
+    calls: list[tuple[str, dict]] = []
+
+    class _Resp:
+        def __init__(self, status_code: int, payload: dict | None = None, content: bytes = b"", ctype: str = "application/json"):
+            self.status_code = status_code
+            self._payload = payload or {}
+            self.content = content
+            self.headers = {"content-type": ctype}
+            self.text = str(self._payload)
+
+        def json(self):
+            return self._payload
+
+    class _FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            calls.append(("POST:" + url.rsplit("/", 1)[-1], kwargs))
+            if "json" in kwargs and url.endswith("/sendPhoto"):
+                return _Resp(400, {"ok": False, "description": "wrong file identifier"})
+            if "files" in kwargs and url.endswith("/sendPhoto"):
+                return _Resp(200, {"ok": True, "result": {"message_id": 991}})
+            return _Resp(500, {})
+
+        async def get(self, url, **kwargs):
+            calls.append(("GET", {"url": url}))
+            return _Resp(200, content=b"\xff\xd8\xff\xe0jpeg", ctype="image/jpeg")
+
+    with patch("app.core.channel_announcer.httpx.AsyncClient", return_value=_FakeClient()):
+        ok, msg_id, err = await _send_telegram_announcement(
+            bot_token="tok",
+            chat_id="123",
+            caption="<b>Test</b>",
+            reply_markup={"inline_keyboard": []},
+            poster_url="https://kinochi-project-alpha-9g6j.onrender.com/api/v1/posters/tg/BAD_FILE_ID",
+        )
+
+    assert ok is True
+    assert msg_id == 991
+    assert err is None
+    assert [c[0] for c in calls] == ["POST:sendPhoto", "GET", "POST:sendPhoto"]

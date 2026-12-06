@@ -17,7 +17,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.infrastructure.db.models.channel_announcement import ChannelAnnouncementModel
 from app.infrastructure.db.models.movie import MovieModel
-from app.infrastructure.db.models.series import SeriesModel
+from app.infrastructure.db.models.series import SeasonModel, SeriesModel
 from app.infrastructure.db.models.smm import SmmSettingsModel
 
 logger = logging.getLogger(__name__)
@@ -131,6 +131,16 @@ def format_episode_ranges(ep_nums: list[int]) -> str:
     return f"{', '.join(ranges)}-qismlar"
 
 
+def _trim_description(raw: Optional[str], max_chars: int = 220) -> str:
+    clean = re.sub(r"\s+", " ", (raw or "").strip())
+    if not clean or max_chars <= 20:
+        return ""
+    if len(clean) <= max_chars:
+        return clean
+    cut = clean[: max_chars - 1].rsplit(" ", 1)[0].rstrip(" ,.;:-")
+    return f"{cut}…" if cut else clean[: max_chars - 1] + "…"
+
+
 def build_channel_announcement_post(
     *,
     kind: str,
@@ -143,6 +153,10 @@ def build_channel_announcement_post(
     start_payload: str,
     season_number: Optional[int] = None,
     episode_numbers: Optional[list[int]] = None,
+    runtime: Optional[int] = None,
+    description: Optional[str] = None,
+    total_seasons: Optional[int] = None,
+    total_episodes: Optional[int] = None,
 ) -> tuple[str, dict[str, Any]]:
     """Build HTML caption and single Watch inline URL button for the public Telegram channel."""
     ep_list = sorted({int(e) for e in (episode_numbers or []) if int(e) > 0})
@@ -150,17 +164,32 @@ def build_channel_announcement_post(
     badge = _KIND_BADGES.get((kind, is_ep_update), _KIND_BADGES[("movie", False)])
     lines = [badge, f"📌 <b>{html.escape(title)}</b>"]
     if is_ep_update and season_number:
-        lines.append(f"🎞 <b>{int(season_number)}-mavsum, {format_episode_ranges(ep_list)}</b>")
+        lines.append(f"🎞 <b>{int(season_number)}-mavsum • {format_episode_ranges(ep_list)}</b>")
+    elif (total_seasons and int(total_seasons) > 0) or (total_episodes and int(total_episodes) > 0):
+        parts = []
+        if total_seasons and int(total_seasons) > 0:
+            parts.append(f"{int(total_seasons)}-mavsum")
+        if total_episodes and int(total_episodes) > 0:
+            parts.append(f"{int(total_episodes)} ta qism")
+        lines.append(f"📺 Mavjud: {' • '.join(parts)}")
     if release_year:
         lines.append(f"📅 Yil: {int(release_year)}")
     if rating:
         lines.append(f"⭐ Reyting: {float(rating):.1f} / 10")
+    if runtime and int(runtime) > 0:
+        lines.append(f"⏱ Davomiyligi: {int(runtime)} daqiqa")
     if genres:
         clean_g = re.sub(r"\s*,\s*|\s{2,}", " • ", genres.strip()).strip(" •")
         if clean_g:
             lines.append(f"🎭 Janr: {html.escape(clean_g)}")
     lines.append(f"🔑 Kod: <code>{html.escape(code)}</code>")
-    lines.append("\n👇 <i>Tomosha qilish uchun tugmani bosing</i>")
+
+    footer = "\n👇 <i>Tomosha qilish uchun tugmani bosing</i>"
+    desc_budget = min(220, max(0, 960 - len("\n".join(lines)) - len(footer)))
+    short_desc = _trim_description(description, max_chars=desc_budget)
+    if short_desc:
+        lines.append(f"\n📝 <i>{html.escape(short_desc)}</i>")
+    lines.append(footer)
 
     clean_bot = (bot_username or settings.BOT_USERNAME or "MediaPlusOfficialBot").strip().lstrip("@")
     markup = {"inline_keyboard": [[{"text": "▶️ Tomosha qilish", "url": f"https://t.me/{clean_bot}?start={start_payload}"}]]}
@@ -364,6 +393,26 @@ async def _send_telegram_announcement(
             if resp.status_code == 429:
                 ra = float(resp.json().get("parameters", {}).get("retry_after", 30))
                 return False, None, f"429:{int(ra)}"
+
+        raw_url = (poster_url or "").strip()
+        if raw_url.startswith(("http://", "https://")):
+            try:
+                img_resp = await client.get(raw_url, follow_redirects=True)
+                ctype = (img_resp.headers.get("content-type") or "image/jpeg").split(";")[0].strip()
+                if img_resp.status_code == 200 and img_resp.content and ctype.startswith("image/"):
+                    mp_resp = await client.post(
+                        f"https://api.telegram.org/bot{bot_token}/sendPhoto",
+                        data={"chat_id": chat_id, "caption": caption[:1024], "parse_mode": "HTML", "reply_markup": markup_json},
+                        files={"photo": ("poster.jpg", img_resp.content, ctype)},
+                    )
+                    if mp_resp.status_code == 200 and mp_resp.json().get("ok"):
+                        return True, mp_resp.json()["result"]["message_id"], None
+                    if mp_resp.status_code == 429:
+                        ra = float(mp_resp.json().get("parameters", {}).get("retry_after", 30))
+                        return False, None, f"429:{int(ra)}"
+            except Exception as img_exc:
+                logger.debug("Poster multipart upload fallback skipped: %s", img_exc)
+
         msg_resp = await client.post(
             f"https://api.telegram.org/bot{bot_token}/sendMessage",
             json={"chat_id": chat_id, "text": caption[:4096], "parse_mode": "HTML", "reply_markup": markup_json},
@@ -416,9 +465,20 @@ async def flush_due_channel_announcements(
             caption, markup = build_channel_announcement_post(
                 kind=kind, title=m.title, release_year=m.release_year, rating=m.imdb_rating or m.tmdb_rating,
                 genres=m.genres or "", code=code, bot_username=b_user, start_payload=code,
+                runtime=getattr(m, "runtime", None), description=getattr(m, "description", None),
             )
         elif ann.media_type == "series":
-            s = (await db.execute(select(SeriesModel).options(selectinload(SeriesModel.pages), selectinload(SeriesModel.categories)).where(SeriesModel.id == ann.media_id))).scalar_one_or_none()
+            s = (
+                await db.execute(
+                    select(SeriesModel)
+                    .options(
+                        selectinload(SeriesModel.pages),
+                        selectinload(SeriesModel.categories),
+                        selectinload(SeriesModel.seasons).selectinload(SeasonModel.episodes),
+                    )
+                    .where(SeriesModel.id == ann.media_id)
+                )
+            ).scalar_one_or_none()
             if not s or s.publish_status != "published" or s.is_18_plus:
                 ann.status = "skipped"
                 continue
@@ -428,10 +488,14 @@ async def flush_due_channel_announcements(
             start_payload = ann.last_episode_code if len(ep_nums) == 1 and ann.last_episode_code else f"s_{s.id}"
             display_code = ann.last_episode_code if len(ep_nums) == 1 and ann.last_episode_code else f"s_{s.id}"
             poster_url = s.poster_url
+            total_seasons = len(s.seasons or [])
+            total_episodes = sum(len(getattr(sn, "episodes", []) or []) for sn in (s.seasons or []))
             caption, markup = build_channel_announcement_post(
                 kind=kind, title=s.title, release_year=s.release_year, rating=s.imdb_rating or s.tmdb_rating,
                 genres=cat_names, code=display_code, bot_username=b_user, start_payload=start_payload,
                 season_number=ann.season_number, episode_numbers=ep_nums,
+                description=getattr(s, "description", None),
+                total_seasons=total_seasons, total_episodes=total_episodes,
             )
         if not caption or not markup:
             ann.status = "skipped"
