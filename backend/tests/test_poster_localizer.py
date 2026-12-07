@@ -1528,6 +1528,79 @@ def test_inpaint_boxes_cleans_overhanging_side_tips_and_thick_edge_glyphs():
     assert arr[40, 25].mean() < 65, "Edge-touching giant letter block was not cleaned"
 
 
+@pytest.mark.asyncio
+async def test_cloudflare_output_must_pass_quality_gate_before_upload(monkeypatch):
+    from app.infrastructure.external import poster_localizer
+
+    monkeypatch.setattr(poster_localizer.settings, "CLOUDFLARE_ACCOUNT_ID", "cf-acc")
+    monkeypatch.setattr(poster_localizer.settings, "CLOUDFLARE_API_TOKEN", "cf-tok")
+    sample = _make_sample_jpeg(400, 600)
+
+    monkeypatch.setattr(poster_localizer, "_download_image_bytes", AsyncMock(return_value=sample))
+    monkeypatch.setattr(poster_localizer.tmdb_client, "get_textless_poster", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        poster_localizer,
+        "analyze_poster_style",
+        AsyncMock(return_value={"_vision_ok": True, "placement": "bottom", "title_box": [700, 80, 900, 920]}),
+    )
+    monkeypatch.setattr(poster_localizer, "edit_poster_with_cloudflare", AsyncMock(return_value=sample))
+    # Cloudflare left old title ('SAINIK') beneath 'ASKAR' -> quality gate rejects -> must NOT upload!
+    monkeypatch.setattr(poster_localizer, "_verify_rendered_poster_quality", AsyncMock(return_value=False))
+    mock_upload = AsyncMock(return_value="https://kinochi.example/tg/bad_cf")
+    monkeypatch.setattr(poster_localizer, "upload_poster_to_telegram", mock_upload)
+
+    res = await poster_localizer.localize_poster_and_upload(
+        title="Askar",
+        original_title="Sainik",
+        tmdb_id=161444,
+        content_type="movie",
+        manual_poster_url="https://image.tmdb.org/t/p/w500/2mYxT6sA.jpg",
+        prefer_textless=True,
+    )
+    assert res is None
+    mock_upload.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_adult_media_skips_unconstrained_textless_and_quality_gate_blocks_nsfw(monkeypatch):
+    from app.infrastructure.external import poster_localizer
+
+    sample = _make_sample_jpeg(400, 600)
+    monkeypatch.setattr(poster_localizer.settings, "CLOUDFLARE_ACCOUNT_ID", "")
+    monkeypatch.setattr(poster_localizer.settings, "CLOUDFLARE_API_TOKEN", "")
+    monkeypatch.setattr(poster_localizer, "_download_image_bytes", AsyncMock(return_value=sample))
+    mock_tl = AsyncMock(return_value=None)
+    monkeypatch.setattr(poster_localizer.tmdb_client, "get_textless_poster", mock_tl)
+    monkeypatch.setattr(
+        poster_localizer,
+        "analyze_poster_style",
+        AsyncMock(return_value={"_vision_ok": True, "placement": "top", "title_box": [40, 80, 260, 920]}),
+    )
+    monkeypatch.setattr(poster_localizer, "render_uzbek_title_on_poster", lambda *a, **kw: sample)
+    monkeypatch.setattr(
+        poster_localizer,
+        "_call_gemini_vision_json",
+        AsyncMock(return_value={"score": 9.0, "overlap_face": False, "broken_text": False, "nsfw": True, "reason": "NSFW bath scene"}),
+    )
+    mock_upload = AsyncMock(return_value="https://kinochi.example/tg/nsfw")
+    monkeypatch.setattr(poster_localizer, "upload_poster_to_telegram", mock_upload)
+
+    res = await poster_localizer.localize_poster_and_upload(
+        title="Dunyo oxiridagi garem",
+        original_title="終末のハーレム",
+        tmdb_id=103409,
+        content_type="tv",
+        manual_poster_url="https://image.tmdb.org/t/p/w500/h3OE30FudEPEhNMpbmcHt0ELD6s.jpg",
+        prefer_textless=True,
+        is_adult=True,
+    )
+    # 1) Must NOT call get_textless_poster with reference_bytes=None when is_adult=True
+    assert all(c.kwargs.get("reference_bytes") is not None for c in mock_tl.await_args_list)
+    # 2) Vision nsfw=True must block upload even when score=9.0
+    assert res is None
+    mock_upload.assert_not_called()
+
+
 
 
 

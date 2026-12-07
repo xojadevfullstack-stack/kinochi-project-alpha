@@ -1523,10 +1523,12 @@ async def _verify_rendered_poster_quality(image_bytes: bytes, expected_title: st
     """Fail-closed Vision visual quality gate (blocks upload on defects or Vision failure when key is set)."""
     clean_expected = _clean_poster_display_title(expected_title).upper().strip()
     prompt = (
-        f'Inspect the visual layout & cleanliness of this localized movie poster ("{clean_expected}"). '
-        "Do NOT critique Uzbek spelling or apostrophes; inspect ONLY visual defects. "
-        'Return ONLY JSON: {"score": 1-10, "overlap_face": true/false, "broken_text": true/false, "reason": "..."}. '
-        "Set broken_text=true and score <= 5 if ANY big ugly white/pink/colored paint blotch, blurry smear blob behind letters, ghost outline of old letters, smeared foliage/sky, or uncleaned foreign words remain, OR if text overlaps a face or is illegible/low contrast."
+        f'Inspect the visual layout, cleanliness, and appropriateness of this localized movie poster ("{clean_expected}"). '
+        "Do NOT critique Uzbek spelling or apostrophes; inspect visual defects, leftover foreign text, and explicit NSFW content. "
+        'Return ONLY JSON: {"score": 1-10, "overlap_face": true/false, "broken_text": true/false, "nsfw": true/false, "reason": "..."}. '
+        "Set broken_text=true and score <= 4 if ANY uncleaned original/foreign title text remains behind or beneath the Uzbek title, "
+        "leftover studio/director/DVD/VHS text blocks remain, or ANY ugly paint blotch, blurry smear blob behind letters, ghost outline of old letters, smeared foliage/sky, or low contrast exists, OR if text overlaps a face. "
+        "Set nsfw=true and score <= 4 if the poster shows nudity, hentai, explicit ecchi bath/undressed bodies, or sexually explicit imagery."
     )
     parsed = await _call_gemini_vision_json(prompt, image_bytes, max_tokens=256)
     if not parsed:
@@ -1538,11 +1540,12 @@ async def _verify_rendered_poster_quality(image_bytes: bytes, expected_title: st
         score = float(parsed.get("score", 8))
     except (TypeError, ValueError):
         score = 8.0
-    if score < 7.0 or bool(parsed.get("overlap_face")) or bool(parsed.get("broken_text")):
+    if score < 7.0 or bool(parsed.get("overlap_face")) or bool(parsed.get("broken_text")) or bool(parsed.get("nsfw")):
         logger.warning(
-            "Poster auto-localization rejected by quality gate (%s): score=%s reason=%s",
+            "Poster auto-localization rejected by quality gate (%s): score=%s nsfw=%s reason=%s",
             clean_expected,
             score,
+            bool(parsed.get("nsfw")),
             parsed.get("reason", ""),
         )
         return False
@@ -1559,6 +1562,7 @@ async def localize_poster_and_upload(
     topic_id: Optional[int] = None,
     original_title: Optional[str] = None,
     prefer_textless: bool = False,
+    is_adult: bool = False,
 ) -> Optional[str]:
     """Fetch clean or source poster, translate untranslated English title if needed, render Uzbek title, save in Telegram."""
     if manual_poster_url and "/api/v1/posters/tg/" in manual_poster_url:
@@ -1591,7 +1595,7 @@ async def localize_poster_and_upload(
                 logger.warning("Poster localization aborted (%s): Vision style analysis unavailable", clean_title)
                 return None
             cf_bytes = await edit_poster_with_cloudflare(orig_bytes, title=clean_title, style=style)
-            if cf_bytes:
+            if cf_bytes and await _verify_rendered_poster_quality(cf_bytes, clean_title):
                 return await upload_poster_to_telegram(
                     photo_bytes=cf_bytes,
                     title=clean_title,
@@ -1630,7 +1634,7 @@ async def localize_poster_and_upload(
             and box_h_norm >= 0.22
             and ((style or {}).get("font_style") == "cartoon" or box_h_norm >= 0.28)
         )
-        if not source_url and (is_giant_logo or prefer_textless):
+        if not source_url and (is_giant_logo or prefer_textless) and not is_adult:
             alt_url = await tmdb_client.get_textless_poster(int(tmdb_id), content_type=content_type, reference_bytes=None)
             if alt_url:
                 alt_bytes = await _download_image_bytes(alt_url)
@@ -1660,7 +1664,7 @@ async def localize_poster_and_upload(
 
     if not source_url and prefer_textless and cf_ready and orig_bytes and style:
         cf_bytes = await edit_poster_with_cloudflare(orig_bytes, title=clean_title, style=style)
-        if cf_bytes:
+        if cf_bytes and await _verify_rendered_poster_quality(cf_bytes, clean_title):
             return await upload_poster_to_telegram(
                 photo_bytes=cf_bytes,
                 title=clean_title,

@@ -369,3 +369,8 @@
 ## Pre-Subscription User Capture & Bot API Forum Topic Rebuild
 - Concept: **Pre-Gate Registration (`_ensure_user_registered`) + Bot API `copyMessage` Topic Rebuild** — Majburiy kanal obunasi middleware'i `/start` handleridan oldin foydalanuvchini to'xtatsa, yangi kelganlar DB ga tushmay qoladi; `register_user` ni soatlik kesh bilan middleware boshida chaqirish haqiqiy oqimni yo'qotmaydi. Telegram forum topiklarini tartiblashda esa Bot API `copyMessage` (ombor kanalidan) Render'dagi faol Telethon `StringSession` ni uzmasdan (`AuthKeyDuplicatedError` siz) topiclarni `1..N` tartibda yig'ishga imkon beradi.
 - Analogy: Do'konga kirgan mijoz eshikdagi talab tufayli chiqib ketgan taqdirda ham kirish hisoblagichiga yozilib qolishiga, hamda kutubxona javonini boshqa xodimning kalitiga tegmasdan zaxira nusxa xizmatchisi orqali 1-jilddan tartiblab chiqishga o'xshaydi.
+
+
+## Cloudflare Quality Gate & Adult-Safe Textless Selection
+- Concept: **Unified Post-Render Quality & NSFW Gate + `is_adult` Twin Constraint** — Cloudflare Flux natijasi faqat OCR (`"ASKAR"`) o'qilishi bilan cheklanib qolsa, tagidagi eski `"SAINIK"` yozuvi tozalanmasdan o'tib ketadi; shuningdek `18+` animelar uchun random `reference_bytes=None` matnsiz fan-art rasm tanlash Blu-ray NSFW illyustratsiyasini chiqarib qo'yadi. Barcha render shoxlarini bitta `_verify_rendered_poster_quality` (`broken_text` + `nsfw`) darvozasidan o'tkazish va `is_adult=True` da begona swap'ni yopish bu ikkala xavfni yo'qotadi.
+- Analogy: Bosmaxonada faqat "yangi sarlavha ko'rinyaptimi" deb emas, balki "ostidagi eski harflar ham o'chirilganmi va muqova odobli (SFW) rasmdami" deb oxirgi nazoratdan o'tkazib keyin vitrinaga chiqarishga o'xshaydi.

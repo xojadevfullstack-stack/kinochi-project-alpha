@@ -224,6 +224,7 @@ async def run_poster_localization_task(
                     topic_chat_id=topic_chat_id,
                     topic_id=safe_topic_id,
                     original_title=getattr(obj, "original_title", None),
+                    is_adult=bool(getattr(obj, "is_18_plus", False)),
                 )
                 if new_url and new_url != obj.poster_url:
                     obj.poster_url = new_url
@@ -426,6 +427,7 @@ async def backfill_one_unlocalized_poster(
                 topic_id=safe_topic_id,
                 original_title=getattr(obj, "original_title", None),
                 prefer_textless=prefer_textless,
+                is_adult=bool(getattr(obj, "is_18_plus", False)),
             )
         if new_url and new_url != obj.poster_url:
             obj.poster_url = new_url
