@@ -140,11 +140,12 @@ class VideoVerifier:
             tail = b""
             with open(tmp_path, "wb") as f:
                 async for chunk in client.iter_download(message.media, offset=0, request_size=1024 * 1024):
-                    if not has_moov and (b"moov" in chunk or b"moov" in (tail + chunk[:4])):
+                    chunk_bytes = bytes(chunk) if not isinstance(chunk, (bytes, bytearray)) else chunk
+                    if not has_moov and (b"moov" in chunk_bytes or b"moov" in (tail + chunk_bytes[:4])):
                         has_moov = True
-                    tail = chunk[-3:] if len(chunk) >= 3 else chunk
-                    f.write(chunk)
-                    written_bytes += len(chunk)
+                    tail = bytes(chunk_bytes[-3:]) if len(chunk_bytes) >= 3 else bytes(chunk_bytes)
+                    f.write(chunk_bytes)
+                    written_bytes += len(chunk_bytes)
                     if written_bytes >= max_bytes:
                         break
 
