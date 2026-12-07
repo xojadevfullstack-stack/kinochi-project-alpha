@@ -374,3 +374,8 @@
 ## Cloudflare Quality Gate & Adult-Safe Textless Selection
 - Concept: **Unified Post-Render Quality & NSFW Gate + `is_adult` Twin Constraint** — Cloudflare Flux natijasi faqat OCR (`"ASKAR"`) o'qilishi bilan cheklanib qolsa, tagidagi eski `"SAINIK"` yozuvi tozalanmasdan o'tib ketadi; shuningdek `18+` animelar uchun random `reference_bytes=None` matnsiz fan-art rasm tanlash Blu-ray NSFW illyustratsiyasini chiqarib qo'yadi. Barcha render shoxlarini bitta `_verify_rendered_poster_quality` (`broken_text` + `nsfw`) darvozasidan o'tkazish va `is_adult=True` da begona swap'ni yopish bu ikkala xavfni yo'qotadi.
 - Analogy: Bosmaxonada faqat "yangi sarlavha ko'rinyaptimi" deb emas, balki "ostidagi eski harflar ham o'chirilganmi va muqova odobli (SFW) rasmdami" deb oxirgi nazoratdan o'tkazib keyin vitrinaga chiqarishga o'xshaydi.
+
+
+## Negation-Aware Badge Guard Against Style Hallucinations
+- Concept: **Explicit Enum Short-Circuit + Positive Motif Verification (`_has_positive_periodic_motif`)** — Vision JSON `badge_motif: "none"` qaytarganda ham `style_brief` matnida *"no periodic chemical boxes"* so'zi bo'lsa, oddiy substring tekshiruvi Breaking Bad yashil kvadratlarini chizib qo'yadi; shuning uchun `"none"` qiymati qat'iy darhol `False` qaytarishi va tasdiqlanmagan `periodic_tile` inkor iboralarisiz ijobiy tasvir bilan tekshirilishi kerak.
+- Analogy: Buyurtma varaqasida "ziravorlar: YO'Q" va izohda "achchiq qalampir solinmasin" deb yozilganida, "qalampir" so'zini ko'riboq ovqatga qalampir solib yubormaslikka o'xshaydi.

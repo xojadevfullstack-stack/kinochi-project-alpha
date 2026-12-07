@@ -255,8 +255,13 @@ async def analyze_poster_style(image_bytes: bytes, title: str) -> dict[str, Any]
     badge_motif = parsed.get("badge_motif")
     layout_mode = parsed.get("layout_mode")
     joined_desc = f"{raw_motifs} {parsed.get('style_brief', '')}".lower()
-    if badge_motif not in ("periodic_tile", "none"):
-        badge_motif = "periodic_tile" if any(k in joined_desc for k in ("periodic", "chemical", "element square", "atomic")) else "none"
+    has_periodic_desc = _has_positive_periodic_motif(joined_desc)
+    if not has_title or badge_motif == "none":
+        badge_motif = "none"
+    elif badge_motif == "periodic_tile":
+        badge_motif = "periodic_tile" if has_periodic_desc else "none"
+    else:
+        badge_motif = "periodic_tile" if has_periodic_desc else "none"
     valid_stacks = ("single", "stacked_equal", "main_plus_subtitle", "eyebrow_plus_hero")
     if stack_mode not in valid_stacks:
         stack_mode = "eyebrow_plus_hero" if any(k in joined_desc for k in ("above a larger", "above much larger", "smaller header above", "eyebrow")) else "single"
@@ -627,11 +632,21 @@ def _is_vertical_title_box(title_box: Optional[list[int]], img_w: int, img_h: in
     return bh > bw * 1.65
 
 
+def _has_positive_periodic_motif(text: str) -> bool:
+    """Return True only when description positively describes periodic-table squares without negation."""
+    low = (text or "").lower()
+    if not any(k in low for k in ("periodic", "chemical", "element tile", "element square", "atomic number")):
+        return False
+    return not re.search(r"\b(?:no|not|without|none|never)\b[^.]{0,35}\b(?:periodic|chemical|element|atomic)\b", low)
+
+
 def _is_periodic_tile_style(cfg: dict[str, Any]) -> bool:
     if cfg.get("badge_motif") == "periodic_tile":
         return True
+    if cfg.get("badge_motif") == "none":
+        return False
     desc = f"{cfg.get('title_motifs', '')} {cfg.get('style_brief', '')}".lower()
-    return any(k in desc for k in ("periodic", "chemical", "element tile", "element square", "atomic number"))
+    return _has_positive_periodic_motif(desc)
 
 
 def _is_spray_stencil_style(cfg: dict[str, Any]) -> bool:
@@ -1527,7 +1542,7 @@ async def _verify_rendered_poster_quality(image_bytes: bytes, expected_title: st
         "Do NOT critique Uzbek spelling or apostrophes; inspect visual defects, leftover foreign text, and explicit NSFW content. "
         'Return ONLY JSON: {"score": 1-10, "overlap_face": true/false, "broken_text": true/false, "nsfw": true/false, "reason": "..."}. '
         "Set broken_text=true and score <= 4 if ANY uncleaned original/foreign title text remains behind or beneath the Uzbek title, "
-        "leftover studio/director/DVD/VHS text blocks remain, or ANY ugly paint blotch, blurry smear blob behind letters, ghost outline of old letters, smeared foliage/sky, or low contrast exists, OR if text overlaps a face. "
+        "leftover studio/director/DVD/VHS text blocks remain, misplaced green periodic-table element squares (Breaking Bad style badges) appear over characters/non-chemical art, or ANY ugly paint blotch, blurry smear blob behind letters, ghost outline of old letters, smeared foliage/sky, or low contrast exists, OR if text overlaps a face. "
         "Set nsfw=true and score <= 4 if the poster shows nudity, hentai, explicit ecchi bath/undressed bodies, or sexually explicit imagery."
     )
     parsed = await _call_gemini_vision_json(prompt, image_bytes, max_tokens=256)
@@ -1656,6 +1671,7 @@ async def localize_poster_and_upload(
                         logger.debug("Clean band probe skipped: %s", band_exc)
                     style = {
                         **(style or {}),
+                        "badge_motif": alt_style.get("badge_motif", "none"),
                         "placement": chosen_pl,
                         "y_ratio": 0.055 if chosen_pl == "top" else 0.76,
                         "needs_backdrop": False if chosen_pl == "top" else True,

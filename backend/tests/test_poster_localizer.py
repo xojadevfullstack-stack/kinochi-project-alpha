@@ -1601,6 +1601,36 @@ async def test_adult_media_skips_unconstrained_textless_and_quality_gate_blocks_
     mock_upload.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_periodic_tile_does_not_trigger_on_none_or_non_chemical_hallucination(monkeypatch):
+    from app.infrastructure.external import poster_localizer
+
+    # Negated / explicit badge_motif='none' must NEVER draw Breaking Bad squares
+    assert (
+        poster_localizer._is_periodic_tile_style(
+            {"badge_motif": "none", "style_brief": "Modern bold sans serif, no periodic chemical element squares"}
+        )
+        is False
+    )
+
+    # Hallucinated periodic_tile from Vision without genuine periodic/chemical motif confirmation must be sanitized
+    monkeypatch.setattr(
+        poster_localizer,
+        "_call_gemini_vision_json",
+        AsyncMock(
+            return_value={
+                "has_visible_title": True,
+                "badge_motif": "periodic_tile",
+                "style_brief": "Clean white sans-serif anime title over bright classroom window.",
+                "title_motifs": "",
+                "title_box": [700, 100, 900, 900],
+            }
+        ),
+    )
+    style = await poster_localizer.analyze_poster_style(_make_sample_jpeg(300, 450), title="Yuqori sinfga xush kelibsiz")
+    assert style["badge_motif"] == "none"
+
+
 
 
 
