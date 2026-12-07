@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from scraper.duplicate_checker import DuplicateChecker
 from scraper.queue_manager import QueueManager
@@ -18,6 +18,14 @@ from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
 
 logger = logging.getLogger(__name__)
 FORWARD_ONLY_SOURCES: tuple[str, ...] = ("uzmovi", "asilmedia", "anitoob")
+NON_ANIME_SOURCES: tuple[str, ...] = ("uzmovi", "asilmedia")
+DEFAULT_CATALOG_TARGET_SHARES: dict[str, float] = {
+    "movie": 0.35,
+    "series": 0.25,
+    "dorama": 0.15,
+    "multfilm": 0.15,
+    "anime": 0.10,
+}
 DEFAULT_CATALOG_INTERVAL_SEC = 300
 TASHKENT_TZ = timezone(timedelta(hours=5))
 _SOURCE_COOLDOWN_UNTIL: dict[str, float] = {}
@@ -91,8 +99,81 @@ async def _count_today_forward_published(session_factory: Any = None) -> int:
         return int((await db.execute(stmt)).scalar() or 0)
 
 
+def compute_media_type_priority(
+    counts: dict[str, int],
+    target_shares: dict[str, float] | None = None,
+) -> list[str]:
+    """Order catalog media types by relative deficit (1 - actual_share / target_share) first."""
+    targets = target_shares or DEFAULT_CATALOG_TARGET_SHARES
+    total = sum(max(0, int(counts.get(k, 0) or 0)) for k in targets)
+    if total <= 0:
+        return sorted(targets.keys(), key=lambda k: -targets[k])
+    return sorted(
+        targets.keys(),
+        key=lambda k: (-((targets[k] - (max(0, int(counts.get(k, 0) or 0)) / total)) / max(targets[k], 1e-6)), -targets[k]),
+    )
+
+
+def _keyword_condition(model: Any, words: tuple[str, ...]) -> Any:
+    from app.infrastructure.db.models.category import CategoryModel
+
+    clauses = []
+    for kw in words:
+        clauses.append(func.lower(func.coalesce(model.genres, "")).contains(kw))
+        clauses.append(model.categories.any(or_(func.lower(CategoryModel.name).contains(kw), func.lower(CategoryModel.slug).contains(kw))))
+    return or_(*clauses)
+
+
+async def _count_published_by_media_type(session_factory: Any) -> dict[str, int]:
+    """Return live published counts per balanced bucket (fail-open to {} on mock/DB error)."""
+    try:
+        from app.infrastructure.db.models.movie import MovieModel
+        from app.infrastructure.db.models.series import SeriesModel
+        from app.infrastructure.db.query_filters import anime_condition
+
+        async with session_factory() as session:
+            m_pub = MovieModel.publish_status == "published"
+            s_pub = SeriesModel.publish_status == "published"
+            dorama_kw = ("dorama", "drama", "korey", "xitoy")
+            mult_kw = ("multfilm", "multik", "animatsi")
+            tot_m = int(await session.scalar(select(func.count(MovieModel.id)).where(m_pub)) or 0)
+            ani_m = int(await session.scalar(select(func.count(MovieModel.id)).where(m_pub, anime_condition(MovieModel))) or 0)
+            mul_m = int(await session.scalar(select(func.count(MovieModel.id)).where(m_pub, ~anime_condition(MovieModel), _keyword_condition(MovieModel, mult_kw))) or 0)
+            tot_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub)) or 0)
+            ani_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub, anime_condition(SeriesModel))) or 0)
+            dor_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub, ~anime_condition(SeriesModel), _keyword_condition(SeriesModel, dorama_kw))) or 0)
+            mul_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub, ~anime_condition(SeriesModel), ~_keyword_condition(SeriesModel, dorama_kw), _keyword_condition(SeriesModel, mult_kw))) or 0)
+            return {
+                "movie": max(0, tot_m - ani_m - mul_m),
+                "series": max(0, tot_s - ani_s - dor_s - mul_s),
+                "dorama": dor_s,
+                "multfilm": mul_m + mul_s,
+                "anime": ani_m + ani_s,
+            }
+    except Exception:
+        return {}
+
+
+async def _fetch_category_bundle(fetch_fn: Any, urls: tuple[str, ...]) -> list[Any]:
+    """Fetch multiple category feeds concurrently and deduplicate string source_ids."""
+    results = await asyncio.gather(*(fetch_fn(u) for u in urls), return_exceptions=True)
+    merged: list[Any] = []
+    seen_ids: set[str] = set()
+    for res in results:
+        if isinstance(res, Exception) or not res:
+            continue
+        for it in res:
+            sid = getattr(it, "source_id", None)
+            if isinstance(sid, str) and sid:
+                if sid in seen_ids:
+                    continue
+                seen_ids.add(sid)
+            merged.append(it)
+    return merged
+
+
 async def _refresh_forward_queues_if_empty(qm: QueueManager) -> int:
-    """Scan pages 1..5 of forward-only sources until fresh unseen items are queued."""
+    """Scan pages 1..5 of forward-only movie, series, dorama, multfilm and anime feeds."""
     import aiohttp
     from scraper.anitoob_parser import parse_anitoob_page_async
     from scraper.site_parser import parse_asilmedia_page_async, parse_uzmovi_page_async
@@ -100,16 +181,29 @@ async def _refresh_forward_queues_if_empty(qm: QueueManager) -> int:
     added_total = 0
     async with aiohttp.ClientSession() as session:
         for page in range(1, 6):
+            suf = "" if page == 1 else f"page/{page}/"
+            uz_suf = "" if page == 1 else f"/page/{page}/"
+            asil_urls = (
+                f"https://asilmedia.org/films/tarjima_kinolar/{suf}",
+                f"https://asilmedia.org/films/serial/{suf}",
+                f"https://asilmedia.org/films/multfilmlar_multiklar/{suf}",
+            )
+            uz_urls = (
+                f"https://uzmovi.net/tarjima-kinolarri{uz_suf}",
+                f"https://uzmovi.net/serialar{uz_suf}",
+                f"https://uzmovi.net/drama{uz_suf}",
+                f"https://uzmovi.net/multfilmlari{uz_suf}",
+            )
             sources_cfg = (
-                ("asilmedia", lambda p: parse_asilmedia_page_async(session, f"https://asilmedia.org/films/tarjima_kinolar/{'' if p == 1 else f'page/{p}/'}")),
-                ("uzmovi", lambda p: parse_uzmovi_page_async(session, f"https://uzmovi.net/tarjima-kinolarri{'' if p == 1 else f'/page/{p}/'}")),
-                ("anitoob", lambda p: parse_anitoob_page_async(session, page=p)),
+                ("asilmedia", lambda: _fetch_category_bundle(lambda u: parse_asilmedia_page_async(session, u), asil_urls)),
+                ("uzmovi", lambda: _fetch_category_bundle(lambda u: parse_uzmovi_page_async(session, u), uz_urls)),
+                ("anitoob", lambda: parse_anitoob_page_async(session, page=page)),
             )
             for src, fetch_fn in sources_cfg:
                 try:
-                    items = await fetch_fn(page)
+                    items = await fetch_fn()
                     if items:
-                        added_total += int(await qm.add_items_batch_async(items[:15]))
+                        added_total += int(await qm.add_items_batch_async(items[:45]))
                 except Exception as exc:
                     logger.warning("Render catalog page-%s parse failed (%s): %s", page, src, exc)
             if added_total >= 5:
@@ -117,14 +211,33 @@ async def _refresh_forward_queues_if_empty(qm: QueueManager) -> int:
     return added_total
 
 
-async def _claim_forward_item(qm: QueueManager, worker_id: str = "render_forward", prefer_idx: int | None = None) -> Any:
-    """Claim one queued item strictly from ready FORWARD_ONLY_SOURCES (skipping sources in flood cooldown)."""
+async def _claim_forward_item(
+    qm: QueueManager,
+    worker_id: str = "render_forward",
+    prefer_idx: int | None = None,
+    media_order: list[str] | None = None,
+    allow_generic_fallback: bool = True,
+) -> Any:
+    """Claim one queued item ordered by deficit media_types first, skipping sources in flood cooldown."""
     now_mono = time.monotonic()
     offset = (datetime.now(TASHKENT_TZ).hour if prefer_idx is None else prefer_idx) % len(FORWARD_ONLY_SOURCES)
     ordered = FORWARD_ONLY_SOURCES[offset:] + FORWARD_ONLY_SOURCES[:offset]
-    for src in ordered:
-        if _SOURCE_COOLDOWN_UNTIL.get(src, 0.0) > now_mono:
-            continue
+    ready = [s for s in ordered if _SOURCE_COOLDOWN_UNTIL.get(s, 0.0) <= now_mono]
+    if not ready:
+        return None
+
+    if media_order:
+        non_anime_ready = [s for s in ready if s in NON_ANIME_SOURCES]
+        for mtype in media_order:
+            srcs = ready if mtype == "anime" else non_anime_ready
+            for src in srcs:
+                item = await qm.claim_next_async(worker_id=worker_id, source=src, media_type=mtype)
+                if item is not None:
+                    return item
+
+    if not allow_generic_fallback:
+        return None
+    for src in ready:
         item = await qm.claim_next_async(worker_id=worker_id, source=src)
         if item is not None:
             return item
@@ -231,10 +344,13 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
         qm_factory = async_session_factory
     qm = QueueManager(session_factory=qm_factory)
     await qm.recover_stale_in_progress_async(max_age_seconds=1800)
-    item = await _claim_forward_item(qm, prefer_idx=prefer_idx)
+    counts = await _count_published_by_media_type(qm_factory)
+    media_order = compute_media_type_priority(counts)
+    non_anime_order = [m for m in media_order if m != "anime"]
+    item = await _claim_forward_item(qm, prefer_idx=prefer_idx, media_order=non_anime_order, allow_generic_fallback=False)
     if item is None:
         await _refresh_forward_queues_if_empty(qm)
-        item = await _claim_forward_item(qm, prefer_idx=prefer_idx)
+        item = await _claim_forward_item(qm, prefer_idx=prefer_idx, media_order=media_order)
     if item is None:
         return {"processed": 0, "skipped": "empty_queue"}
     if getattr(item, "source", None) not in FORWARD_ONLY_SOURCES:

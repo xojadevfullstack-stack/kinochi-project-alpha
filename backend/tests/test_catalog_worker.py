@@ -269,3 +269,73 @@ def test_all_sources_in_cooldown_sleeps_until_earliest_recovery():
     assert catalog_worker.DEFAULT_CATALOG_INTERVAL_SEC == 300
     catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
 
+
+def test_compute_media_type_priority_orders_highest_deficit_first():
+    from scraper.catalog_worker import compute_media_type_priority
+
+    # Simulate live imbalance: anime ~44% (target 10%), dorama/multfilm ~2.5% (target 15%)
+    counts = {"movie": 80, "series": 25, "dorama": 5, "multfilm": 5, "anime": 90}
+    order = compute_media_type_priority(counts)
+
+    # Underrepresented categories come before movie/anime; overrepresented anime is last
+    assert order[-1] == "anime"
+    assert set(order[:2]) == {"dorama", "multfilm"}
+    assert order.index("series") < order.index("anime")
+
+
+@pytest.mark.asyncio
+async def test_claim_forward_item_prioritizes_deficit_media_types_before_anime():
+    from scraper import catalog_worker
+
+    catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
+    calls = []
+
+    async def _fake_claim(worker_id="render_forward", source=None, media_type=None):
+        calls.append((source, media_type))
+        if source == "uzmovi" and media_type == "series":
+            return MagicMock(id="uzmovi_77", source="uzmovi", media_type="series")
+        return None
+
+    fake_qm = MagicMock(claim_next_async=AsyncMock(side_effect=_fake_claim))
+    order = ["multfilm", "dorama", "series", "movie", "anime"]
+    item = await catalog_worker._claim_forward_item(fake_qm, prefer_idx=0, media_order=order)
+
+    assert item is not None and item.source == "uzmovi"
+    # Before matching uzmovi/series, only multfilm, dorama, and series on non-anime sources were tried — zero anitoob/anime calls!
+    assert all(src != "anitoob" and mt != "anime" for src, mt in calls)
+    assert [mt for _, mt in calls[:4]] == ["multfilm", "multfilm", "dorama", "dorama"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_forward_queues_if_empty_scans_series_dorama_and_multfilm_categories():
+    from scraper.catalog_worker import _refresh_forward_queues_if_empty
+
+    seen_uzmovi_urls = []
+    seen_asil_urls = []
+
+    async def _fake_uzmovi(_session, url, **_kw):
+        seen_uzmovi_urls.append(url)
+        return []
+
+    async def _fake_asil(_session, url, **_kw):
+        seen_asil_urls.append(url)
+        return []
+
+    fake_qm = MagicMock()
+    fake_qm.add_items_batch_async = AsyncMock(return_value=2)
+
+    with (
+        patch("scraper.site_parser.parse_uzmovi_page_async", new=_fake_uzmovi),
+        patch("scraper.site_parser.parse_asilmedia_page_async", new=_fake_asil),
+        patch("scraper.anitoob_parser.parse_anitoob_page_async", new=AsyncMock(return_value=[MagicMock()])),
+    ):
+        await _refresh_forward_queues_if_empty(fake_qm)
+
+    uz_joined = " ".join(seen_uzmovi_urls)
+    as_joined = " ".join(seen_asil_urls)
+    for token in ("tarjima-kinolarri", "serialar", "drama", "multfilmlari"):
+        assert token in uz_joined
+    for token in ("tarjima_kinolar", "serial", "multfilmlar_multiklar"):
+        assert token in as_joined
+
+

@@ -397,3 +397,7 @@
 - Concept: **Direct-to-Disk Chunk Streaming (`22 MB`, `0` RAM `bytearray`) + Post-Opening Seek (`175s, 145s, 120s`) + Optional Cover Thumbnail (`<300 KB`) + `35s` Cascade Deadline** — `chunk_size_mb=15` va `candidate_seconds=[95, 75, 65]` anime openingini (`~90–120s`) oshib o'tolmasdi, `22 MB` ni diskka to'g'ridan-to'g'ri yozish esa RAMni saqlab `175s` gacha kadr oladi; Telegram video thumbnailini (`thumb=-1`) xavfsiz qo'shish ekrandagi `"6 qism"` yozuvlarini o'qiydi, `35s` umumiy deadline esa `503` zanjirida osilib qolishni to'xtatadi.
 - Analogy: Og'ir qutini qo'lda ko'tarib yurmasdan (`RAM`) darhol stol ustiga (`disk`) qo'yib `3`-daqiqa sahifasidan ochish, hamda kitob muqovasidagi ("6-qism") yorliqni ham alohida tekshirib ko'rishga o'xshaydi.
 
+## Deficit-Driven Catalog Auto-Balancing
+- Concept: **Relative Deficit Priority (`1 - actual_share / target_share`) + Non-Anime Queue Refresh Gate** — Katalog avtopiloti manbalarni ko'r-ko'rona navbatma-navbat (`1/3`) aylantirsa, tez to'ladigan manba (`anitoob`) bazani egallab oladi; jonli bazadagi `published` sonlarga qarab maqsadli ulush (`35% movie / 25% series / 15% dorama / 15% multfilm / 10% anime`) bo'yicha eng katta nisbiy kamomadli toifani birinchi claim qilish va non-anime kategoriya sahifalarini refresh qilish balansni saqlaydi.
+- Analogy: Do'kon javoniga mol olib kelganda kuryerni navbatma-navbat emas, avval bo'shab qolgan non va sut rastalarini to'ldirib, faqat ular topilmaganda allaqachon to'lib turgan shirinlik rastasiga qo'shimcha yuk tushirishga o'xshaydi.
+
