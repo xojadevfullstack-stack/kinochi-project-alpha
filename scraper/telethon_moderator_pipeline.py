@@ -6003,6 +6003,45 @@ class TelethonModeratorPipeline:
                 self._last_donor_reply = f"{self._last_donor_reply} | inline xato: {str(inl_err)[:60]}"
                 logger.warning(f"[@{bot}] Inline qidiruv zaxirasi xatosi: {inl_err}")
 
+        # 3-bosqich: Agar kod ham, inline ham topilmasa — to'g'ridan-to'g'ri nom (title) yuborib qidirish
+        if item_title and not self._last_card_msg:
+            try:
+                logger.info(f"[@{bot}] Kod topilmadi, nom bilan qidirilmoqda: '{item_title}'...")
+                sent_t = await self.client.send_message(bot, item_title)
+                msgs_t = await poll_new_messages(self.client, bot, sent_t.id, timeout=6.0, condition=has_uzmovie_reply)
+                for mt in msgs_t:
+                    if _is_forwardable_video_msg(mt):
+                        logger.info(f"✅ [@{bot}] Nom bilan qidiruvdan video topildi ('{item_title}')!")
+                        return mt
+                    if getattr(mt, "buttons", None):
+                        unlocked_t = await self.handle_sponsor_lock(bot, mt)
+                        if _is_forwardable_video_msg(unlocked_t):
+                            return unlocked_t
+                        target_m = unlocked_t if unlocked_t is not None else mt
+                        q_words = {w for w in re.findall(r"[a-z0-9']+", item_title.lower()) if len(w) >= 2}
+                        for r_i, r_row in enumerate(getattr(target_m, "buttons", None) or []):
+                            for c_i, b in enumerate(r_row):
+                                b_words = set(re.findall(r"[a-z0-9']+", (getattr(b, "text", "") or "").lower()))
+                                if q_words and (len(q_words & b_words) / len(q_words)) >= 0.5:
+                                    await target_m.click(r_i, c_i)
+                                    await asyncio.sleep(1.5)
+                                    post_click = await poll_new_messages(self.client, bot, target_m.id, timeout=5.0, condition=has_uzmovie_reply)
+                                    for pm in post_click:
+                                        if _is_forwardable_video_msg(pm):
+                                            return pm
+                                        if getattr(pm, "buttons", None):
+                                            self._last_card_msg = pm
+                                            return None
+                                    upd_t = await self.client.get_messages(bot, ids=target_m.id)
+                                    if upd_t and getattr(upd_t, "buttons", None):
+                                        self._last_card_msg = upd_t
+                                        return None
+                                    break
+                        self._last_card_msg = target_m
+                        return None
+            except Exception as txt_err:
+                logger.warning(f"[@{bot}] Nom bilan matnli qidiruv xatosi: {txt_err}")
+
         if item and "topilmadi" in (self._last_donor_reply or "").lower() and not self._last_card_msg:
             msg_reason = f"not_in_donor_bot | {self._last_donor_reply}"
             item.status = "needs_review"
