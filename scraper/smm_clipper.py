@@ -485,10 +485,28 @@ def render_vertical_clip(
     if proc.returncode != 0:
         raise RuntimeError(f"FFmpeg render failed: {proc.stderr[-600:]}")
     if "Output #0" in (proc.stderr or ""):
-        in_part, out_part = proc.stderr.split("Output #0", 1)
-        if "Audio:" in in_part and "Audio:" not in out_part:
-            raise RuntimeError("FFmpeg render dropped input audio track (silent output)")
+        _in_part, out_part = proc.stderr.split("Output #0", 1)
+        if "Audio:" not in out_part:
+            raise RuntimeError("FFmpeg render produced silent output (no audio track)")
+    if os.path.exists(output_path):
+        _verify_audible_audio_track(ffmpeg, output_path)
     return output_path
+
+
+def _verify_audible_audio_track(ffmpeg: str, video_path: str, min_max_db: float = -65.0) -> None:
+    """Fail closed when rendered clip lacks an audio stream or contains pure silence."""
+    probe = subprocess.run(
+        [ffmpeg, "-i", video_path, "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        timeout=25.0,
+    )
+    stderr = probe.stderr or ""
+    m_max = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", stderr)
+    if not m_max:
+        raise RuntimeError("Rendered clip has no audible audio track")
+    if float(m_max.group(1)) <= min_max_db:
+        raise RuntimeError(f"Rendered clip audio is silent (max_volume={m_max.group(1)} dB)")
 
 
 def parse_mp4_moov_end(buf: bytes) -> Optional[int]:

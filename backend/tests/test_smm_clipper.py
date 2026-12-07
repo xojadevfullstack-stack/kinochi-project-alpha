@@ -340,6 +340,53 @@ def test_render_vertical_clip_raises_when_input_audio_dropped_from_output(monkey
         render_vertical_clip(str(tmp_path / "in.mp4"), str(tmp_path / "out.mp4"), movie_code="1088", low_ram=True)
 
 
+def test_render_vertical_clip_raises_on_muted_or_missing_audio_stream(tmp_path):
+    ffmpeg = resolve_ffmpeg_bin()
+    # Case 1: Video-only input (no audio stream at all — `-map 0:a?` silently produced a video-only MP4!)
+    silent_vid = tmp_path / "no_audio_src.mp4"
+    out_vid = tmp_path / "no_audio_out.mp4"
+    subprocess.run(
+        [
+            ffmpeg, "-y",
+            "-f", "lavfi", "-i", "testsrc2=duration=3:size=640x360:rate=24",
+            "-c:v", "libx264", "-preset", "ultrafast",
+            str(silent_vid),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    with pytest.raises(RuntimeError, match="silent|audible|audio"):
+        render_vertical_clip(
+            str(silent_vid),
+            str(out_vid),
+            movie_code="1213",
+            start_sec=0.0,
+            duration_sec=2.5,
+            low_ram=True,
+            blur_watermark=False,
+        )
+
+    # Case 2: Pure digital silence audio track (max_volume <= -65 dB) rejected by _verify_audible_audio_track
+    from scraper.smm_clipper import _verify_audible_audio_track
+
+    muted_src = tmp_path / "muted_src.mp4"
+    subprocess.run(
+        [
+            ffmpeg, "-y",
+            "-f", "lavfi", "-i", "testsrc2=duration=2:size=320x240:rate=24",
+            "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+            str(muted_src),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    with pytest.raises(RuntimeError, match="silent|audible|audio"):
+        _verify_audible_audio_track(ffmpeg, str(muted_src))
+
+
 def test_compute_sparse_byte_range_covers_video_and_audio_stco_tracks():
     import struct
     from scraper.smm_clipper import compute_sparse_byte_range

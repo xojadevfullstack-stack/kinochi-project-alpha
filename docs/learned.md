@@ -379,3 +379,8 @@
 ## Negation-Aware Badge Guard Against Style Hallucinations
 - Concept: **Explicit Enum Short-Circuit + Positive Motif Verification (`_has_positive_periodic_motif`)** — Vision JSON `badge_motif: "none"` qaytarganda ham `style_brief` matnida *"no periodic chemical boxes"* so'zi bo'lsa, oddiy substring tekshiruvi Breaking Bad yashil kvadratlarini chizib qo'yadi; shuning uchun `"none"` qiymati qat'iy darhol `False` qaytarishi va tasdiqlanmagan `periodic_tile` inkor iboralarisiz ijobiy tasvir bilan tekshirilishi kerak.
 - Analogy: Buyurtma varaqasida "ziravorlar: YO'Q" va izohda "achchiq qalampir solinmasin" deb yozilganida, "qalampir" so'zini ko'riboq ovqatga qalampir solib yubormaslikka o'xshaydi.
+
+
+## FFmpeg Audible Audio Verification (`volumedetect` Fail-Closed Guard)
+- Concept: **Post-Render `Output #0` Stream Check + `volumedetect` (`max_volume > -65 dB`)** — `-map 0:a?` bayroqchasi audio oqimi yo'q videodan xatosiz ovozsiz MP4 yasab beradi, shuningdek raqamli jim (`anullsrc`) trek esa `"Audio:"` bo'lsa ham ovozsiz bo'ladi; yakuniy faylda ham `Audio:` oqimi, ham `-65 dB` dan baland ovoz darajasini tekshirish jim kliplar ijtimoiy tarmoqqa chiqishini to'sadi.
+- Analogy: Jo'natilayotgan ovozli xat konvertida "audio kassetasi bor" degan yozuv bilangina qoniqmasdan, ichidagi yozuvda haqiqiy tovush bor-yo'qligini qisqa eshitib tekshirib keyin pochtaga topshirishga o'xshaydi.
