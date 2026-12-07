@@ -335,7 +335,21 @@ def render_rubric_reels_mp4(
     ffmpeg = resolve_ffmpeg_bin()
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     w, h = (720, 1280) if low_ram else (1080, 1920)
-    enc = ["-threads", "1", "-filter_threads", "1", "-filter_complex_threads", "1", "-preset", "ultrafast", "-crf", "23"] if low_ram else ["-preset", "medium", "-crf", "17"]
+    pre_in = (
+        ["-threads", "1", "-filter_threads", "1", "-filter_complex_threads", "1", "-probesize", "500000", "-analyzeduration", "500000"]
+        if low_ram
+        else []
+    )
+    enc = (
+        [
+            "-threads", "1", "-preset", "ultrafast", "-crf", "23",
+            "-x264-params", "rc-lookahead=4:sync-lookahead=0:ref=1:bframes=0",
+            "-max_muxing_queue_size", "128",
+        ]
+        if low_ram
+        else ["-preset", "medium", "-crf", "17"]
+    )
+    scale_flags = "flags=bilinear" if low_ram else "flags=lanczos"
 
     with tempfile.TemporaryDirectory() as td:
         ass_path = os.path.join(td, "subs.ass")
@@ -351,11 +365,11 @@ def render_rubric_reels_mp4(
             vf = (
                 f"split[m0][z0];[z0]crop=iw*0.16:ih*0.12:iw*0.84:ih*0.88,boxblur=10:2[zb];"
                 f"[m0][zb]overlay=W*0.84:H*0.88,"
-                f"crop=min(iw\\,ih*1.45):ih:(iw-ow)*{fx:.2f}:0,scale={w}:-2:flags=lanczos,"
+                f"crop=min(iw\\,ih*1.45):ih:(iw-ow)*{fx:.2f}:0,scale={w}:-2:{scale_flags},"
                 f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2-20:black,setsar=1{blur_f},fps=24,format=yuv420p"
             )
             seg = os.path.join(td, f"seg_{idx:02d}.mp4")
-            subprocess.run([ffmpeg, "-y", "-ss", f"{st:.2f}", "-t", f"{dur:.2f}", "-i", video_path, "-an", "-vf", vf, "-r", "24", "-c:v", "libx264", *enc, seg], capture_output=True, check=True, timeout=90)
+            subprocess.run([ffmpeg, "-y", *pre_in, "-ss", f"{st:.2f}", "-t", f"{dur:.2f}", "-i", video_path, "-an", "-vf", vf, "-r", "24", "-c:v", "libx264", *enc, seg], capture_output=True, check=True, timeout=90)
             seg_files.append(seg)
 
         vlist = os.path.join(td, "list.txt")
@@ -378,9 +392,13 @@ def render_rubric_reels_mp4(
             f"[va][abed]amix=inputs=2:duration=first:dropout_transition=0.4[aout]"
         )
         bed_expr = "aevalsrc=0.14*sin(2*PI*55*t)*(0.55+0.45*sin(2*PI*2.2*t))+0.06*sin(2*PI*110*t)*sin(2*PI*1.1*t):s=48000:d=" + f"{tot_dur:.2f}"
+        if low_ram:
+            import gc
+
+            gc.collect()
         subprocess.run(
             [
-                ffmpeg, "-y", "-i", merged, "-i", voice_wav, "-i", hud_png, "-i", outro_png,
+                ffmpeg, "-y", *pre_in, "-i", merged, "-i", voice_wav, "-i", hud_png, "-i", outro_png,
                 "-loop", "1", "-t", "0.20", "-i", cover_jpg, "-f", "lavfi", "-i", bed_expr,
                 "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]", "-shortest",
                 "-r", "24", "-ar", "48000", "-ac", "2", "-c:v", "libx264", *enc, "-pix_fmt", "yuv420p",

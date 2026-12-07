@@ -384,3 +384,7 @@
 ## FFmpeg Audible Audio Verification (`volumedetect` Fail-Closed Guard)
 - Concept: **Post-Render `Output #0` Stream Check + `volumedetect` (`max_volume > -65 dB`)** — `-map 0:a?` bayroqchasi audio oqimi yo'q videodan xatosiz ovozsiz MP4 yasab beradi, shuningdek raqamli jim (`anullsrc`) trek esa `"Audio:"` bo'lsa ham ovozsiz bo'ladi; yakuniy faylda ham `Audio:` oqimi, ham `-65 dB` dan baland ovoz darajasini tekshirish jim kliplar ijtimoiy tarmoqqa chiqishini to'sadi.
 - Analogy: Jo'natilayotgan ovozli xat konvertida "audio kassetasi bor" degan yozuv bilangina qoniqmasdan, ichidagi yozuvda haqiqiy tovush bor-yo'qligini qisqa eshitib tekshirib keyin pochtaga topshirishga o'xshaydi.
+
+## X264 Lookahead & Demuxer Probe Buffering (`low_ram` Bounding)
+- Render `512 MB` kabi cheklangan konteynerda FFmpeg sukut bo'yicha `5 MB` probe va `libx264` ning 40+ kadrli lookahead buferini RAMda ochadi; `-probesize 500000 -analyzeduration 500000 -x264-params rc-lookahead=4:sync-lookahead=0:ref=1:bframes=0 -max_muxing_queue_size 128` esa kadr buferlarini keskin qisqartiradi.
+- Analogy: Kichkina oshxonaga 40 ta qozonni bir vaqtda qo'ymasdan faqat navbatdagi 4 ta idishni qo'lda ushlab pishirish kabi — ish unumi saqlanadi, lekin joy to'lib qolmaydi.

@@ -145,8 +145,8 @@ def build_cinematic_filter_complex(
     pts_expr = "0.98*(PTS-STARTPTS)" if copyright_shield else "PTS-STARTPTS"
     if low_ram:
         decode_and_bg = (
-            f"[0:v]setpts={pts_expr},fps=24,scale=720:-2:force_original_aspect_ratio=decrease,split=2[fg0][bg_in];"
-            "[bg_in]scale=270:480:force_original_aspect_ratio=increase,"
+            f"[0:v]setpts={pts_expr},fps=24,scale=720:-2:flags=bilinear,split=2[fg0][bg_in];"
+            "[bg_in]scale=270:480:flags=fast_bilinear:force_original_aspect_ratio=increase,"
             "crop=270:480,boxblur=6:2,eq=brightness=-0.28,scale=720:1280:flags=bilinear[bg];"
         )
     else:
@@ -172,15 +172,19 @@ def build_cinematic_filter_complex(
         )
 
     blur_chain, fg_label = _build_fg_blur_chain(
-        blur_watermark, blur_bottom_ad, blur_boxes=blur_boxes, max_zones=2 if low_ram else 4
+        blur_watermark, blur_bottom_ad, blur_boxes=blur_boxes, max_zones=1 if low_ram else 4
     )
     shield_crop = "crop=iw*0.94:ih*0.94:iw*0.03:ih*0.03," if copyright_shield else ""
-    fg_scale = "720:-2:flags=lanczos" if low_ram else "1080:-2:flags=lanczos"
+    fg_scale = "720:-2:flags=bilinear" if low_ram else "1080:-2:flags=lanczos"
     y_shift = 20 if wide_framing else (46 if low_ram else 70)
     zoom_crop = (
-        f"scale={fg_scale},"
-        if wide_framing
-        else f"crop=min(iw\\,ih*1.22):ih:(iw-ow)/2:0,scale={fg_scale},"
+        ""
+        if (wide_framing and low_ram)
+        else (
+            f"scale={fg_scale},"
+            if wide_framing
+            else f"crop=min(iw\\,ih*1.22):ih:(iw-ow)/2:0,scale={fg_scale},"
+        )
     )
     fg_eq = "eq=contrast=1.08:saturation=1.15:brightness=0.02" if copyright_shield else "eq=contrast=1.06:saturation=1.12"
     text_chain = (
@@ -299,17 +303,21 @@ def render_scene_hud_png(
     hook_text: str = "",
     size: tuple[int, int] = (720, 1280),
 ) -> str:
-    """Render Scene Image-2 HUD overlay (MEDIA PLUS left, gold IMDb right, 2-line white+red hook, #E50914 code pill)."""
+    """Render Scene Image-2 HUD overlay directly at target size to minimize RGBA peak RAM."""
     import math
     from PIL import Image, ImageDraw, ImageFont
 
-    w, h = 1080, 1920
+    w, h = size if (size and size[0] > 0 and size[1] > 0) else (720, 1280)
+    s = w / 1080.0
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    for y in range(435):
-        draw.line([(0, y), (w, y)], fill=(6, 8, 14, int(198 * (1.0 - y / 435.0))))
-    for y in range(1340, h):
-        draw.line([(0, y), (w, y)], fill=(6, 8, 14, int(228 * min(1.0, (y - 1340) / 270.0))))
+    top_h = max(1, int(435 * s))
+    bot_y0 = int(1340 * s)
+    bot_span = max(1.0, 270.0 * s)
+    for y in range(top_h):
+        draw.line([(0, y), (w, y)], fill=(6, 8, 14, int(198 * (1.0 - y / float(top_h)))))
+    for y in range(bot_y0, h):
+        draw.line([(0, y), (w, y)], fill=(6, 8, 14, int(228 * min(1.0, (y - bot_y0) / bot_span))))
 
     def _f(sz: int, style: str = "bold"):
         fname = {
@@ -318,44 +326,44 @@ def render_scene_hud_png(
         }.get(style, "Montserrat-Bold.ttf")
         p = os.path.join("backend", "app", "assets", "fonts", fname)
         fp = p if os.path.exists(p) else resolve_font_file()
-        return ImageFont.truetype(fp, sz) if fp else ImageFont.load_default()
+        return ImageFont.truetype(fp, max(10, int(sz * s))) if fp else ImageFont.load_default()
 
     f_br, f_rt, f_hk, f_code, f_bot = _f(33), _f(31), _f(43, "extra"), _f(46, "extra"), _f(31, "semi")
     m1 = draw.textbbox((0, 0), "MEDIA", font=f_br)[2]
-    draw.text((81, 108), "MEDIA", font=f_br, fill=(255, 255, 255, 235))
-    draw.text((81 + m1 + 3, 108), "PLUS", font=f_br, fill=(229, 9, 20, 255))
+    draw.text((int(81 * s), int(108 * s)), "MEDIA", font=f_br, fill=(255, 255, 255, 235))
+    draw.text((int(81 * s) + m1 + max(2, int(3 * s)), int(108 * s)), "PLUS", font=f_br, fill=(229, 9, 20, 255))
     if imdb_rating and imdb_rating > 0:
-        sx, sy, r = w - 243, 126, 13
+        sx, sy, r = w - int(243 * s), int(126 * s), max(5, int(13 * s))
         pts = [
             (sx + (r if i % 2 == 0 else r * 0.42) * math.cos(-math.pi / 2 + i * math.pi / 5),
              sy + (r if i % 2 == 0 else r * 0.42) * math.sin(-math.pi / 2 + i * math.pi / 5))
             for i in range(10)
         ]
         draw.polygon(pts, fill=(245, 197, 24, 255))
-        draw.text((w - 216, 108), f"IMDb {imdb_rating:.1f}", font=f_rt, fill=(245, 197, 24, 255))
+        draw.text((w - int(216 * s), int(108 * s)), f"IMDb {imdb_rating:.1f}", font=f_rt, fill=(245, 197, 24, 255))
 
     hk_clean = re.sub(r"\s+", " ", (hook_text or "").strip()).upper()
     if hk_clean:
         hk_lines = textwrap.wrap(hk_clean, width=32)[:2]
+        sh_off = max(1, int(3 * s))
         for idx_l, ln in enumerate(hk_lines):
             bx = draw.textbbox((0, 0), ln, font=f_hk)
             tx = (w - (bx[2] - bx[0])) // 2
-            y_px = 201 + idx_l * 60
+            y_px = int((201 + idx_l * 60) * s)
             col = (255, 255, 255, 255) if idx_l == 0 or len(hk_lines) == 1 else (229, 9, 20, 255)
-            draw.text((tx + 3, y_px + 3), ln, font=f_hk, fill=(0, 0, 0, 215))
+            draw.text((tx + sh_off, y_px + sh_off), ln, font=f_hk, fill=(0, 0, 0, 215))
             draw.text((tx, y_px), ln, font=f_hk, fill=col)
 
-    draw.rounded_rectangle([180, 1506, w - 180, 1614], radius=26, fill=(229, 9, 20, 245))
+    pad_x = int(180 * s)
+    draw.rounded_rectangle([pad_x, int(1506 * s), w - pad_x, int(1614 * s)], radius=max(8, int(26 * s)), fill=(229, 9, 20, 245))
     code_txt = f"KINO KODI: #{movie_code}"
     cw = draw.textbbox((0, 0), code_txt, font=f_code)[2]
-    draw.text(((w - cw) // 2, 1532), code_txt, font=f_code, fill=(255, 255, 255, 255))
+    draw.text(((w - cw) // 2, int(1532 * s)), code_txt, font=f_code, fill=(255, 255, 255, 255))
     bot_txt = f"Telegram bot: {bot_username}"
     btw = draw.textbbox((0, 0), bot_txt, font=f_bot)[2]
-    draw.text(((w - btw) // 2, 1640), bot_txt, font=f_bot, fill=(229, 231, 235, 245))
+    draw.text(((w - btw) // 2, int(1640 * s)), bot_txt, font=f_bot, fill=(229, 231, 235, 245))
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    if size != (w, h):
-        img = img.resize(size, Image.Resampling.LANCZOS)
     img.save(out_path)
     return out_path
 
@@ -447,7 +455,8 @@ def render_vertical_clip(
     next_idx = 1
     if use_hud and vf.endswith("[vout]"):
         w, h = (720, 1280) if low_ram else (1080, 1920)
-        vf = vf[: -len("[vout]")] + f"[vpre_hud];[{next_idx}:v]scale={w}:{h}[hud];[vpre_hud][hud]overlay=0:0[vout]"
+        s_flags = ":flags=fast_bilinear" if low_ram else ""
+        vf = vf[: -len("[vout]")] + f"[vpre_hud];[{next_idx}:v]scale={w}:{h}{s_flags}[hud];[vpre_hud][hud]overlay=0:0[vout]"
         extra_inputs.extend(["-i", hud_image_path])  # type: ignore[arg-type]
         next_idx += 1
     if ass_path and os.path.exists(ass_path) and vf.endswith("[vout]"):
@@ -457,17 +466,30 @@ def render_vertical_clip(
         vf = vf[: -len("[vout]")] + f"[vpre_sub];[vpre_sub]ass='{ass_esc}'{fonts_opt}[vout]"
     if cover_image_path and os.path.exists(cover_image_path) and cover_duration_sec > 0 and vf.endswith("[vout]"):
         w, h = (720, 1280) if low_ram else (1080, 1920)
+        s_flags = ":flags=fast_bilinear" if low_ram else ""
         vf = (
             vf[: -len("[vout]")]
-            + f"[vbase];[{next_idx}:v]scale={w}:{h},format=yuv420p[cov];[vbase][cov]overlay=0:0:enable='lt(t,{cover_duration_sec:.2f})':eof_action=pass[vout]"
+            + f"[vbase];[{next_idx}:v]scale={w}:{h}{s_flags},format=yuv420p[cov];[vbase][cov]overlay=0:0:enable='lt(t,{cover_duration_sec:.2f})':eof_action=pass[vout]"
         )
         extra_inputs.extend(["-loop", "1", "-t", f"{cover_duration_sec:.2f}", "-i", cover_image_path])
-    decode_opts = ["-threads", "1"] if low_ram else []
+    decode_opts = (
+        ["-threads", "1", "-filter_threads", "1", "-filter_complex_threads", "1", "-probesize", "500000", "-analyzeduration", "500000"]
+        if low_ram
+        else []
+    )
     encode_opts = (
-        ["-threads", "1", "-filter_threads", "1", "-filter_complex_threads", "1", "-preset", "ultrafast", "-crf", "26"]
+        [
+            "-threads", "1", "-preset", "ultrafast", "-crf", "26",
+            "-x264-params", "rc-lookahead=4:sync-lookahead=0:ref=1:bframes=0",
+            "-max_muxing_queue_size", "128",
+        ]
         if low_ram
         else ["-preset", "veryfast", "-crf", "23"]
     )
+    if low_ram:
+        import gc
+
+        gc.collect()
     cmd = [
         ffmpeg, "-y", *decode_opts, "-ss", str(start_sec), "-t", str(duration_sec), "-i", input_path, *extra_inputs,
         "-filter_complex", vf, "-map", "[vout]", "-map", "0:a?", "-af", af,

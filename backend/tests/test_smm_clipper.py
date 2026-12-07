@@ -596,3 +596,135 @@ def test_build_cinematic_filter_complex_zooms_foreground_and_renders_uzbek_ass(t
     assert os.path.exists(res_path) and os.path.getsize(res_path) > 5000
 
 
+def test_render_scene_hud_png_draws_directly_at_target_size_in_low_ram(monkeypatch, tmp_path):
+    from PIL import Image
+    from scraper.smm_clipper import render_scene_hud_png
+
+    created_sizes = []
+    orig_new = Image.new
+
+    def _spy_new(mode, size, *args, **kwargs):
+        created_sizes.append(size)
+        return orig_new(mode, size, *args, **kwargs)
+
+    monkeypatch.setattr(Image, "new", _spy_new)
+    out = tmp_path / "hud_low_ram.png"
+    res = render_scene_hud_png(
+        title="Monster",
+        year=2023,
+        imdb_rating=8.6,
+        movie_code="1038",
+        bot_username="@MediaPlusOfficialBot",
+        out_path=str(out),
+        hook_text="BU SAHNA BARCHANI HAYRATDA QOLDIRDI",
+        size=(720, 1280),
+    )
+    assert res == str(out) and out.exists()
+    assert created_sizes == [(720, 1280)]
+    with Image.open(out) as im:
+        assert im.size == (720, 1280)
+
+
+def test_low_ram_vertical_clip_avoids_lanczos_duplicate_scale_and_bounds_x264_buffers(monkeypatch, tmp_path):
+    import scraper.smm_clipper as sc
+
+    vf, af = build_cinematic_filter_complex(
+        movie_code="1038",
+        imdb_rating=8.6,
+        low_ram=True,
+        wide_framing=True,
+        blur_watermark=True,
+        blur_bottom_ad=True,
+    )
+    assert "flags=lanczos" not in vf
+    assert "scale=270:480" in vf and "boxblur=6:2" in vf
+    assert vf.count("boxblur=") <= 2  # bg blur + at most 1 foreground blur zone
+    assert "loudnorm=" in af
+
+    captured_cmds = []
+
+    class _Proc:
+        returncode = 0
+        stderr = "Output #0\n  Stream #0:0: Video: h264\n  Stream #0:1: Audio: aac\n"
+
+    def _fake_run(cmd, **kwargs):
+        captured_cmds.append(list(cmd))
+        return _Proc()
+
+    monkeypatch.setattr(sc.subprocess, "run", _fake_run)
+    src = tmp_path / "in.mp4"
+    src.write_bytes(b"0" * 64)
+    out = tmp_path / "out.mp4"
+
+    sc.render_vertical_clip(
+        input_path=str(src),
+        output_path=str(out),
+        movie_code="1038",
+        start_sec=0.0,
+        duration_sec=28.0,
+        low_ram=True,
+        wide_framing=True,
+    )
+    cmd = captured_cmds[0]
+    first_i = cmd.index("-i")
+    pre_input = cmd[:first_i]
+    assert "-probesize" in pre_input and pre_input[pre_input.index("-probesize") + 1] == "500000"
+    assert "-analyzeduration" in pre_input and pre_input[pre_input.index("-analyzeduration") + 1] == "500000"
+    assert "-filter_threads" in pre_input and pre_input[pre_input.index("-filter_threads") + 1] == "1"
+    assert "-filter_complex_threads" in pre_input and pre_input[pre_input.index("-filter_complex_threads") + 1] == "1"
+    assert "-x264-params" in cmd
+    x264_val = cmd[cmd.index("-x264-params") + 1]
+    assert "rc-lookahead=4" in x264_val and "bframes=0" in x264_val and "ref=1" in x264_val
+    assert "-max_muxing_queue_size" in cmd and cmd[cmd.index("-max_muxing_queue_size") + 1] == "128"
+
+
+def test_render_rubric_reels_mp4_enforces_low_ram_thread_and_x264_caps(monkeypatch, tmp_path):
+    from PIL import Image
+    import scraper.smm_rubric_engine as re_mod
+
+    hud_p = tmp_path / "hud.png"
+    outro_p = tmp_path / "outro.png"
+    cov_p = tmp_path / "cov.jpg"
+    Image.new("RGBA", (720, 1280), (0, 0, 0, 0)).save(hud_p)
+    Image.new("RGBA", (720, 1280), (0, 0, 0, 0)).save(outro_p)
+    Image.new("RGB", (720, 1280), (20, 20, 20)).save(cov_p)
+    voice_p = tmp_path / "voice.wav"
+    voice_p.write_bytes(b"RIFF")
+    vid_p = tmp_path / "src.mp4"
+    vid_p.write_bytes(b"MP4")
+    out_p = tmp_path / "rubric_out.mp4"
+
+    cmds = []
+
+    class _Proc:
+        returncode = 0
+        stderr = ""
+
+    def _fake_run(cmd, **kwargs):
+        cmds.append(list(cmd))
+        return _Proc()
+
+    monkeypatch.setattr(re_mod.subprocess, "run", _fake_run)
+    re_mod.render_rubric_reels_mp4(
+        video_path=str(vid_p),
+        windows=[(10.0, 3.0)],
+        clauses=[(0.1, 2.5, 2.7, "Sirli fakt")],
+        hud_png=str(hud_p),
+        outro_png=str(outro_p),
+        cover_jpg=str(cov_p),
+        voice_wav=str(voice_p),
+        narration_end=2.6,
+        output_path=str(out_p),
+        low_ram=True,
+    )
+    seg_cmds = [c for c in cmds if any(str(a).endswith(".mp4") and "seg_" in str(a) for a in c)]
+    final_cmds = [c for c in cmds if str(out_p) in c]
+    assert seg_cmds and final_cmds
+    for c in (seg_cmds[0], final_cmds[0]):
+        fi = c.index("-i")
+        assert "-threads" in c[:fi] and "-probesize" in c[:fi]
+        assert "-x264-params" in c and "rc-lookahead=4" in c[c.index("-x264-params") + 1]
+        assert "-max_muxing_queue_size" in c
+
+
+

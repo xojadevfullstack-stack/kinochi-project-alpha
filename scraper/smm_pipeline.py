@@ -86,7 +86,8 @@ async def _transcribe_whisper_cf_uz(
         proc = await asyncio.to_thread(
             subprocess.run,
             [
-                ffmpeg, "-y", "-ss", f"{start_sec:.2f}", "-t", f"{duration_sec:.2f}", "-i", raw_path,
+                ffmpeg, "-y", "-threads", "1", "-probesize", "500000", "-analyzeduration", "500000",
+                "-ss", f"{start_sec:.2f}", "-t", f"{duration_sec:.2f}", "-i", raw_path,
                 "-vn", "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5", "-ar", "16000", "-ac", "1", "-b:a", "48k", mp3_path,
             ],
             capture_output=True,
