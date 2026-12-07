@@ -70,3 +70,17 @@ def mark_key_model_cooldown(api_key: str, model: str, status_code: int = 429) ->
 def clear_gemini_cooldowns() -> None:
     """Reset in-memory key/model cooldowns (intended for tests)."""
     _COOLDOWNS.clear()
+
+
+_NETWORK_ERROR_SEQ: int = 0
+
+
+def record_network_error() -> None:
+    """Increment transient network error counter so backfill avoids 7-day skipping offline items."""
+    global _NETWORK_ERROR_SEQ
+    _NETWORK_ERROR_SEQ += 1
+
+
+def get_network_error_seq() -> int:
+    """Return monotonic transient network error count across external clients."""
+    return _NETWORK_ERROR_SEQ

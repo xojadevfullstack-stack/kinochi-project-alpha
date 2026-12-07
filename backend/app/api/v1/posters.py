@@ -339,7 +339,7 @@ async def backfill_one_unlocalized_poster(
         return {"localized": 0, "skipped": 0, "capped": True}
 
     from app.core.cache import delete_cache_pattern
-    from app.core.gemini_keys import _COOLDOWNS
+    from app.core.gemini_keys import _COOLDOWNS, get_network_error_seq
     from app.core.quota_budget import get_render_media_lock
     from app.infrastructure.db.models.movie import MovieModel
     from app.infrastructure.db.models.series import SeriesModel
@@ -414,6 +414,7 @@ async def backfill_one_unlocalized_poster(
         await _inc_backfill_daily_count(day_key)
         safe_topic_id = await _safe_topic_id_if_unique(db, media_type, int(obj.id), topic_id)
         before_cd = dict(_COOLDOWNS)
+        before_net = get_network_error_seq()
         async with get_render_media_lock():
             new_url = await localize_poster_and_upload(
                 title=obj.title,
@@ -432,7 +433,7 @@ async def backfill_one_unlocalized_poster(
             await delete_cache_pattern("cache:movies:*" if media_type == "movie" else "cache:series:*")
             await delete_cache_pattern("cache:search:*")
             return {"localized": 1, "skipped": 0, "media_type": media_type, "media_id": obj.id, "title": obj.title}
-        if _COOLDOWNS == before_cd and not _COOLDOWNS:
+        if _COOLDOWNS == before_cd and not _COOLDOWNS and get_network_error_seq() == before_net:
             await _mark_backfill_skipped(skip_key)
         return {"localized": 0, "skipped": 1, "media_type": media_type, "media_id": obj.id, "title": obj.title}
     return {"localized": 0, "skipped": 0}

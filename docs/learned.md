@@ -359,3 +359,8 @@
 - Concept: **Apostrophe Word Boundaries (`(?<![\w'])...(?![\w'])`) + Textless-First Token Economy + Transient-Cooldown Guard** — `\b` chegarasi `bo'l`, `ko'z`, `to` kabi o'zbekcha bo'g'inlarni inglizcha so'z (`to`, `is`, `in`) deb adashtiradi; apostrofni so'z tarkibiga kiritish hamda backfill rejimida TMDb textless + Pillow (`0` Cloudflare neuron) ni birinchi qo'yib, `429` cooldown paytida nomzodni 7 kunga qoraro'yxatga (`skip`) tiqmaslik API kvotani tejaydi.
 - Analogy: Qorovulga `"chet el raqami kirmasin"` deganda tutuq belgisi (`'`) bor o'zbek ismlarini chet el so'ziga adashtirib eshikdan qaytarmaslik, va yo'l vaqtincha yopiq (`429`) bo'lganda mashinani bir haftaga jarima maydoniga qamamasdan shunchaki navbatdagi bo'sh daqiqaga qoldirishga o'xshaydi.
 
+
+
+## English Possessive-Paren Penalty & Network-Transient Skip Guard
+- Concept: **English Contraction Guard (`_EN_APOSTROPHE_RE`) + Monotonic Network Error Sequence (`_NETWORK_ERROR_SEQ`)** — `"Dunyo oxiridagi haram (World's End Harem)"` kabi qavsli nomlarda `'s` inglizcha qisqartma belgisiga o'zbekcha `o'/g'` bali berilsa, tizim o'zbekcha nomni tashlab inglizchasini tanlaydi; shuningdek, lokal TMDb tarmoq uzilishi paytida bo'sh kesh va 7 kunlik `skip` yozilmasligi uchun monotonik tarmoq-xato hisoblagichi bilan oddiy sifat radidan farqlash zarur.
+- Analogy: Ikki tilli yorliqda "Ahmad's" so'zidagi apostrofni o'zbekcha tutuq belgisi deb o'ylamaslik, hamda pochta mashinasi internet/yo'l yopilgani sabab qaytsa yukni bir hafta omborga qamab qo'ymaslikka o'xshaydi.

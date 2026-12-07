@@ -21,6 +21,77 @@ def test_uzbek_titles_with_apostrophes_not_flagged_as_english():
     assert _looks_untranslated_english("The Runner", original_title="The Runner") is True
 
 
+def test_clean_poster_display_title_keeps_uzbek_over_english_possessive_parens():
+    from app.infrastructure.external.poster_localizer import _clean_poster_display_title
+
+    assert (
+        _clean_poster_display_title("Dunyo oxiridagi haram (World's End Harem)", original_title="終末のハーレム")
+        == "Dunyo oxiridagi haram"
+    )
+    assert (
+        _clean_poster_display_title("Ishlayotgan yovuz qirol (The Demon King Who Lost His Job)", original_title="失业魔王")
+        == "Ishlayotgan yovuz qirol"
+    )
+    assert _clean_poster_display_title("A Silent Voice (Ovoz shakli)", original_title="映画 聲の形") == "Ovoz shakli"
+
+
+@pytest.mark.asyncio
+async def test_backfill_avoids_7d_skip_on_transient_network_failure(monkeypatch):
+    from app.api.v1 import posters as posters_mod
+    from app.core import gemini_keys
+    from app.infrastructure.external import poster_localizer
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(engine, expire_on_commit=False)
+
+    posters_mod._BACKFILL_SKIP_CACHE.clear()
+    posters_mod._BACKFILL_DAY_COUNTS.clear()
+    posters_mod._BACKFILL_LAST_RUN_MONOTONIC = 0.0
+    gemini_keys.clear_gemini_cooldowns()
+    monkeypatch.setenv("POSTER_BACKFILL_DAILY_LIMIT", "10")
+    monkeypatch.setenv("POSTER_BACKFILL_MIN_INTERVAL_SEC", "0")
+    monkeypatch.setattr("app.core.cache.get_cache", AsyncMock(return_value=None))
+    monkeypatch.setattr("app.core.cache.set_cache", AsyncMock(return_value=True))
+
+    # Simulate _download_image_bytes hitting a network ConnectError inside poster_localizer
+    import httpx
+    class FailingAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def get(self, *args, **kwargs):
+            raise httpx.ConnectError("All connection attempts failed")
+
+    monkeypatch.setattr(poster_localizer.httpx, "AsyncClient", FailingAsyncClient)
+    monkeypatch.setattr(poster_localizer.tmdb_client, "get_textless_poster", AsyncMock(return_value=None))
+
+    async with Session() as db:
+        anime_cat = CategoryModel(id=3, name="Anime", slug="anime")
+        db.add(anime_cat)
+        await db.flush()
+        s_net = SeriesModel(
+            id=1096,
+            title="Sehrgar nazorati",
+            tmdb_id=261868,
+            publish_status="published",
+            poster_url="https://image.tmdb.org/t/p/w500/test.jpg",
+        )
+        s_net.categories = [anime_cat]
+        db.add(s_net)
+        await db.commit()
+
+        res = await posters_mod.backfill_one_unlocalized_poster(db, allow_in_testing=True)
+        assert res["skipped"] == 1
+        assert "poster:v10:skip:series:1096" not in posters_mod._BACKFILL_SKIP_CACHE
+
+    await engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_localize_prefer_textless_skips_cloudflare_when_clean_textless_exists(monkeypatch):
     from app.infrastructure.external import poster_localizer

@@ -125,8 +125,15 @@ async def _download_image_bytes(url: str) -> Optional[bytes]:
             resp = await client.get(url)
             if resp.status_code == 200 and resp.content:
                 return resp.content
+            if resp.status_code >= 500 or resp.status_code == 429:
+                from app.core.gemini_keys import record_network_error
+
+                record_network_error()
             logger.warning("Poster download failed (%s): %s", resp.status_code, url)
     except Exception as exc:
+        from app.core.gemini_keys import record_network_error
+
+        record_network_error()
         logger.warning("Poster download exception (%s): %s", url, exc)
     return None
 
@@ -560,9 +567,15 @@ _ENGLISH_STOP_RE = re.compile(
 )
 
 
+_EN_APOSTROPHE_RE = re.compile(r"\w+'(?:s|t|re|ll|ve|d|m)(?![A-Za-z])", re.IGNORECASE)
+
+
 def _uzbek_vs_english_score(text: str) -> int:
     s = len(_UZBEK_MARKERS_RE.findall(text)) * 2 - len(_ENGLISH_STOP_RE.findall(text)) * 2
-    if "'" in text and "it's" not in text.lower() and "what's" not in text.lower():
+    en_apos = len(_EN_APOSTROPHE_RE.findall(text))
+    if en_apos:
+        s -= en_apos * 2
+    elif "'" in text:
         s += 1
     return s
 

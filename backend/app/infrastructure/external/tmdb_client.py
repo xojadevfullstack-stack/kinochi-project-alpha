@@ -182,10 +182,19 @@ class TMDbClient:
                 if attempt < max_retries - 1:
                     await asyncio.sleep(1.0 * (attempt + 1))
                     continue
+                from app.core.gemini_keys import record_network_error
+
+                record_network_error()
                 return None
             except Exception as e:
                 logger.error(f"Kutilmagan TMDb xatoligi: {e}")
+                from app.core.gemini_keys import record_network_error
+
+                record_network_error()
                 return None
+        from app.core.gemini_keys import record_network_error
+
+        record_network_error()
         return None
 
     async def list_top_rated(self, kind: str = "movie", page: int = 1) -> dict[str, Any]:
@@ -625,7 +634,8 @@ class TMDbClient:
             )
             posters = (data or {}).get("posters") or []
             textless = [p for p in posters if p.get("iso_639_1") in (None, "", "xx") and p.get("file_path")]
-            await set_cache(cache_key, textless, ttl_seconds=86400 if textless else 43200)
+            if data is not None:
+                await set_cache(cache_key, textless, ttl_seconds=86400 if textless else 43200)
 
         if not textless:
             return None
