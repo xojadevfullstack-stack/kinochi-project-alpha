@@ -53,6 +53,49 @@ async def test_localize_prefer_textless_skips_cloudflare_when_clean_textless_exi
 
 
 @pytest.mark.asyncio
+async def test_localize_prefer_textless_retries_unconstrained_textless_before_cloudflare(monkeypatch):
+    import io
+    from PIL import Image
+    from app.infrastructure.external import poster_localizer
+    from app.infrastructure.external.tmdb_client import tmdb_client
+
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 150), (20, 30, 40)).save(buf, format="JPEG")
+    sample_jpg = buf.getvalue()
+
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acc-test")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "tok-test")
+
+    calls = []
+
+    async def fake_tl(tmdb_id, content_type="movie", reference_bytes=None, placement="bottom"):
+        calls.append(reference_bytes is None)
+        return None if reference_bytes is not None else "https://tmdb/clean-alt.jpg"
+
+    with (
+        patch.object(poster_localizer, "_download_image_bytes", new=AsyncMock(return_value=sample_jpg)),
+        patch.object(tmdb_client, "get_textless_poster", new=AsyncMock(side_effect=fake_tl)),
+        patch.object(poster_localizer, "analyze_poster_style", new=AsyncMock(return_value={"_vision_ok": True, "placement": "top"})),
+        patch.object(poster_localizer, "_detect_residual_text_boxes", new=AsyncMock(return_value=[])),
+        patch.object(poster_localizer, "render_uzbek_title_on_poster", return_value=sample_jpg),
+        patch.object(poster_localizer, "_verify_rendered_poster_quality", new=AsyncMock(return_value=True)),
+        patch.object(poster_localizer, "upload_poster_to_telegram", new=AsyncMock(return_value="https://api/posters/tg/ALT")),
+        patch.object(poster_localizer, "edit_poster_with_cloudflare", new=AsyncMock()) as mock_cf,
+    ):
+        out = await poster_localizer.localize_poster_and_upload(
+            title="Avgust: Oseyj okrugi",
+            tmdb_id=152737,
+            content_type="movie",
+            manual_poster_url="https://tmdb/orig.jpg",
+            prefer_textless=True,
+        )
+
+    assert out == "https://api/posters/tg/ALT"
+    assert calls == [False, True]
+    mock_cf.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_backfill_prioritizes_anime_respects_interval_and_avoids_skip_on_429(monkeypatch):
     from app.api.v1 import posters as posters_mod
     from app.core import gemini_keys

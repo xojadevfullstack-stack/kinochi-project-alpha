@@ -1617,7 +1617,7 @@ async def localize_poster_and_upload(
             and box_h_norm >= 0.22
             and ((style or {}).get("font_style") == "cartoon" or box_h_norm >= 0.28)
         )
-        if not source_url and is_giant_logo:
+        if not source_url and (is_giant_logo or prefer_textless):
             alt_url = await tmdb_client.get_textless_poster(int(tmdb_id), content_type=content_type, reference_bytes=None)
             if alt_url:
                 alt_bytes = await _download_image_bytes(alt_url)
