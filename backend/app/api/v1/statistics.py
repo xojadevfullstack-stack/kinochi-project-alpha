@@ -14,6 +14,7 @@ from app.infrastructure.db.models.content_request import ContentRequestModel
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import SeriesModel
 from app.infrastructure.db.models.user import UserModel
+from app.infrastructure.db.query_filters import build_media_breakdown, count_published_media_breakdown
 from app.infrastructure.external.tmdb_client import TMDB_IMAGE_BASE, TMDbClient
 
 router = APIRouter(prefix="/statistics", tags=["statistics"])
@@ -28,11 +29,21 @@ class RecentContentItem(BaseModel):
     created_at: datetime
 
 
+class MediaBreakdownItem(BaseModel):
+    key: str
+    label: str
+    count: int
+    share_pct: float
+    target_pct: float
+
+
 class DashboardStatsResponse(BaseModel):
     total_users: int
     new_users_today: int
     total_movies: int
     total_series: int
+    total_catalog: int = 0
+    media_breakdown: List[MediaBreakdownItem] = []
     recent_items: List[RecentContentItem]
 
 
@@ -57,6 +68,9 @@ async def get_dashboard_statistics(
     total_users = (await session.execute(select(func.count(UserModel.id)))).scalar() or 0
     total_movies = (await session.execute(select(func.count(MovieModel.id)))).scalar() or 0
     total_series = (await session.execute(select(func.count(SeriesModel.id)))).scalar() or 0
+    breakdown_counts = await count_published_media_breakdown(session)
+    media_breakdown = [MediaBreakdownItem(**row) for row in build_media_breakdown(breakdown_counts)]
+    total_catalog = sum(row.count for row in media_breakdown)
 
     today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=None)
     new_users_today = (await session.execute(
@@ -120,6 +134,8 @@ async def get_dashboard_statistics(
         new_users_today=new_users_today,
         total_movies=total_movies,
         total_series=total_series,
+        total_catalog=total_catalog,
+        media_breakdown=media_breakdown,
         recent_items=recent_items,
     )
 

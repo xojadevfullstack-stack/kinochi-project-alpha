@@ -1,7 +1,7 @@
 """Markazlashtirilgan SQL filtrlash yordamchilari (A3)."""
 import re
 from typing import Any
-from sqlalchemy import Select, and_, func, or_
+from sqlalchemy import Select, and_, func, or_, select
 from app.infrastructure.db.models.category import CategoryModel
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.page import PageModel
@@ -177,3 +177,90 @@ def published_only(stmt: Select[Any], model: Any = None) -> Select[Any]:
         return stmt.where(model.publish_status == "published")
 
     return stmt
+
+
+CATALOG_MEDIA_TARGETS: dict[str, tuple[str, float]] = {
+    "movie": ("Kinolar", 0.35),
+    "series": ("Seriallar", 0.25),
+    "dorama": ("Doramalar", 0.15),
+    "multfilm": ("Multfilmlar", 0.15),
+    "anime": ("Animelar", 0.10),
+}
+DORAMA_KEYWORDS: tuple[str, ...] = ("dorama", "korey", "xitoy")
+MULTFILM_KEYWORDS: tuple[str, ...] = ("multfilm", "multik", "animatsi")
+
+
+def _media_keyword_condition(model: Any, words: tuple[str, ...]) -> Any:
+    clauses = []
+    has_genres = hasattr(model, "genres")
+    for kw in words:
+        if has_genres:
+            clauses.append(func.lower(func.coalesce(model.genres, "")).contains(kw))
+        clauses.append(
+            model.categories.any(
+                or_(func.lower(CategoryModel.name).contains(kw), func.lower(CategoryModel.slug).contains(kw))
+            )
+        )
+        if hasattr(model, "pages"):
+            clauses.append(model.pages.any(func.lower(PageModel.slug).contains(kw)))
+    return or_(*clauses)
+
+
+async def count_published_media_breakdown(session: Any) -> dict[str, int]:
+    """Count published catalog items across the 5 mutually exclusive media buckets."""
+    m_pub = MovieModel.publish_status == "published"
+    s_pub = SeriesModel.publish_status == "published"
+
+    tot_m = int(await session.scalar(select(func.count(MovieModel.id)).where(m_pub)) or 0)
+    ani_m = int(await session.scalar(select(func.count(MovieModel.id)).where(m_pub, anime_condition(MovieModel))) or 0)
+    mul_m = int(
+        await session.scalar(
+            select(func.count(MovieModel.id)).where(m_pub, ~anime_condition(MovieModel), _media_keyword_condition(MovieModel, MULTFILM_KEYWORDS))
+        )
+        or 0
+    )
+
+    tot_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub)) or 0)
+    ani_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub, anime_condition(SeriesModel))) or 0)
+    dor_s = int(
+        await session.scalar(
+            select(func.count(SeriesModel.id)).where(s_pub, ~anime_condition(SeriesModel), _media_keyword_condition(SeriesModel, DORAMA_KEYWORDS))
+        )
+        or 0
+    )
+    mul_s = int(
+        await session.scalar(
+            select(func.count(SeriesModel.id)).where(
+                s_pub,
+                ~anime_condition(SeriesModel),
+                ~_media_keyword_condition(SeriesModel, DORAMA_KEYWORDS),
+                _media_keyword_condition(SeriesModel, MULTFILM_KEYWORDS),
+            )
+        )
+        or 0
+    )
+
+    return {
+        "movie": max(0, tot_m - ani_m - mul_m),
+        "series": max(0, tot_s - ani_s - dor_s - mul_s),
+        "dorama": dor_s,
+        "multfilm": mul_m + mul_s,
+        "anime": ani_m + ani_s,
+    }
+
+
+def build_media_breakdown(counts: dict[str, int]) -> list[dict[str, Any]]:
+    """Build ordered UI breakdown rows with exact counts and share percentages."""
+    total = sum(max(0, int(counts.get(k, 0) or 0)) for k in CATALOG_MEDIA_TARGETS)
+    rows: list[dict[str, Any]] = []
+    for key, (label, target_share) in CATALOG_MEDIA_TARGETS.items():
+        cnt = max(0, int(counts.get(key, 0) or 0))
+        share_pct = round((cnt / total) * 100.0, 1) if total > 0 else 0.0
+        rows.append({
+            "key": key,
+            "label": label,
+            "count": cnt,
+            "share_pct": share_pct,
+            "target_pct": round(target_share * 100.0, 1),
+        })
+    return rows

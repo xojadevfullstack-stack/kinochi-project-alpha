@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 
 from scraper.duplicate_checker import DuplicateChecker
 from scraper.queue_manager import QueueManager
@@ -114,42 +114,13 @@ def compute_media_type_priority(
     )
 
 
-def _keyword_condition(model: Any, words: tuple[str, ...]) -> Any:
-    from app.infrastructure.db.models.category import CategoryModel
-
-    clauses = []
-    for kw in words:
-        clauses.append(func.lower(func.coalesce(model.genres, "")).contains(kw))
-        clauses.append(model.categories.any(or_(func.lower(CategoryModel.name).contains(kw), func.lower(CategoryModel.slug).contains(kw))))
-    return or_(*clauses)
-
-
 async def _count_published_by_media_type(session_factory: Any) -> dict[str, int]:
     """Return live published counts per balanced bucket (fail-open to {} on mock/DB error)."""
     try:
-        from app.infrastructure.db.models.movie import MovieModel
-        from app.infrastructure.db.models.series import SeriesModel
-        from app.infrastructure.db.query_filters import anime_condition
+        from app.infrastructure.db.query_filters import count_published_media_breakdown
 
         async with session_factory() as session:
-            m_pub = MovieModel.publish_status == "published"
-            s_pub = SeriesModel.publish_status == "published"
-            dorama_kw = ("dorama", "drama", "korey", "xitoy")
-            mult_kw = ("multfilm", "multik", "animatsi")
-            tot_m = int(await session.scalar(select(func.count(MovieModel.id)).where(m_pub)) or 0)
-            ani_m = int(await session.scalar(select(func.count(MovieModel.id)).where(m_pub, anime_condition(MovieModel))) or 0)
-            mul_m = int(await session.scalar(select(func.count(MovieModel.id)).where(m_pub, ~anime_condition(MovieModel), _keyword_condition(MovieModel, mult_kw))) or 0)
-            tot_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub)) or 0)
-            ani_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub, anime_condition(SeriesModel))) or 0)
-            dor_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub, ~anime_condition(SeriesModel), _keyword_condition(SeriesModel, dorama_kw))) or 0)
-            mul_s = int(await session.scalar(select(func.count(SeriesModel.id)).where(s_pub, ~anime_condition(SeriesModel), ~_keyword_condition(SeriesModel, dorama_kw), _keyword_condition(SeriesModel, mult_kw))) or 0)
-            return {
-                "movie": max(0, tot_m - ani_m - mul_m),
-                "series": max(0, tot_s - ani_s - dor_s - mul_s),
-                "dorama": dor_s,
-                "multfilm": mul_m + mul_s,
-                "anime": ani_m + ani_s,
-            }
+            return await count_published_media_breakdown(session)
     except Exception:
         return {}
 

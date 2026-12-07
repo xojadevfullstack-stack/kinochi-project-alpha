@@ -13,11 +13,21 @@ interface RecentItem {
   created_at: string;
 }
 
+interface MediaBreakdownItem {
+  key: "movie" | "series" | "dorama" | "multfilm" | "anime";
+  label: string;
+  count: number;
+  share_pct: number;
+  target_pct: number;
+}
+
 interface DashboardStats {
   total_users: number;
   new_users_today: number;
   total_movies: number;
   total_series: number;
+  total_catalog?: number;
+  media_breakdown?: MediaBreakdownItem[];
   recent_items: RecentItem[];
 }
 
@@ -214,6 +224,81 @@ export default function Dashboard() {
               </h3>
             )}
           </div>
+        </div>
+      </section>
+
+      {/* Catalog Media Balance (5 Categories) */}
+      <section className="mb-6 sm:mb-8">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 className="font-display text-lg sm:text-xl font-bold text-text-primary">
+              Katalog balansi (5 ta media turi)
+            </h3>
+            <p className="text-xs text-text-secondary">
+              Avtopilot muvozanati — jami nashr qilingan bazaning ({(stats?.total_catalog ?? 0).toLocaleString()} ta) ulushi va maqsadi
+            </p>
+          </div>
+          <Link
+            href="/scraper"
+            className="text-xs font-sans uppercase tracking-widest font-bold text-[#E50914] hover:underline flex items-center gap-1"
+          >
+            Avtopilot holati <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+          {loading
+            ? Array.from({ length: 5 }).map((_, idx) => (
+                <div key={idx} className="metric-card p-4 rounded-2xl animate-pulse">
+                  <div className="h-4 w-20 bg-white/10 rounded mb-3" />
+                  <div className="h-7 w-16 bg-white/10 rounded mb-2" />
+                  <div className="h-1.5 w-full bg-white/5 rounded-full" />
+                </div>
+              ))
+            : (stats?.media_breakdown || []).map((item) => {
+                const isDeficit = item.share_pct < item.target_pct;
+                const fillPct = Math.min(100, item.target_pct > 0 ? (item.share_pct / item.target_pct) * 100 : 0);
+                return (
+                  <div key={item.key} className="metric-card p-4 rounded-2xl flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-sans text-xs uppercase tracking-widest font-bold text-text-secondary">
+                        {item.label}
+                      </span>
+                      <span
+                        className={`text-[10px] font-sans uppercase tracking-wider font-bold px-2 py-0.5 rounded-full ${
+                          isDeficit
+                            ? "bg-[#E50914]/15 text-[#E50914] border border-[#E50914]/30"
+                            : "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                        }`}
+                      >
+                        {isDeficit ? "Kamomad" : "Yetarli"}
+                      </span>
+                    </div>
+
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-display text-2xl font-bold text-text-primary">
+                        {item.count.toLocaleString()}
+                      </span>
+                      <span className="font-sans text-sm font-bold text-text-primary">
+                        {item.share_pct.toFixed(1)}%
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden mb-1.5">
+                        <div
+                          className="h-full rounded-full bg-[#E50914] transition-all"
+                          style={{ width: `${fillPct.toFixed(1)}%` }}
+                        />
+                      </div>
+                      <div className="flex justify-between text-[11px] font-sans text-text-secondary">
+                        <span>Bazadagi ulush</span>
+                        <span>Maqsad: {item.target_pct.toFixed(0)}%</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
         </div>
       </section>
 
