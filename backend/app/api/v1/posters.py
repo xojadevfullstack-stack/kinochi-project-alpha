@@ -23,6 +23,7 @@ _BACKFILL_SKIP_CACHE: set[str] = set()
 _BACKFILL_SKIP_TTL_SEC = 7 * 86400
 _BACKFILL_DAY_COUNTS: dict[str, int] = {}
 _DEFAULT_BACKFILL_DAILY_LIMIT = 5
+_BACKFILL_LAST_RUN_MONOTONIC: float = 0.0
 
 
 def build_telegram_poster_url(file_id: str) -> str:
@@ -318,11 +319,18 @@ async def backfill_one_unlocalized_poster(
     daily_limit: Optional[int] = None,
 ) -> dict[str, Any]:
     """Safely localize 1 already-uploaded movie/series poster using v10 quality gate, 7d skip & daily cap."""
+    global _BACKFILL_LAST_RUN_MONOTONIC
     if os.getenv("APP_ENV") == "testing" and not allow_in_testing:
         return {"localized": 0, "skipped": 0}
+    import time
     from datetime import datetime, timedelta, timezone
-    from sqlalchemy import or_, select
+    from sqlalchemy import case, or_, select
     from sqlalchemy.orm import selectinload
+
+    min_interval = max(0, int(os.getenv("POSTER_BACKFILL_MIN_INTERVAL_SEC", "0") or "0"))
+    now_mono = time.monotonic()
+    if min_interval > 0 and _BACKFILL_LAST_RUN_MONOTONIC > 0 and (now_mono - _BACKFILL_LAST_RUN_MONOTONIC) < min_interval:
+        return {"localized": 0, "skipped": 0, "paced": True}
 
     tashkent_day = (datetime.now(timezone.utc) + timedelta(hours=5)).strftime("%Y-%m-%d")
     day_key = f"poster:v10:backfill:day:{tashkent_day}"
@@ -331,17 +339,22 @@ async def backfill_one_unlocalized_poster(
         return {"localized": 0, "skipped": 0, "capped": True}
 
     from app.core.cache import delete_cache_pattern
+    from app.core.gemini_keys import _COOLDOWNS
     from app.core.quota_budget import get_render_media_lock
     from app.infrastructure.db.models.movie import MovieModel
     from app.infrastructure.db.models.series import SeriesModel
+    from app.infrastructure.db.query_filters import anime_condition
     from app.infrastructure.external.poster_localizer import localize_poster_and_upload
 
     candidates: list[tuple[str, Any, Optional[str], Optional[int | str], Optional[int]]] = []
     movies = (
         await db.execute(
             select(MovieModel)
-            .where(or_(MovieModel.poster_url.is_(None), ~MovieModel.poster_url.contains("/posters/tg/")))
-            .order_by(MovieModel.id.desc())
+            .where(
+                MovieModel.publish_status != "rejected",
+                or_(MovieModel.poster_url.is_(None), ~MovieModel.poster_url.contains("/posters/tg/")),
+            )
+            .order_by(case((MovieModel.publish_status == "published", 0), else_=1), MovieModel.id.desc())
             .limit(100)
         )
     ).scalars().all()
@@ -349,26 +362,58 @@ async def backfill_one_unlocalized_poster(
         if should_localize_poster(getattr(m, "tmdb_id", None), getattr(m, "poster_url", None)):
             candidates.append(("movie", m, getattr(m, "code", None), getattr(m, "source_chat_id", None), getattr(m, "source_topic_id", None)))
 
+    anime_series = (
+        await db.execute(
+            select(SeriesModel)
+            .options(selectinload(SeriesModel.source))
+            .where(
+                SeriesModel.publish_status != "rejected",
+                anime_condition(SeriesModel),
+                or_(SeriesModel.poster_url.is_(None), ~SeriesModel.poster_url.contains("/posters/tg/")),
+            )
+            .order_by(case((SeriesModel.publish_status == "published", 0), else_=1), SeriesModel.id.desc())
+            .limit(120)
+        )
+    ).scalars().all()
+    seen_sids: set[int] = set()
+    for sr in anime_series:
+        if should_localize_poster(getattr(sr, "tmdb_id", None), getattr(sr, "poster_url", None)):
+            src = getattr(sr, "source", None)
+            candidates.append(("series", sr, None, getattr(src, "chat_id", None) if src else None, getattr(src, "topic_id", None) if src else None))
+            seen_sids.add(int(sr.id))
+
     series_rows = (
         await db.execute(
             select(SeriesModel)
             .options(selectinload(SeriesModel.source))
-            .where(or_(SeriesModel.poster_url.is_(None), ~SeriesModel.poster_url.contains("/posters/tg/")))
-            .order_by(SeriesModel.id.desc())
-            .limit(100)
+            .where(
+                SeriesModel.publish_status != "rejected",
+                or_(SeriesModel.poster_url.is_(None), ~SeriesModel.poster_url.contains("/posters/tg/")),
+            )
+            .order_by(case((SeriesModel.publish_status == "published", 0), else_=1), SeriesModel.id.desc())
+            .limit(120)
         )
     ).scalars().all()
     for sr in series_rows:
+        if int(sr.id) in seen_sids:
+            continue
         if should_localize_poster(getattr(sr, "tmdb_id", None), getattr(sr, "poster_url", None)):
             src = getattr(sr, "source", None)
             candidates.append(("series", sr, None, getattr(src, "chat_id", None) if src else None, getattr(src, "topic_id", None) if src else None))
 
+    pub_candidates = [c for c in candidates if getattr(c[1], "publish_status", None) == "published"]
+    other_candidates = [c for c in candidates if getattr(c[1], "publish_status", None) != "published"]
+    candidates = pub_candidates + other_candidates
+
+    prefer_textless = os.getenv("POSTER_BACKFILL_PREFER_TEXTLESS", "1").strip().lower() in {"1", "true", "yes", "on"}
     for media_type, obj, code, topic_chat_id, topic_id in candidates:
         skip_key = f"poster:v10:skip:{media_type}:{obj.id}"
         if await _is_backfill_skipped(skip_key):
             continue
+        _BACKFILL_LAST_RUN_MONOTONIC = time.monotonic()
         await _inc_backfill_daily_count(day_key)
         safe_topic_id = await _safe_topic_id_if_unique(db, media_type, int(obj.id), topic_id)
+        before_cd = dict(_COOLDOWNS)
         async with get_render_media_lock():
             new_url = await localize_poster_and_upload(
                 title=obj.title,
@@ -379,6 +424,7 @@ async def backfill_one_unlocalized_poster(
                 topic_chat_id=topic_chat_id,
                 topic_id=safe_topic_id,
                 original_title=getattr(obj, "original_title", None),
+                prefer_textless=prefer_textless,
             )
         if new_url and new_url != obj.poster_url:
             obj.poster_url = new_url
@@ -386,6 +432,7 @@ async def backfill_one_unlocalized_poster(
             await delete_cache_pattern("cache:movies:*" if media_type == "movie" else "cache:series:*")
             await delete_cache_pattern("cache:search:*")
             return {"localized": 1, "skipped": 0, "media_type": media_type, "media_id": obj.id, "title": obj.title}
-        await _mark_backfill_skipped(skip_key)
+        if _COOLDOWNS == before_cd and not _COOLDOWNS:
+            await _mark_backfill_skipped(skip_key)
         return {"localized": 0, "skipped": 1, "media_type": media_type, "media_id": obj.id, "title": obj.title}
     return {"localized": 0, "skipped": 0}

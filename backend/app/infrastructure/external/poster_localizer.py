@@ -548,13 +548,14 @@ def _sanitize_font_text(text: str) -> str:
 
 
 _UZBEK_MARKERS_RE = re.compile(
-    r"(\bva\b|o'|g'|shakli|jangi|qotili|hikoyasi|sarguzasht|mahbusi|jamiyati|tuhfasi|mamlakati|"
-    r"qasosi|intihosi|daraja|oshirish|mashaqqat|taxtlar|yigitlar|yaltiroq|xizmati|ning\b|lari\b|lar\b)",
+    r"(?<![\w'])(?:va|o'|g'|shakli|jangi|qotili|hikoyasi|sarguzasht|mahbusi|jamiyati|tuhfasi|mamlakati|"
+    r"qasosi|intihosi|daraja|oshirish|mashaqqat|taxtlar|yigitlar|yaltiroq|xizmati|haqida|sening|"
+    r"tinglang|ildizlari|zolushka|ritsar|ko'rsichqon|ning|lari|lar)(?![\w'])|o'|g'",
     re.IGNORECASE,
 )
 _ENGLISH_STOP_RE = re.compile(
-    r"(\bthe\b|\ban?\b|\bof\b|\bin\b|\bto\b|\bfor\b|\bwith\b|\band\b|\bwhat's\b|\bit's\b|"
-    r"\bsilent\b|\bvoice\b|\brunner\b|\binside\b|\bmovie\b|\bseason\b|\bleveling\b|\bslayer\b)",
+    r"(?<![\w'])(?:the|an?|of|in|to|for|with|and|what's|it's|"
+    r"silent|voice|runner|inside|movie|season|leveling|slayer)(?![\w'])",
     re.IGNORECASE,
 )
 
@@ -594,7 +595,7 @@ def _looks_untranslated_english(title: str, original_title: Optional[str] = None
     head = clean.split(":", 1)[0].strip() if ":" in clean else ""
     if head and _ENGLISH_STOP_RE.search(head) and not _UZBEK_MARKERS_RE.search(head):
         return True
-    if _UZBEK_MARKERS_RE.search(clean) and not _ENGLISH_STOP_RE.search(clean):
+    if len(_UZBEK_MARKERS_RE.findall(clean)) > len(_ENGLISH_STOP_RE.findall(clean)):
         return False
     if _ENGLISH_STOP_RE.search(clean):
         return True
@@ -1544,6 +1545,7 @@ async def localize_poster_and_upload(
     topic_chat_id: Optional[int | str] = None,
     topic_id: Optional[int] = None,
     original_title: Optional[str] = None,
+    prefer_textless: bool = False,
 ) -> Optional[str]:
     """Fetch clean or source poster, translate untranslated English title if needed, render Uzbek title, save in Telegram."""
     if manual_poster_url and "/api/v1/posters/tg/" in manual_poster_url:
@@ -1568,7 +1570,7 @@ async def localize_poster_and_upload(
     orig_bytes: Optional[bytes] = None
     style: Optional[dict[str, Any]] = None
     cf_ready = bool((settings.CLOUDFLARE_ACCOUNT_ID or "").strip() and (settings.CLOUDFLARE_API_TOKEN or "").strip())
-    if cf_ready and manual_poster_url:
+    if not prefer_textless and cf_ready and manual_poster_url:
         orig_bytes = await _download_image_bytes(manual_poster_url)
         if orig_bytes:
             style = await analyze_poster_style(orig_bytes, title=clean_title)
@@ -1642,6 +1644,17 @@ async def localize_poster_and_upload(
                         "needs_backdrop": False if chosen_pl == "top" else True,
                         "title_box": [55, 80, 300, 920] if chosen_pl == "top" else [730, 80, 940, 920],
                     }
+
+    if not source_url and prefer_textless and cf_ready and orig_bytes and style:
+        cf_bytes = await edit_poster_with_cloudflare(orig_bytes, title=clean_title, style=style)
+        if cf_bytes:
+            return await upload_poster_to_telegram(
+                photo_bytes=cf_bytes,
+                title=clean_title,
+                code=code,
+                topic_chat_id=topic_chat_id,
+                topic_id=topic_id,
+            )
 
     if not source_url:
         source_url = manual_poster_url

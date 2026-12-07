@@ -354,3 +354,8 @@
 ## Debounced Episode Batching & Premiere/Ongoing Gate
 - Concept: **Debounced Outbox (`channel_announcements`) + Gap-Aware TMDb Premiere Gate** — Yangi qismlarni `15` daqiqalik kechiktirilgan oyna bilan bitta jadvalga jamlab (`[1, 2, 3]` -> `"1–3-qismlar"`) yuborish Telegram kanalni spamlamaydi; `SeriesModel.status` o'rniga TMDb `tmdb_status` + `last_air_date` + `release_year` + `episode >= max_existing` tekshiruvi esa eski arxiv seriallar va `gap-fill` qismlar kanalga chiqib ketishini to'sadi.
 - Analogy: Pochta bo'limiga bir kun ichida bitta serialdan 10 ta xat kelsa, har birini alohida jo'natib oluvchini bezovta qilmasdan, 15 daqiqa kutib bitta umumiy konvertda yuborish va konvertga faqat joriy yilgi yangi sonlarni solishga o'xshaydi.
+
+## Apostrophe-Safe Lexical OCR Guard & Cooldown-Aware Backfill Pacing
+- Concept: **Apostrophe Word Boundaries (`(?<![\w'])...(?![\w'])`) + Textless-First Token Economy + Transient-Cooldown Guard** — `\b` chegarasi `bo'l`, `ko'z`, `to` kabi o'zbekcha bo'g'inlarni inglizcha so'z (`to`, `is`, `in`) deb adashtiradi; apostrofni so'z tarkibiga kiritish hamda backfill rejimida TMDb textless + Pillow (`0` Cloudflare neuron) ni birinchi qo'yib, `429` cooldown paytida nomzodni 7 kunga qoraro'yxatga (`skip`) tiqmaslik API kvotani tejaydi.
+- Analogy: Qorovulga `"chet el raqami kirmasin"` deganda tutuq belgisi (`'`) bor o'zbek ismlarini chet el so'ziga adashtirib eshikdan qaytarmaslik, va yo'l vaqtincha yopiq (`429`) bo'lganda mashinani bir haftaga jarima maydoniga qamamasdan shunchaki navbatdagi bo'sh daqiqaga qoldirishga o'xshaydi.
+
