@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.infrastructure.db.models.category import CategoryModel
+from app.infrastructure.db.models.ingest_item import IngestItemModel
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import SeriesModel
 from app.infrastructure.db.session import Base
@@ -66,6 +67,15 @@ async def _seed_sample_catalog(session):
             categories=[cat_anime],
             created_at=now,
         ),
+        IngestItemModel(
+            source="asilmedia",
+            source_id="999",
+            title="Shrek 2",
+            media_type="multfilm",
+            status="in_progress",
+            created_at=now,
+            updated_at=now,
+        ),
     ])
     await session.commit()
 
@@ -124,3 +134,6 @@ async def test_dashboard_endpoint_returns_5_media_breakdown_counts_and_percentag
     assert set(by_key.keys()) == {"movie", "series", "dorama", "multfilm", "anime"}
     assert by_key["movie"]["count"] == 1 and by_key["movie"]["share_pct"] == 20.0
     assert by_key["dorama"]["target_pct"] == 15.0
+    assert len(data["active_uploads"]) == 1
+    assert data["active_uploads"][0]["title"] == "Shrek 2"
+    assert data["active_uploads"][0]["media_type"] == "multfilm"

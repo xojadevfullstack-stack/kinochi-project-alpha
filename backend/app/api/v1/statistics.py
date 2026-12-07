@@ -11,6 +11,7 @@ from app.api.limiter import limiter
 from app.core.analytics import get_analytics_overview, record_media_view
 from app.core.cache import get_cache, set_cache
 from app.infrastructure.db.models.content_request import ContentRequestModel
+from app.infrastructure.db.models.ingest_item import IngestItemModel
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import SeriesModel
 from app.infrastructure.db.models.user import UserModel
@@ -37,6 +38,13 @@ class MediaBreakdownItem(BaseModel):
     target_pct: float
 
 
+class ActiveUploadItem(BaseModel):
+    title: str
+    media_type: str
+    source: str
+    elapsed_sec: int = 0
+
+
 class DashboardStatsResponse(BaseModel):
     total_users: int
     new_users_today: int
@@ -44,6 +52,7 @@ class DashboardStatsResponse(BaseModel):
     total_series: int
     total_catalog: int = 0
     media_breakdown: List[MediaBreakdownItem] = []
+    active_uploads: List[ActiveUploadItem] = []
     recent_items: List[RecentContentItem]
 
 
@@ -71,6 +80,28 @@ async def get_dashboard_statistics(
     breakdown_counts = await count_published_media_breakdown(session)
     media_breakdown = [MediaBreakdownItem(**row) for row in build_media_breakdown(breakdown_counts)]
     total_catalog = sum(row.count for row in media_breakdown)
+
+    active_rows = (await session.execute(
+        select(
+            IngestItemModel.title,
+            IngestItemModel.media_type,
+            IngestItemModel.source,
+            IngestItemModel.updated_at,
+        )
+        .where(IngestItemModel.status == "in_progress")
+        .order_by(desc(IngestItemModel.updated_at))
+        .limit(5)
+    )).all()
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    active_uploads = [
+        ActiveUploadItem(
+            title=r.title or "Noma'lum",
+            media_type=(r.media_type or "movie").lower(),
+            source=(r.source or "unknown").lower(),
+            elapsed_sec=max(0, int((now_utc - (r.updated_at.replace(tzinfo=None) if r.updated_at else now_utc)).total_seconds())),
+        )
+        for r in active_rows
+    ]
 
     today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=None)
     new_users_today = (await session.execute(
@@ -136,6 +167,7 @@ async def get_dashboard_statistics(
         total_series=total_series,
         total_catalog=total_catalog,
         media_breakdown=media_breakdown,
+        active_uploads=active_uploads,
         recent_items=recent_items,
     )
 

@@ -21,6 +21,13 @@ interface MediaBreakdownItem {
   target_pct: number;
 }
 
+interface ActiveUploadItem {
+  title: string;
+  media_type: string;
+  source: string;
+  elapsed_sec: number;
+}
+
 interface DashboardStats {
   total_users: number;
   new_users_today: number;
@@ -28,6 +35,7 @@ interface DashboardStats {
   total_series: number;
   total_catalog?: number;
   media_breakdown?: MediaBreakdownItem[];
+  active_uploads?: ActiveUploadItem[];
   recent_items: RecentItem[];
 }
 
@@ -36,21 +44,23 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadStats = async () => {
-    setLoading(true);
+  const loadStats = async (silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const data = await fetchApi("/statistics/dashboard");
       setStats(data);
     } catch (err: any) {
-      setError(err.message || "Statistikalarni yuklab bo'lmadi");
+      if (!silent) setError(err.message || "Statistikalarni yuklab bo'lmadi");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadStats();
+    const timer = setInterval(() => loadStats(true), 15000);
+    return () => clearInterval(timer);
   }, []);
 
   const formatDate = (dateStr: string) => {
@@ -79,7 +89,7 @@ export default function Dashboard() {
         </div>
         <div className="flex items-center gap-3">
           <button
-            onClick={loadStats}
+            onClick={() => loadStats(false)}
             disabled={loading}
             title="Yangilash"
             className="glass-panel p-2 sm:px-3 sm:py-2 rounded-full flex items-center gap-1.5 text-text-secondary hover:text-text-primary hover:bg-white/10 transition-colors text-xs sm:text-sm"
@@ -112,7 +122,7 @@ export default function Dashboard() {
             <span className="text-sm font-sans">{error}</span>
           </div>
           <button
-            onClick={loadStats}
+            onClick={() => loadStats(false)}
             className="text-xs uppercase tracking-wider font-bold underline hover:text-red-300"
           >
             Qayta urinish
@@ -300,6 +310,62 @@ export default function Dashboard() {
                 );
               })}
         </div>
+      </section>
+
+      {/* Active Autopilot Uploads (Live Progress) */}
+      <section className="glass-panel rounded-2xl p-4 sm:p-5 mb-6 sm:mb-8">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#E50914] animate-pulse" />
+            <h3 className="font-display text-base sm:text-lg font-bold text-text-primary">
+              Jarayonda yuklanmoqda
+            </h3>
+          </div>
+          <span className="text-[11px] font-sans text-text-secondary">
+            Har 15s da avtomatik yangilanadi
+          </span>
+        </div>
+        {(stats?.active_uploads || []).length === 0 ? (
+          <p className="text-xs sm:text-sm font-sans text-text-secondary">
+            Hozircha navbatda faol yuklanayotgan media yo'q (avtopilot keyingi tickni kutmoqda).
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {(stats?.active_uploads || []).map((up, i) => {
+              const typeLabels: Record<string, string> = {
+                movie: "Kino",
+                series: "Serial",
+                dorama: "Dorama",
+                multfilm: "Multfilm",
+                anime: "Anime",
+              };
+              const pct = Math.min(92, Math.max(18, Math.round((up.elapsed_sec / 120) * 100)));
+              return (
+                <div key={`${up.title}-${i}`} className="bg-white/[0.03] border border-white/5 rounded-xl p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[10px] font-sans uppercase tracking-wider font-bold px-2 py-0.5 rounded-full bg-[#E50914]/15 text-[#E50914] border border-[#E50914]/30">
+                        {typeLabels[up.media_type] || up.media_type}
+                      </span>
+                      <span className="font-sans text-sm font-semibold text-text-primary truncate">
+                        {up.title}
+                      </span>
+                    </div>
+                    <span className="text-xs font-sans text-text-secondary">
+                      {up.source} • {up.elapsed_sec}s
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#E50914] transition-all duration-500"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Data Table Section */}
