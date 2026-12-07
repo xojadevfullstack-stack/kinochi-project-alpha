@@ -435,7 +435,8 @@ async def backfill_one_unlocalized_poster(
             await delete_cache_pattern("cache:movies:*" if media_type == "movie" else "cache:series:*")
             await delete_cache_pattern("cache:search:*")
             return {"localized": 1, "skipped": 0, "media_type": media_type, "media_id": obj.id, "title": obj.title}
-        if _COOLDOWNS == before_cd and not _COOLDOWNS and get_network_error_seq() == before_net:
+        new_key_cooldown = any(v > before_cd.get(k, 0.0) for k, v in _COOLDOWNS.items() if k[0] != "*")
+        if not new_key_cooldown and get_network_error_seq() == before_net:
             await _mark_backfill_skipped(skip_key)
         return {"localized": 0, "skipped": 1, "media_type": media_type, "media_id": obj.id, "title": obj.title}
     return {"localized": 0, "skipped": 0}

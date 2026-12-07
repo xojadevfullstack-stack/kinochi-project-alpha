@@ -248,4 +248,14 @@ async def test_backfill_prioritizes_anime_respects_interval_and_avoids_skip_on_4
         assert res2["localized"] == 1
         assert seen_titles == ["Anime Serial"]
 
+        # Deprecated 404 model entry in _COOLDOWNS must NOT block skipping genuine quality-gate rejections
+        gemini_keys.mark_key_model_cooldown("k1", "gemini-deprecated-404", 404)
+        posters_mod._BACKFILL_LAST_RUN_MONOTONIC = 0.0
+        async def fake_reject(title, **kwargs):
+            return None
+        monkeypatch.setattr("app.infrastructure.external.poster_localizer.localize_poster_and_upload", fake_reject)
+        res3 = await posters_mod.backfill_one_unlocalized_poster(db, allow_in_testing=True)
+        assert res3["title"] == "Oddiy Serial"
+        assert "poster:v10:skip:series:200" in posters_mod._BACKFILL_SKIP_CACHE
+
     await engine.dispose()
