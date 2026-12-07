@@ -392,3 +392,8 @@
 ## 2-Pass Sequential FFmpeg & glibc `malloc_trim(0)` (Zero-Feature-Loss OOM Isolation)
 - Bir FFmpeg buyrug'ida 1080p video dekoderi, `boxblur`, `HUD` overlay, `libass` shrift skani, `-loop 1` cover va `loudnorm` ni birga ochish o'rniga 2 ta ketma-ket bosqichga bo'lish hamda OpenCV chiqishida `MALLOC_ARENA_MAX=2` + `malloc_trim(0)` chaqirish natijani 100% bir xil saqlagan holda cho'qqi RAMni keskin tushiradi.
 - Analogy: Og'ir yukni ikki marta kichik aravada tashish — manzilga bir xil yuk yetib boradi, lekin ko'prik singanidan saqlab qoladi.
+
+## Disk-Streamed Deep Seek & Thumbnail Episode OCR (`video_verifier.py` + `autopilot_vision_gate.py`)
+- Concept: **Direct-to-Disk Chunk Streaming (`22 MB`, `0` RAM `bytearray`) + Post-Opening Seek (`175s, 145s, 120s`) + Optional Cover Thumbnail (`<300 KB`) + `35s` Cascade Deadline** — `chunk_size_mb=15` va `candidate_seconds=[95, 75, 65]` anime openingini (`~90–120s`) oshib o'tolmasdi, `22 MB` ni diskka to'g'ridan-to'g'ri yozish esa RAMni saqlab `175s` gacha kadr oladi; Telegram video thumbnailini (`thumb=-1`) xavfsiz qo'shish ekrandagi `"6 qism"` yozuvlarini o'qiydi, `35s` umumiy deadline esa `503` zanjirida osilib qolishni to'xtatadi.
+- Analogy: Og'ir qutini qo'lda ko'tarib yurmasdan (`RAM`) darhol stol ustiga (`disk`) qo'yib `3`-daqiqa sahifasidan ochish, hamda kitob muqovasidagi ("6-qism") yorliqni ham alohida tekshirib ko'rishga o'xshaydi.
+

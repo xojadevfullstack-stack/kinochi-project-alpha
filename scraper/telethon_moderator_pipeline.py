@@ -2085,7 +2085,7 @@ class TelethonModeratorPipeline:
                             from app.core.quota_budget import get_render_media_lock
 
                             async with get_render_media_lock():
-                                s1e1_frames = await self.verifier.extract_frames_from_message(self.client, storage_msg, num_frames=3, chunk_size_mb=15)
+                                s1e1_frames = await self.verifier.extract_frames_from_message(self.client, storage_msg, num_frames=3, chunk_size_mb=22)
                             s1e1_fname = getattr(getattr(storage_msg, "file", None), "name", None) or getattr(getattr(ep_video_msg, "file", None), "name", None)
                             vg_res = {}
                             if s1e1_frames:
@@ -2132,7 +2132,7 @@ class TelethonModeratorPipeline:
                         season_number=s_num,
                         episode_number=ep_num,
                         num_frames=3,
-                        chunk_size_mb=15,
+                        chunk_size_mb=22,
                     )
                     if not v_ok:
                         if (v_err or "").startswith("vision_unavailable:"):
@@ -2786,7 +2786,7 @@ class TelethonModeratorPipeline:
                 season_number=target_season_num,
                 episode_number=current_ep,
                 num_frames=3,
-                chunk_size_mb=15,
+                chunk_size_mb=22,
             )
             if not v_ok:
                 if (v_err or "").startswith("vision_unavailable:"):
@@ -3405,7 +3405,7 @@ class TelethonModeratorPipeline:
                         title=title,
                         kind="movie",
                         num_frames=3,
-                        chunk_size_mb=15,
+                        chunk_size_mb=22,
                     )
                     if not v_ok:
                         f_ok = False
@@ -4324,7 +4324,7 @@ class TelethonModeratorPipeline:
                         title=title,
                         kind="movie",
                         num_frames=3,
-                        chunk_size_mb=15,
+                        chunk_size_mb=22,
                     )
                     if not v_ok:
                         f_ok = False
@@ -5304,7 +5304,7 @@ class TelethonModeratorPipeline:
                 title=title,
                 kind="movie",
                 num_frames=3,
-                chunk_size_mb=15,
+                chunk_size_mb=22,
             )
             if not v_ok:
                 if (v_err or "").startswith("vision_unavailable:"):

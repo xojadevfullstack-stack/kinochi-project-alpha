@@ -1,5 +1,7 @@
 import re
 import os
+import base64
+import asyncio
 import logging
 from typing import Optional, Dict, Any, Tuple
 
@@ -182,6 +184,25 @@ def _is_detected_title_alias(expected_title: str, detected_title: str, extra_ali
     return False
 
 
+async def _extract_optional_thumb_b64(client, storage_msg) -> Optional[str]:
+    """Safely fetch small (<300KB) Telegram video cover thumbnail to catch on-cover '6 qism' labels."""
+    try:
+        media = getattr(storage_msg, "media", None)
+        doc = getattr(media, "document", None) or getattr(media, "video", None)
+        thumbs = getattr(doc, "thumbs", None)
+        if not (isinstance(thumbs, (list, tuple)) and len(thumbs) > 0):
+            return None
+        dl = getattr(client, "download_media", None)
+        if not callable(dl):
+            return None
+        raw = await asyncio.wait_for(dl(storage_msg, file=bytes, thumb=-1), timeout=6.0)
+        if isinstance(raw, (bytes, bytearray)) and 500 <= len(raw) <= 300_000:
+            return base64.b64encode(bytes(raw)).decode("utf-8")
+    except Exception:
+        return None
+    return None
+
+
 async def verify_autopilot_media_vision(
     client,
     verifier,
@@ -222,8 +243,11 @@ async def verify_autopilot_media_vision(
         if not allowed:
             return False, "vision_unavailable: Kunlik Gemini katalog kvotasi tugadi"
 
+        thumb_b64 = await _extract_optional_thumb_b64(client, storage_msg)
+        frames_for_vision = [*frames, thumb_b64] if thumb_b64 else frames
+
         res = await verifier.verify_content(
-            frames_b64=frames,
+            frames_b64=frames_for_vision,
             expected_title=title,
             expected_type=kind,
             expected_season=season_number,

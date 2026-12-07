@@ -1,5 +1,6 @@
 import os
 import re
+import time
 import json
 import base64
 import tempfile
@@ -133,18 +134,25 @@ class VideoVerifier:
             tmp_path = tmp.name
 
         try:
-            chunk_start = bytearray()
             max_bytes = chunk_size_mb * 1024 * 1024
-            async for chunk in client.iter_download(message.media, offset=0, request_size=1024 * 1024):
-                chunk_start.extend(chunk)
-                if len(chunk_start) >= max_bytes:
-                    break
+            written_bytes = 0
+            has_moov = False
+            tail = b""
+            with open(tmp_path, "wb") as f:
+                async for chunk in client.iter_download(message.media, offset=0, request_size=1024 * 1024):
+                    if not has_moov and (b"moov" in chunk or b"moov" in (tail + chunk[:4])):
+                        has_moov = True
+                    tail = chunk[-3:] if len(chunk) >= 3 else chunk
+                    f.write(chunk)
+                    written_bytes += len(chunk)
+                    if written_bytes >= max_bytes:
+                        break
 
-            total_size = getattr(doc, "size", None) if doc else len(chunk_start)
+            total_size = getattr(doc, "size", None) if doc else written_bytes
 
             # Check if moov is present at start. For non-MKV MP4 files without FastStart, stitch moov from end
-            if not is_mkv and b"moov" not in chunk_start and total_size and total_size > len(chunk_start):
-                end_fetch_bytes = min(total_size, 10 * 1024 * 1024)
+            if not is_mkv and not has_moov and total_size and total_size > written_bytes:
+                end_fetch_bytes = min(total_size, 8 * 1024 * 1024)
                 end_offset = max(0, total_size - end_fetch_bytes)
                 chunk_end = bytearray()
                 async for chunk in client.iter_download(message.media, offset=end_offset, request_size=1024 * 1024):
@@ -155,24 +163,17 @@ class VideoVerifier:
                     atom_start_in_end = moov_idx - 4
                     moov_data = chunk_end[atom_start_in_end:]
                     moov_file_offset = end_offset + atom_start_in_end
-                    with open(tmp_path, "wb") as f:
-                        f.write(chunk_start)
+                    with open(tmp_path, "r+b") as f:
                         f.seek(moov_file_offset)
                         f.write(moov_data)
-                else:
-                    with open(tmp_path, "wb") as f:
-                        f.write(chunk_start)
-            else:
-                with open(tmp_path, "wb") as f:
-                    f.write(chunk_start)
 
             cap = cv2.VideoCapture(tmp_path)
             fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
             if fps <= 0 or fps > 120:
                 fps = 24.0
 
-            # Seek across distinct timestamps past studio/promo intros (95s, 75s, 65s, 85s...)
-            candidate_seconds = [95, 75, 65, 85, 55, 45, 35, 25, 40, 20, 15, 10, 5]
+            # Seek past anime openings (~90-120s) and studio/promo intros first (175s, 145s, 120s, 95s...)
+            candidate_seconds = [175, 145, 120, 95, 75, 65, 85, 55, 45, 35, 25, 20, 15, 10, 5]
             seen_seconds = []
             for sec in candidate_seconds:
                 # Ensure spacing of at least 4 seconds between extracted frames
@@ -273,7 +274,7 @@ Analyze the provided video frame(s) and determine if this video MATCHES the expe
 IMPORTANT RULES:
 1. Note that '{expected_title}' may be an Uzbek or Russian translated title of an international movie/series/anime. If the visual frames match the movie/series corresponding to '{expected_title}', set "is_match": true.
 2. If the frames only show generic studio logos, distributor intros, website/app promotional interfaces or banners displaying multiple anime thumbnails (e.g. AniToob, Animeelar, Kinochilar, Asilmedia, Uzmovi), or generic opening credits where a DIFFERENT specific episode body cannot be 100% proven, set "is_match": true and "detected_title": "".
-3. Set "is_match": false ONLY if you can positively identify a DIFFERENT specific movie, series, or anime in the frames, OR if Expected Season/Episode is given and the frames clearly belong to a DIFFERENT episode/story-arc of the same series (set detected_season and detected_episode accordingly).
+3. Set "is_match": false ONLY if you can positively identify a DIFFERENT specific movie, series, or anime in the frames, OR if Expected Season/Episode is given and the frames/cover thumbnail clearly show a DIFFERENT episode/story-arc (including explicit on-screen Uzbek/Russian/English episode text like '6 qism', '6-qism', 'Episode 6', '6 серия', 'Ep 06' — extract that exact integer into "detected_episode").
 Return STRICT JSON in this exact structure:
 {{
   "is_match": true/false,
@@ -306,9 +307,12 @@ Return STRICT JSON in this exact structure:
                 "reason": "No Gemini vision API key configured",
             }
 
-        async with httpx.AsyncClient(timeout=45.0) as http_client:
+        deadline = time.monotonic() + 35.0
+        async with httpx.AsyncClient(timeout=20.0) as http_client:
             for model in models_to_try:
                 for key in keys:
+                    if time.monotonic() >= deadline:
+                        break
                     if is_key_model_cooled_down(key, model):
                         continue
                     endpoint = self._get_endpoint_url(model, api_key=key)
