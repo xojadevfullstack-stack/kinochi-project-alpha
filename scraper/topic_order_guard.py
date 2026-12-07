@@ -7,6 +7,7 @@ import logging
 import re
 from typing import Any, Optional, Tuple
 
+import httpx
 from sqlalchemy import select
 from telethon.errors import FloodWaitError
 
@@ -121,16 +122,11 @@ async def scan_topic_existing_episodes(
     return found
 
 
-async def rebuild_series_topic_in_order(
-    pipeline: Any,
+async def _load_series_rebuild_plan(
     series_id: int,
-    storage_chat: Any,
     target_chat: Any,
-    override_source_type: Optional[str] = None,
-) -> Optional[int]:
-    """Rebuild a series Telegram forum topic strictly ordered by (season_number, episode_number)."""
-    if not pipeline or not getattr(pipeline, "client", None) or not storage_chat or not target_chat:
-        return None
+) -> Optional[dict[str, Any]]:
+    """Load series metadata, existing source thread, and strictly ordered storage episodes."""
     async with async_session_factory() as session:
         ser = await session.get(SeriesModel, int(series_id))
         if not ser:
@@ -145,6 +141,7 @@ async def rebuild_series_topic_in_order(
                     EpisodeModel.episode_number,
                     EpisodeModel.code,
                     EpisodeModel.display_code,
+                    EpisodeModel.short_code,
                     EpisodeTranslationModel.storage_channel_message_id,
                 )
                 .join(EpisodeModel, EpisodeModel.season_id == SeasonModel.id)
@@ -153,20 +150,67 @@ async def rebuild_series_topic_in_order(
                 .order_by(SeasonModel.season_number.asc(), EpisodeModel.episode_number.asc(), EpisodeTranslationModel.id.asc())
             )
         ).all()
-        series_title = ser.title
-        series_year = ser.release_year
-        series_desc = ser.description or ""
-        series_poster = ser.poster_url
+        ordered_eps: list[tuple[int, int, str, int]] = []
+        seen_se: set[tuple[int, int]] = set()
+        for s_num, ep_num, code, d_code, s_code, msg_id in rows:
+            se = (int(s_num), int(ep_num))
+            if msg_id and se not in seen_se:
+                seen_se.add(se)
+                ordered_eps.append((se[0], se[1], str(s_code or code or d_code or ""), int(msg_id)))
+        if not ordered_eps:
+            return None
+        return {
+            "title": ser.title,
+            "year": ser.release_year,
+            "desc": ser.description or "",
+            "poster": ser.poster_url,
+            "old_thread_id": old_thread_id,
+            "old_chat_id": old_chat_id,
+            "ordered_eps": ordered_eps,
+        }
 
-    ordered_eps: list[tuple[int, int, str, int]] = []
-    seen_se: set[tuple[int, int]] = set()
-    for s_num, ep_num, code, d_code, msg_id in rows:
-        se = (int(s_num), int(ep_num))
-        if msg_id and se not in seen_se:
-            seen_se.add(se)
-            ordered_eps.append((se[0], se[1], str(code or d_code or ""), int(msg_id)))
-    if not ordered_eps:
+
+async def _commit_rebuilt_topic_source(
+    series_id: int,
+    series_title: str,
+    target_chat: Any,
+    new_thread_id: int,
+    override_source_type: Optional[str] = None,
+) -> None:
+    """Point SeriesModel.source_id -> SourceModel(target_chat, new_thread_id) atomically."""
+    async with async_session_factory() as session:
+        ser = await session.get(SeriesModel, int(series_id))
+        if not ser:
+            return
+        if override_source_type:
+            ser.source_type = normalize_source_name(override_source_type)
+        src = await session.get(SourceModel, ser.source_id) if ser.source_id else None
+        if src:
+            src.chat_id = int(target_chat)
+            src.topic_id = int(new_thread_id)
+        else:
+            new_src = SourceModel(name=series_title, type="superguruh", chat_id=int(target_chat), topic_id=int(new_thread_id))
+            session.add(new_src)
+            await session.flush()
+            ser.source_id = new_src.id
+        await session.commit()
+
+
+async def rebuild_series_topic_in_order(
+    pipeline: Any,
+    series_id: int,
+    storage_chat: Any,
+    target_chat: Any,
+    override_source_type: Optional[str] = None,
+) -> Optional[int]:
+    """Rebuild a series Telegram forum topic strictly ordered by (season_number, episode_number)."""
+    if not pipeline or not getattr(pipeline, "client", None) or not storage_chat or not target_chat:
         return None
+    plan = await _load_series_rebuild_plan(series_id, target_chat)
+    if not plan:
+        return None
+    series_title, series_year, series_desc, series_poster = plan["title"], plan["year"], plan["desc"], plan["poster"]
+    old_thread_id, old_chat_id, ordered_eps = plan["old_thread_id"], plan["old_chat_id"], plan["ordered_eps"]
 
     # Verify every storage message exists BEFORE touching the live topic
     storage_msgs_by_id: dict[int, Any] = {}
@@ -233,22 +277,116 @@ async def rebuild_series_topic_in_order(
             pass
         await asyncio.sleep(1.5)
 
-    async with async_session_factory() as session:
-        ser = await session.get(SeriesModel, int(series_id))
-        if ser:
-            if override_source_type:
-                ser.source_type = normalize_source_name(override_source_type)
-            src = await session.get(SourceModel, ser.source_id) if ser.source_id else None
-            if src:
-                src.chat_id = int(target_chat)
-                src.topic_id = int(new_thread_id)
-            else:
-                new_src = SourceModel(name=series_title, type="superguruh", chat_id=int(target_chat), topic_id=int(new_thread_id))
-                session.add(new_src)
-                await session.flush()
-                ser.source_id = new_src.id
-            await session.commit()
+    await _commit_rebuilt_topic_source(series_id, series_title, target_chat, int(new_thread_id), override_source_type)
 
     if old_thread_id and int(old_thread_id) != int(new_thread_id):
         await pipeline._delete_topic_safe(old_chat_id, old_thread_id)
     return int(new_thread_id)
+
+
+async def _bot_api_post(client: httpx.AsyncClient, bot_token: str, method: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Call Telegram Bot API with 429 Retry-After backoff."""
+    url = f"https://api.telegram.org/bot{bot_token}/{method}"
+    for attempt in range(3):
+        resp = await client.post(url, json=payload)
+        data = resp.json() if resp.content else {}
+        if resp.status_code == 429 or data.get("error_code") == 429:
+            retry_after = int((data.get("parameters") or {}).get("retry_after") or 3) + 1
+            if attempt < 2:
+                await asyncio.sleep(min(retry_after, 30))
+                continue
+        return data
+    return {}
+
+
+async def rebuild_series_topic_via_bot_api(
+    series_id: int,
+    bot_token: str,
+    storage_chat: Any,
+    target_chat: Any,
+    override_source_type: Optional[str] = None,
+) -> Optional[int]:
+    """Rebuild a series Telegram forum topic via Bot API copyMessage without touching Telethon sessions."""
+    if not bot_token or not storage_chat or not target_chat:
+        return None
+    plan = await _load_series_rebuild_plan(series_id, target_chat)
+    if not plan:
+        return None
+    series_title, series_year, series_desc, series_poster = plan["title"], plan["year"], plan["desc"], plan["poster"]
+    old_thread_id, old_chat_id, ordered_eps = plan["old_thread_id"], plan["old_chat_id"], plan["ordered_eps"]
+    year_str = f" ({series_year})" if series_year else ""
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        created = await _bot_api_post(
+            client, bot_token, "createForumTopic", {"chat_id": int(target_chat), "name": f"📺 {series_title[:95]}{year_str}"}
+        )
+        new_thread_id = (created.get("result") or {}).get("message_thread_id") if created.get("ok") else None
+        if not new_thread_id:
+            logger.warning("Bot API topic create failed for series_id=%s: %s", series_id, created)
+            return None
+
+        welcome_text = (
+            f"📺 <b>{html.escape(series_title)}</b> (Serial){year_str}\n"
+            f"🔢 <b>Jami qismlar:</b> {len(ordered_eps)} ta\n"
+        )
+        if series_desc:
+            welcome_text += f"\n📝 <i>{html.escape(series_desc[:500])}</i>"
+        photo_ref = ""
+        if series_poster:
+            m_tg = re.search(r"/api/v1/posters/tg/([A-Za-z0-9_-]{20,160})", series_poster)
+            photo_ref = m_tg.group(1) if m_tg else series_poster
+        sent_welcome = False
+        if photo_ref:
+            w_res = await _bot_api_post(
+                client,
+                bot_token,
+                "sendPhoto",
+                {"chat_id": int(target_chat), "message_thread_id": int(new_thread_id), "photo": photo_ref, "caption": welcome_text[:1024], "parse_mode": "HTML"},
+            )
+            sent_welcome = bool(w_res.get("ok"))
+        if not sent_welcome:
+            await _bot_api_post(
+                client,
+                bot_token,
+                "sendMessage",
+                {"chat_id": int(target_chat), "message_thread_id": int(new_thread_id), "text": welcome_text, "parse_mode": "HTML"},
+            )
+
+        for s_num, ep_num, ep_code, mid in ordered_eps:
+            ep_caption = f"🎬 <b>{html.escape(series_title)}</b>\n🔢 <b>{s_num}-Mavsum, {ep_num}-Qism</b>"
+            cp = await _bot_api_post(
+                client,
+                bot_token,
+                "copyMessage",
+                {
+                    "chat_id": int(target_chat),
+                    "message_thread_id": int(new_thread_id),
+                    "from_chat_id": int(storage_chat),
+                    "message_id": int(mid),
+                    "caption": ep_caption,
+                    "parse_mode": "HTML",
+                },
+            )
+            copied_id = (cp.get("result") or {}).get("message_id") if cp.get("ok") else None
+            if not copied_id:
+                logger.warning("Bot API copyMessage failed for series_id=%s ep=%s:%s (%s); rolling back topic %s", series_id, s_num, ep_num, cp, new_thread_id)
+                await _bot_api_post(client, bot_token, "deleteForumTopic", {"chat_id": int(target_chat), "message_thread_id": int(new_thread_id)})
+                return None
+            confirm_text = (
+                f"🎬 <b>{html.escape(series_title)}</b> 🔢 <b>{s_num}-Mavsum, {ep_num}-Qism</b>\n"
+                f"✅ <b>{s_num}-mavsum {ep_num}-qism</b> saqlandi va indekslandi.\n"
+                f"🔑 Qism kodi: <code>{ep_code}</code>\n📺 Serial kodi: <code>s_{series_id}</code>"
+            )
+            await _bot_api_post(
+                client,
+                bot_token,
+                "sendMessage",
+                {"chat_id": int(target_chat), "message_thread_id": int(new_thread_id), "text": confirm_text, "reply_to_message_id": int(copied_id), "parse_mode": "HTML"},
+            )
+            await asyncio.sleep(0.6)
+
+        await _commit_rebuilt_topic_source(series_id, series_title, target_chat, int(new_thread_id), override_source_type)
+
+        if old_thread_id and int(old_thread_id) != int(new_thread_id):
+            await _bot_api_post(client, bot_token, "deleteForumTopic", {"chat_id": int(old_chat_id), "message_thread_id": int(old_thread_id)})
+        return int(new_thread_id)

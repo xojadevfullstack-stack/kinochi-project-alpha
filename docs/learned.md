@@ -364,3 +364,8 @@
 ## English Possessive-Paren Penalty & Network-Transient Skip Guard
 - Concept: **English Contraction Guard (`_EN_APOSTROPHE_RE`) + Monotonic Network Error Sequence (`_NETWORK_ERROR_SEQ`)** — `"Dunyo oxiridagi haram (World's End Harem)"` kabi qavsli nomlarda `'s` inglizcha qisqartma belgisiga o'zbekcha `o'/g'` bali berilsa, tizim o'zbekcha nomni tashlab inglizchasini tanlaydi; shuningdek, lokal TMDb tarmoq uzilishi paytida bo'sh kesh va 7 kunlik `skip` yozilmasligi uchun monotonik tarmoq-xato hisoblagichi bilan oddiy sifat radidan farqlash zarur.
 - Analogy: Ikki tilli yorliqda "Ahmad's" so'zidagi apostrofni o'zbekcha tutuq belgisi deb o'ylamaslik, hamda pochta mashinasi internet/yo'l yopilgani sabab qaytsa yukni bir hafta omborga qamab qo'ymaslikka o'xshaydi.
+
+
+## Pre-Subscription User Capture & Bot API Forum Topic Rebuild
+- Concept: **Pre-Gate Registration (`_ensure_user_registered`) + Bot API `copyMessage` Topic Rebuild** — Majburiy kanal obunasi middleware'i `/start` handleridan oldin foydalanuvchini to'xtatsa, yangi kelganlar DB ga tushmay qoladi; `register_user` ni soatlik kesh bilan middleware boshida chaqirish haqiqiy oqimni yo'qotmaydi. Telegram forum topiklarini tartiblashda esa Bot API `copyMessage` (ombor kanalidan) Render'dagi faol Telethon `StringSession` ni uzmasdan (`AuthKeyDuplicatedError` siz) topiclarni `1..N` tartibda yig'ishga imkon beradi.
+- Analogy: Do'konga kirgan mijoz eshikdagi talab tufayli chiqib ketgan taqdirda ham kirish hisoblagichiga yozilib qolishiga, hamda kutubxona javonini boshqa xodimning kalitiga tegmasdan zaxira nusxa xizmatchisi orqali 1-jilddan tartiblab chiqishga o'xshaydi.

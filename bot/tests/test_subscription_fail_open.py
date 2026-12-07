@@ -6,6 +6,21 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
 from middlewares.subscription_check import SubscriptionMiddleware
 
+
+@pytest.fixture(autouse=True)
+def _clear_reg_cache_and_stub_register(monkeypatch, request):
+    from middlewares import subscription_check as sub_mod
+
+    cache = getattr(sub_mod, "_user_registered_cache", None)
+    if cache is not None:
+        cache.clear()
+    if request.node.name != "test_subscription_registers_unsubscribed_user_before_blocking":
+        monkeypatch.setattr(sub_mod.api_client, "register_user", AsyncMock(return_value={"id": 1}))
+    yield
+    if cache is not None:
+        cache.clear()
+
+
 @pytest.mark.asyncio
 async def test_subscription_fail_open_on_bad_request(caplog):
     """TelegramBadRequest yuz berganda ogohlantirish log qilinadi va foydalanuvchi bloklanmaydi (fail-open)."""
@@ -241,3 +256,43 @@ async def test_subscription_fail_open_does_not_cache_and_start_bypasses_cache():
             msg_start.answer.assert_awaited_once()
     finally:
         _user_sub_verified_cache.pop(44444, None)
+
+
+@pytest.mark.asyncio
+async def test_subscription_registers_unsubscribed_user_before_blocking():
+    """Majburiy kanalga a'zo bo'lmagan yangi user bloklanishidan oldin ham DBga ro'yxatdan o'tishi shart."""
+    from middlewares import subscription_check as sub_mod
+
+    middleware = SubscriptionMiddleware()
+    handler = AsyncMock()
+
+    user = User(id=55555, is_bot=False, username="yangi_user", first_name="Yangi", last_name="User")
+    chat = Chat(id=55555, type="private")
+    msg = MagicMock(spec=Message)
+    msg.from_user = user
+    msg.chat = chat
+    msg.text = "/start"
+    msg.answer = AsyncMock()
+
+    mock_bot = MagicMock()
+    mock_member = MagicMock()
+    mock_member.status = "left"
+    mock_bot.get_chat_member = AsyncMock(return_value=mock_member)
+
+    test_channels = [
+        {"id": 4, "channel_id": -1004330292996, "channel_username": "MediaPlusOfficial", "channel_title": "Kanal"}
+    ]
+
+    with (
+        patch("middlewares.subscription_check._get_channels_cached", new_callable=AsyncMock, return_value=test_channels),
+        patch.object(sub_mod.api_client, "register_user", new_callable=AsyncMock, return_value={"id": 69}) as mock_reg,
+    ):
+        await middleware(handler, msg, {"bot": mock_bot})
+        handler.assert_not_called()
+        msg.answer.assert_awaited_once()
+        mock_reg.assert_awaited_once_with(
+            telegram_id=55555,
+            username="yangi_user",
+            first_name="Yangi",
+            last_name="User",
+        )

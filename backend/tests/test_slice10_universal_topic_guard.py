@@ -282,3 +282,75 @@ async def test_run_single_series_blocks_cross_source_mixing_into_uzmovi_topic(db
         c.args[:2] == (item.id, "needs_review") and "cross_source_conflict" in str(c.kwargs.get("error_message", ""))
         for c in qm.update_status_async.await_args_list
     )
+
+
+@pytest.mark.asyncio
+async def test_rebuild_series_topic_via_bot_api_copies_in_order_and_rolls_back_on_error(db_session):
+    from scraper.topic_order_guard import rebuild_series_topic_via_bot_api
+
+    src = SourceModel(name="Bot Rebuild", type="superguruh", chat_id=-1001, topic_id=6451)
+    db_session.add(src)
+    await db_session.flush()
+    ser = SeriesModel(
+        title="Mob Psycho Test",
+        tmdb_id=992000,
+        source_type="uzmovi",
+        source_id=src.id,
+        poster_url="https://api/api/v1/posters/tg/FILEID_POSTER_1234567890",
+    )
+    db_session.add(ser)
+    await db_session.flush()
+    sea1 = SeasonModel(series_id=ser.id, season_number=1, title="1-fasl")
+    db_session.add(sea1)
+    await db_session.flush()
+    # Insert out of order (E2 then E1) to confirm strict ascending order rebuild!
+    for ep_num, msg_id, sc in [(2, 4432, "3418"), (1, 6807, "4826")]:
+        ep = EpisodeModel(season_id=sea1.id, episode_number=ep_num, code=f"c{ep_num}", display_code=f"S1-CH{ep_num}", short_code=sc)
+        db_session.add(ep)
+        await db_session.flush()
+        db_session.add(EpisodeTranslationModel(episode_id=ep.id, language="O'zbekcha", storage_channel_message_id=msg_id))
+    await db_session.commit()
+
+    calls = []
+    fail_on_second_copy = False
+
+    async def fake_post(client, token, method, payload):
+        calls.append((method, dict(payload)))
+        if method == "createForumTopic":
+            return {"ok": True, "result": {"message_thread_id": 7777}}
+        if method == "copyMessage":
+            if fail_on_second_copy and payload.get("message_id") == 4432:
+                return {"ok": False, "description": "Bad Request: message to copy not found"}
+            return {"ok": True, "result": {"message_id": 8000 + len(calls)}}
+        if method in ("sendPhoto", "sendMessage"):
+            return {"ok": True, "result": {"message_id": 7999}}
+        if method == "deleteForumTopic":
+            return {"ok": True, "result": True}
+        return {"ok": True, "result": {}}
+
+    # Case A: mid-rebuild copyMessage failure -> rolls back topic 7777 and preserves old topic 6451
+    fail_on_second_copy = True
+    with patch("scraper.topic_order_guard.async_session_factory", new=_make_session_factory(db_session)), \
+         patch("scraper.topic_order_guard._bot_api_post", side_effect=fake_post), \
+         patch("scraper.topic_order_guard.asyncio.sleep", new=AsyncMock()):
+        res_fail = await rebuild_series_topic_via_bot_api(ser.id, bot_token="tok", storage_chat=-1002, target_chat=-1001)
+
+    assert res_fail is None
+    await db_session.refresh(src)
+    assert src.topic_id == 6451
+    assert ("deleteForumTopic", {"chat_id": -1001, "message_thread_id": 7777}) in calls
+
+    # Case B: clean rebuild -> copies 6807 (E1) then 4432 (E2), updates topic_id=7777, deletes old 6451
+    calls.clear()
+    fail_on_second_copy = False
+    with patch("scraper.topic_order_guard.async_session_factory", new=_make_session_factory(db_session)), \
+         patch("scraper.topic_order_guard._bot_api_post", side_effect=fake_post), \
+         patch("scraper.topic_order_guard.asyncio.sleep", new=AsyncMock()):
+        res_ok = await rebuild_series_topic_via_bot_api(ser.id, bot_token="tok", storage_chat=-1002, target_chat=-1001)
+
+    assert res_ok == 7777
+    copied_mids = [p["message_id"] for m, p in calls if m == "copyMessage"]
+    assert copied_mids == [6807, 4432]
+    await db_session.refresh(src)
+    assert src.topic_id == 7777
+    assert ("deleteForumTopic", {"chat_id": -1001, "message_thread_id": 6451}) in calls

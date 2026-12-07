@@ -19,9 +19,35 @@ _CACHE_TTL = 20  # seconds
 _user_sub_verified_cache: dict[int, float] = {}
 _VERIFIED_CACHE_TTL = 60.0
 
+# ── In-memory user registration cache (3600s TTL — DB spam qilmaslik uchun) ──
+_user_registered_cache: dict[int, float] = {}
+_REGISTER_CACHE_TTL = 3600.0
+
+
 def invalidate_user_sub_cache(user_id: int):
     """Foydalanuvchi tekshirish tugmasini bosganda keshni yangilash uchun."""
     _user_sub_verified_cache.pop(user_id, None)
+
+
+async def _ensure_user_registered(from_user: Any) -> None:
+    """Register/refresh bot user before mandatory-channel wall (throttled per hour, fail-open)."""
+    if not from_user or not getattr(from_user, "id", None) or getattr(from_user, "is_bot", False):
+        return
+    uid = int(from_user.id)
+    now = time.monotonic()
+    if now < _user_registered_cache.get(uid, 0.0):
+        return
+    try:
+        reg = await api_client.register_user(
+            telegram_id=uid,
+            username=getattr(from_user, "username", None),
+            first_name=getattr(from_user, "first_name", None),
+            last_name=getattr(from_user, "last_name", None),
+        )
+        if reg:
+            _user_registered_cache[uid] = now + _REGISTER_CACHE_TTL
+    except Exception as exc:
+        logger.debug("Pre-subscription user registration skipped (%s): %s", uid, exc)
 
 
 def _normalize_username(raw: Any) -> str:
@@ -91,6 +117,8 @@ class SubscriptionMiddleware(BaseMiddleware):
         user_id = event.from_user.id if event.from_user else None
         if not user_id:
             return await handler(event, data)
+
+        await _ensure_user_registered(event.from_user)
 
         channels = await _get_channels_cached()
         if not channels:

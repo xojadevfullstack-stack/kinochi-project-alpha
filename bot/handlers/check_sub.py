@@ -44,6 +44,15 @@ async def check_subscription_callback(callback: CallbackQuery):
     try:
         user_id = callback.from_user.id
         invalidate_user_sub_cache(user_id)
+        try:
+            await api_client.register_user(
+                telegram_id=user_id,
+                username=getattr(callback.from_user, "username", None),
+                first_name=getattr(callback.from_user, "first_name", None),
+                last_name=getattr(callback.from_user, "last_name", None),
+            )
+        except Exception:
+            pass
         # Agar middleware'dan o'tib bu yerga kelsa, barcha kanallarga obuna bo'lgan.
         channels = await api_client.get_active_channels()
         
