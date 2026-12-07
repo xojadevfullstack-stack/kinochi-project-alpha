@@ -265,41 +265,50 @@ def _sample_window_visuals(video_path: str, start_sec: float, duration_sec: floa
     if cv2 is None:
         return 10.0, []
     cap = cv2.VideoCapture(video_path)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
-    if fps <= 0 or fps > 120:
-        fps = 24.0
-    valid_count, motion_sum, steps, cut_count, frames_b64 = 0, 0.0, 0, 0, []
-    prev_gray: Optional[np.ndarray] = None
-    prev_hist: Optional[np.ndarray] = None
+    try:
+        try:
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        except Exception:
+            pass
+        fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
+        if fps <= 0 or fps > 120:
+            fps = 24.0
+        valid_count, motion_sum, steps, cut_count, frames_b64 = 0, 0.0, 0, 0, []
+        prev_gray: Optional[np.ndarray] = None
+        prev_hist: Optional[np.ndarray] = None
 
-    ratios = (0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90)
-    for idx, offset_ratio in enumerate(ratios):
-        cap.set(cv2.CAP_PROP_POS_FRAMES, int((start_sec + duration_sec * offset_ratio) * fps))
-        ret, frame = cap.read()
-        if not ret or frame is None:
-            continue
-        if is_frame_valid(frame, min_brightness=12.0, min_laplacian_var=12.0):
-            valid_count += 1
-        gray = cv2.cvtColor(cv2.resize(frame, (160, 90)), cv2.COLOR_BGR2GRAY)
-        hist = cv2.calcHist([gray], [0], None, [32], [0, 256])
-        cv2.normalize(hist, hist)
-        if prev_gray is not None:
-            diff = float(np.mean(cv2.absdiff(prev_gray, gray)))
-            motion_sum += diff
-            steps += 1
-            hist_corr = float(cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL)) if prev_hist is not None else 1.0
-            if diff >= 22.0 or hist_corr < 0.78:
-                cut_count += 1
-        prev_gray = gray
-        prev_hist = hist
-        if idx in (1, 6) and len(frames_b64) < 2:
-            small = cv2.resize(frame, (640, int(frame.shape[0] * (640 / max(1, frame.shape[1])))))
-            ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
-            if ok:
-                frames_b64.append(base64.b64encode(buf).decode("utf-8"))
-    import gc
-    cap.release()
-    gc.collect()
+        ratios = (0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90)
+        for idx, offset_ratio in enumerate(ratios):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int((start_sec + duration_sec * offset_ratio) * fps))
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                continue
+            if is_frame_valid(frame, min_brightness=12.0, min_laplacian_var=12.0):
+                valid_count += 1
+            gray = cv2.cvtColor(cv2.resize(frame, (160, 90)), cv2.COLOR_BGR2GRAY)
+            hist = cv2.calcHist([gray], [0], None, [32], [0, 256])
+            cv2.normalize(hist, hist)
+            if prev_gray is not None:
+                diff = float(np.mean(cv2.absdiff(prev_gray, gray)))
+                motion_sum += diff
+                steps += 1
+                hist_corr = float(cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL)) if prev_hist is not None else 1.0
+                if diff >= 22.0 or hist_corr < 0.78:
+                    cut_count += 1
+            prev_gray = gray
+            prev_hist = hist
+            if idx in (1, 6) and len(frames_b64) < 2:
+                small = cv2.resize(frame, (640, int(frame.shape[0] * (640 / max(1, frame.shape[1])))))
+                ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                if ok:
+                    frames_b64.append(base64.b64encode(buf).decode("utf-8"))
+                del small, buf
+            del frame
+    finally:
+        from scraper.smm_clipper import _trim_os_memory
+
+        cap.release()
+        _trim_os_memory()
     mean_motion = motion_sum / max(1, steps)
     motion_score = min(45.0, mean_motion * 1.6)
     cut_score = min(35.0, cut_count * 6.0)

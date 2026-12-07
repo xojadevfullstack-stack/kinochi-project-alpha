@@ -727,4 +727,56 @@ def test_render_rubric_reels_mp4_enforces_low_ram_thread_and_x264_caps(monkeypat
         assert "-max_muxing_queue_size" in c
 
 
+def test_render_vertical_clip_uses_two_sequential_passes_when_low_ram_and_overlays(monkeypatch, tmp_path):
+    import scraper.smm_clipper as sc
+
+    cmds = []
+
+    class _Proc:
+        returncode = 0
+        stderr = "Output #0\n  Stream #0:0: Video: h264\n  Stream #0:1: Audio: aac\n"
+
+    def _fake_run(cmd, **kwargs):
+        cmds.append(list(cmd))
+        out_arg = str(cmd[-1])
+        if out_arg.endswith(".mp4"):
+            with open(out_arg, "wb") as f:
+                f.write(b"fake-mp4")
+        return _Proc()
+
+    monkeypatch.setattr(sc.subprocess, "run", _fake_run)
+    monkeypatch.setattr(sc, "_verify_audible_audio_track", lambda *a, **kw: None)
+
+    src = tmp_path / "src1080.mp4"
+    hud = tmp_path / "hud.png"
+    cov = tmp_path / "cov.png"
+    ass = tmp_path / "sub.ass"
+    out = tmp_path / "out.mp4"
+    src.write_bytes(b"src")
+    hud.write_bytes(b"hud")
+    cov.write_bytes(b"cov")
+    ass.write_text("[Script Info]\n", encoding="utf-8")
+
+    sc.render_vertical_clip(
+        input_path=str(src),
+        output_path=str(out),
+        movie_code="1022",
+        start_sec=0.0,
+        duration_sec=28.0,
+        low_ram=True,
+        wide_framing=True,
+        hud_image_path=str(hud),
+        cover_image_path=str(cov),
+        cover_duration_sec=0.12,
+        ass_path=str(ass),
+    )
+    assert len(cmds) == 2
+    p1_str = " ".join(str(x) for x in cmds[0])
+    p2_str = " ".join(str(x) for x in cmds[1])
+    assert str(src) in p1_str and str(hud) not in p1_str and "ass='" not in p1_str and str(cov) not in p1_str
+    assert str(src) not in p2_str and str(hud) in p2_str and "ass='" in p2_str and str(cov) in p2_str
+    assert "-c:a copy" in p2_str
+
+
+
 

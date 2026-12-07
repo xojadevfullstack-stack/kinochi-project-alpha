@@ -393,9 +393,9 @@ def render_rubric_reels_mp4(
         )
         bed_expr = "aevalsrc=0.14*sin(2*PI*55*t)*(0.55+0.45*sin(2*PI*2.2*t))+0.06*sin(2*PI*110*t)*sin(2*PI*1.1*t):s=48000:d=" + f"{tot_dur:.2f}"
         if low_ram:
-            import gc
+            from scraper.smm_clipper import _trim_os_memory
 
-            gc.collect()
+            _trim_os_memory()
         subprocess.run(
             [
                 ffmpeg, "-y", *pre_in, "-i", merged, "-i", voice_wav, "-i", hud_png, "-i", outro_png,

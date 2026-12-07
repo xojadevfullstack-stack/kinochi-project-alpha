@@ -388,3 +388,7 @@
 ## X264 Lookahead & Demuxer Probe Buffering (`low_ram` Bounding)
 - Render `512 MB` kabi cheklangan konteynerda FFmpeg sukut bo'yicha `5 MB` probe va `libx264` ning 40+ kadrli lookahead buferini RAMda ochadi; `-probesize 500000 -analyzeduration 500000 -x264-params rc-lookahead=4:sync-lookahead=0:ref=1:bframes=0 -max_muxing_queue_size 128` esa kadr buferlarini keskin qisqartiradi.
 - Analogy: Kichkina oshxonaga 40 ta qozonni bir vaqtda qo'ymasdan faqat navbatdagi 4 ta idishni qo'lda ushlab pishirish kabi — ish unumi saqlanadi, lekin joy to'lib qolmaydi.
+
+## 2-Pass Sequential FFmpeg & glibc `malloc_trim(0)` (Zero-Feature-Loss OOM Isolation)
+- Bir FFmpeg buyrug'ida 1080p video dekoderi, `boxblur`, `HUD` overlay, `libass` shrift skani, `-loop 1` cover va `loudnorm` ni birga ochish o'rniga 2 ta ketma-ket bosqichga bo'lish hamda OpenCV chiqishida `MALLOC_ARENA_MAX=2` + `malloc_trim(0)` chaqirish natijani 100% bir xil saqlagan holda cho'qqi RAMni keskin tushiradi.
+- Analogy: Og'ir yukni ikki marta kichik aravada tashish — manzilga bir xil yuk yetib boradi, lekin ko'prik singanidan saqlab qoladi.

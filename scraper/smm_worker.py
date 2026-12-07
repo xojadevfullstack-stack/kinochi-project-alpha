@@ -876,12 +876,14 @@ async def process_publish_job(
         if status_map.get(p, {}).get("status") not in ("published", "skipped")
     ]
     if pending_platforms:
+        forced_ig_only = bool((status_map.get("instagram") or {}).get("force_publish")) and pending_platforms == ["instagram"]
+        eff_clip_mode = None if forced_ig_only else getattr(job, "clip_mode", None)
         results = await dispatcher.publish_all(
             video_path=target_path, caption=job.caption or "",
             movie_code=display_code, platforms=pending_platforms, video_url=video_url,
             bot_username=bot_handle, hook_text=getattr(job, "hook_text", None) or "",
             duration_sec=getattr(job, "duration_sec", None),
-            clip_mode=getattr(job, "clip_mode", None),
+            clip_mode=eff_clip_mode,
             copyright_shield_applied=bool(cfg.copyright_shield),
         )
         pub_iso = datetime.now(timezone.utc).isoformat()

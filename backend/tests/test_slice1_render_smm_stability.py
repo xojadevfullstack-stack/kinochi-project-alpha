@@ -76,6 +76,65 @@ async def test_crashed_generating_job_at_attempt_2_is_failed_and_scheduled_publi
 
 
 @pytest.mark.asyncio
+async def test_process_publish_job_honors_explicit_instagram_force_publish_without_duplicating_other_platforms(db_session, tmp_path):
+    from scraper.smm_worker import process_publish_job
+
+    await db_session.execute(delete(SmmClipJobModel))
+    cfg = await db_session.merge(
+        SmmSettingsModel(
+            id=1,
+            mode="FULL_AUTO",
+            enabled_platforms=["telegram", "instagram", "tiktok"],
+            telegram_channel_id="-1004330292996",
+        )
+    )
+    clip = tmp_path / "clip_144.mp4"
+    clip.write_bytes(b"mp4-audio-ok")
+    job = SmmClipJobModel(
+        movie_code="1022",
+        title="Ob-havo farzandi",
+        clip_mode="scene",
+        clip_path=str(clip),
+        status="completed",
+        platforms_status={
+            "telegram": {"enabled": True, "status": "published", "post_id": "61"},
+            "tiktok": {"enabled": True, "status": "published", "post_id": "tt1"},
+            "instagram": {"enabled": True, "status": "failed", "retries": 0, "force_publish": True},
+        },
+    )
+    db_session.add(job)
+    await db_session.commit()
+
+    called_platforms = []
+
+    async def _fake_ig_pub(video_path, caption, movie_code, **kwargs):
+        called_platforms.append("instagram")
+        return PublishResult("instagram", True, post_id="make_ig_ok")
+
+    fake_disp = MagicMock()
+
+    async def _publish_all(video_path, caption, movie_code, platforms=None, **kwargs):
+        from scraper.smm_publishers.dispatcher import MultiPlatformDispatcher
+
+        d = MultiPlatformDispatcher(
+            publishers={
+                "instagram": MagicMock(publish=_fake_ig_pub),
+                "telegram": MagicMock(publish=AsyncMock()),
+                "tiktok": MagicMock(publish=AsyncMock()),
+            }
+        )
+        return await d.publish_all(video_path, caption, movie_code, platforms=platforms, **kwargs)
+
+    fake_disp.publish_all = _publish_all
+    updated = await process_publish_job(db_session, job, cfg, dispatcher=fake_disp, base_public_url="https://example.com")
+    assert called_platforms == ["instagram"]
+    assert updated.platforms_status["instagram"]["status"] == "published"
+    assert updated.platforms_status["instagram"]["post_id"] == "make_ig_ok"
+    assert updated.platforms_status["telegram"]["post_id"] == "61"
+
+
+
+@pytest.mark.asyncio
 async def test_process_generating_job_stamps_attempt_1_and_attempt_2(db_session, tmp_path):
     from scraper.smm_worker import process_generating_job
 

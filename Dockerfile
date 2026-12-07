@@ -3,6 +3,7 @@ FROM python:3.12-slim AS base
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1
+ENV MALLOC_ARENA_MAX=2
 
 # System deps for asyncpg (libpq) and general build tooling
 RUN apt-get update \

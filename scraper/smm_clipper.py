@@ -414,6 +414,37 @@ def build_scene_uz_ass(
     return out_ass
 
 
+def _trim_os_memory() -> None:
+    """Reclaim freed Python/OpenCV heap back to Linux kernel on memory-constrained containers."""
+    import gc
+
+    gc.collect()
+    if os.name == "posix":
+        try:
+            import ctypes
+
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
+
+
+def _run_ffmpeg_render(cmd: List[str], render_timeout: float, check_audio_track: bool = True) -> None:
+    """Execute FFmpeg render subprocess with low CPU priority and fail-closed audio track verification."""
+    run_kwargs: Dict[str, Any] = {"capture_output": True, "text": True, "timeout": render_timeout}
+    if os.name != "nt" and hasattr(os, "nice"):
+        run_kwargs["preexec_fn"] = lambda: os.nice(15)
+    try:
+        proc = subprocess.run(cmd, **run_kwargs)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"FFmpeg render timed out after {render_timeout:.0f}s") from exc
+    if proc.returncode != 0:
+        raise RuntimeError(f"FFmpeg render failed: {proc.stderr[-600:]}")
+    if check_audio_track and "Output #0" in (proc.stderr or ""):
+        _in_part, out_part = proc.stderr.split("Output #0", 1)
+        if "Audio:" not in out_part:
+            raise RuntimeError("FFmpeg render produced silent output (no audio track)")
+
+
 def render_vertical_clip(
     input_path: str,
     output_path: str,
@@ -451,27 +482,8 @@ def render_vertical_clip(
         hook_text=hook_text, cover_duration_sec=cover_duration_sec, duration_sec=duration_sec,
         wide_framing=wide_framing, hide_overlay_text=use_hud,
     )
-    extra_inputs: List[str] = []
-    next_idx = 1
-    if use_hud and vf.endswith("[vout]"):
-        w, h = (720, 1280) if low_ram else (1080, 1920)
-        s_flags = ":flags=fast_bilinear" if low_ram else ""
-        vf = vf[: -len("[vout]")] + f"[vpre_hud];[{next_idx}:v]scale={w}:{h}{s_flags}[hud];[vpre_hud][hud]overlay=0:0[vout]"
-        extra_inputs.extend(["-i", hud_image_path])  # type: ignore[arg-type]
-        next_idx += 1
-    if ass_path and os.path.exists(ass_path) and vf.endswith("[vout]"):
-        ass_esc = ass_path.replace("\\", "/").replace(":", "\\:")
-        fonts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend", "app", "assets", "fonts")
-        fonts_opt = f":fontsdir='{fonts_dir.replace(chr(92), '/').replace(':', chr(92) + ':')}'" if os.path.isdir(fonts_dir) else ""
-        vf = vf[: -len("[vout]")] + f"[vpre_sub];[vpre_sub]ass='{ass_esc}'{fonts_opt}[vout]"
-    if cover_image_path and os.path.exists(cover_image_path) and cover_duration_sec > 0 and vf.endswith("[vout]"):
-        w, h = (720, 1280) if low_ram else (1080, 1920)
-        s_flags = ":flags=fast_bilinear" if low_ram else ""
-        vf = (
-            vf[: -len("[vout]")]
-            + f"[vbase];[{next_idx}:v]scale={w}:{h}{s_flags},format=yuv420p[cov];[vbase][cov]overlay=0:0:enable='lt(t,{cover_duration_sec:.2f})':eof_action=pass[vout]"
-        )
-        extra_inputs.extend(["-loop", "1", "-t", f"{cover_duration_sec:.2f}", "-i", cover_image_path])
+    has_ass = bool(ass_path and os.path.exists(ass_path))
+    has_cover = bool(cover_image_path and os.path.exists(cover_image_path) and cover_duration_sec > 0)
     decode_opts = (
         ["-threads", "1", "-filter_threads", "1", "-filter_complex_threads", "1", "-probesize", "500000", "-analyzeduration", "500000"]
         if low_ram
@@ -486,30 +498,96 @@ def render_vertical_clip(
         if low_ram
         else ["-preset", "veryfast", "-crf", "23"]
     )
-    if low_ram:
-        import gc
-
-        gc.collect()
-    cmd = [
-        ffmpeg, "-y", *decode_opts, "-ss", str(start_sec), "-t", str(duration_sec), "-i", input_path, *extra_inputs,
-        "-filter_complex", vf, "-map", "[vout]", "-map", "0:a?", "-af", af,
-        "-c:v", "libx264", *encode_opts, "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", output_path,
-    ]
     render_timeout = max(30.0, float(os.getenv("SMM_RENDER_TIMEOUT_SEC", "540")))
-    run_kwargs: Dict[str, Any] = {"capture_output": True, "text": True, "timeout": render_timeout}
-    if os.name != "nt" and hasattr(os, "nice"):
-        run_kwargs["preexec_fn"] = lambda: os.nice(15)
-    try:
-        proc = subprocess.run(cmd, **run_kwargs)
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"FFmpeg render timed out after {render_timeout:.0f}s") from exc
-    if proc.returncode != 0:
-        raise RuntimeError(f"FFmpeg render failed: {proc.stderr[-600:]}")
-    if "Output #0" in (proc.stderr or ""):
-        _in_part, out_part = proc.stderr.split("Output #0", 1)
-        if "Audio:" not in out_part:
-            raise RuntimeError("FFmpeg render produced silent output (no audio track)")
+    if low_ram:
+        _trim_os_memory()
+
+    if low_ram and (use_hud or has_ass or has_cover) and vf.endswith("[vout]"):
+        import uuid
+
+        p1_opts = [
+            "-threads", "1", "-preset", "ultrafast", "-crf", "22",
+            "-x264-params", "rc-lookahead=4:sync-lookahead=0:ref=1:bframes=0",
+            "-max_muxing_queue_size", "128",
+        ]
+        base_tmp = f"{output_path}.p1.{uuid.uuid4().hex[:8]}.mp4"
+        try:
+            cmd1 = [
+                ffmpeg, "-y", *decode_opts, "-ss", str(start_sec), "-t", str(duration_sec), "-i", input_path,
+                "-filter_complex", vf, "-map", "[vout]", "-map", "0:a?", "-af", af,
+                "-c:v", "libx264", *p1_opts, "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k", base_tmp,
+            ]
+            _run_ffmpeg_render(cmd1, render_timeout, check_audio_track=True)
+            _trim_os_memory()
+
+            extra_inputs: List[str] = []
+            next_idx = 1
+            cur_lbl = "0:v"
+            p2_steps: List[str] = []
+            if use_hud:
+                p2_steps.append(f"[{next_idx}:v]scale=720:1280:flags=fast_bilinear[hud];[{cur_lbl}][hud]overlay=0:0[vhud]")
+                cur_lbl = "vhud"
+                extra_inputs.extend(["-i", hud_image_path])  # type: ignore[arg-type]
+                next_idx += 1
+            if has_ass:
+                ass_esc = ass_path.replace("\\", "/").replace(":", "\\:")  # type: ignore[union-attr]
+                fonts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend", "app", "assets", "fonts")
+                fonts_opt = f":fontsdir='{fonts_dir.replace(chr(92), '/').replace(':', chr(92) + ':')}'" if os.path.isdir(fonts_dir) else ""
+                p2_steps.append(f"[{cur_lbl}]ass='{ass_esc}'{fonts_opt}[vsub]")
+                cur_lbl = "vsub"
+            if has_cover:
+                p2_steps.append(
+                    f"[{next_idx}:v]scale=720:1280:flags=fast_bilinear,format=yuv420p[cov];"
+                    f"[{cur_lbl}][cov]overlay=0:0:enable='lt(t,{cover_duration_sec:.2f})':eof_action=pass[vout]"
+                )
+                cur_lbl = "vout"
+                extra_inputs.extend(["-loop", "1", "-t", f"{cover_duration_sec:.2f}", "-i", cover_image_path])  # type: ignore[arg-type]
+            else:
+                p2_steps[-1] = p2_steps[-1][: p2_steps[-1].rfind("[")] + "[vout]"
+            vf2 = ";".join(p2_steps)
+            cmd2 = [
+                ffmpeg, "-y", *decode_opts, "-i", base_tmp, *extra_inputs,
+                "-filter_complex", vf2, "-map", "[vout]", "-map", "0:a?",
+                "-c:v", "libx264", *encode_opts, "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", output_path,
+            ]
+            _run_ffmpeg_render(cmd2, render_timeout, check_audio_track=True)
+        finally:
+            if os.path.exists(base_tmp):
+                try:
+                    os.remove(base_tmp)
+                except OSError:
+                    pass
+    else:
+        extra_inputs = []
+        next_idx = 1
+        if use_hud and vf.endswith("[vout]"):
+            w, h = (720, 1280) if low_ram else (1080, 1920)
+            s_flags = ":flags=fast_bilinear" if low_ram else ""
+            vf = vf[: -len("[vout]")] + f"[vpre_hud];[{next_idx}:v]scale={w}:{h}{s_flags}[hud];[vpre_hud][hud]overlay=0:0[vout]"
+            extra_inputs.extend(["-i", hud_image_path])  # type: ignore[arg-type]
+            next_idx += 1
+        if has_ass and vf.endswith("[vout]"):
+            ass_esc = ass_path.replace("\\", "/").replace(":", "\\:")  # type: ignore[union-attr]
+            fonts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend", "app", "assets", "fonts")
+            fonts_opt = f":fontsdir='{fonts_dir.replace(chr(92), '/').replace(':', chr(92) + ':')}'" if os.path.isdir(fonts_dir) else ""
+            vf = vf[: -len("[vout]")] + f"[vpre_sub];[vpre_sub]ass='{ass_esc}'{fonts_opt}[vout]"
+        if has_cover and vf.endswith("[vout]"):
+            w, h = (720, 1280) if low_ram else (1080, 1920)
+            s_flags = ":flags=fast_bilinear" if low_ram else ""
+            vf = (
+                vf[: -len("[vout]")]
+                + f"[vbase];[{next_idx}:v]scale={w}:{h}{s_flags},format=yuv420p[cov];[vbase][cov]overlay=0:0:enable='lt(t,{cover_duration_sec:.2f})':eof_action=pass[vout]"
+            )
+            extra_inputs.extend(["-loop", "1", "-t", f"{cover_duration_sec:.2f}", "-i", cover_image_path])  # type: ignore[arg-type]
+        cmd = [
+            ffmpeg, "-y", *decode_opts, "-ss", str(start_sec), "-t", str(duration_sec), "-i", input_path, *extra_inputs,
+            "-filter_complex", vf, "-map", "[vout]", "-map", "0:a?", "-af", af,
+            "-c:v", "libx264", *encode_opts, "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", output_path,
+        ]
+        _run_ffmpeg_render(cmd, render_timeout, check_audio_track=True)
     if os.path.exists(output_path):
         _verify_audible_audio_track(ffmpeg, output_path)
     return output_path
