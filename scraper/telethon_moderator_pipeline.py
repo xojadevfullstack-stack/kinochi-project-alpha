@@ -1010,9 +1010,9 @@ class TelethonModeratorPipeline:
         try:
             return await asyncio.wait_for(self._run_item_inner(item, target_bot, max_episodes=max_episodes), timeout=item_timeout)
         except BotFloodWaitError as bfe:
-            logger.warning(f"🚫 '{item.title}': {bfe.message}. Jarayon to'xtatildi.")
-            print(f"🚫 '{item.title}': {bfe.message}. O'tkazib yuborildi.", flush=True)
-            QueueManager().update_status(item.id, "failed", error_message=f"Bot flood limiti ({bfe.seconds // 60} daqiqa kutilishi talab etiladi)")
+            logger.warning(f"🚫 '{item.title}': {bfe.message}. Qayta navbatga (pending) qaytarildi.")
+            print(f"🚫 '{item.title}': {bfe.message}. Qayta navbatga qaytarildi.", flush=True)
+            QueueManager().update_status(item.id, "pending", error_message=f"Bot flood limiti ({bfe.seconds // 60} daqiqa kutilishi talab etiladi)")
             return False
         except asyncio.TimeoutError:
             logger.error(f"⏱️ '{item.title}' jarayoni {item_timeout // 60} daqiqadan oshdi (Timeout). Keyingi kinoga o'tilmoqda...")
