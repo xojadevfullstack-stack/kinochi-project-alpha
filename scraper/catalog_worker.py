@@ -365,13 +365,19 @@ async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
     session_str = _resolve_catalog_session_string()
     if not session_str:
         return 0
-    from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
     from scraper.duplicate_checker import DuplicateChecker
     from scraper.queue_manager import QueueItem, QueueManager
     import hashlib
 
-    pipeline = TelethonModeratorPipeline(copy_only=True)
-    await pipeline.ensure_connected()
+    api_id = int(os.getenv("TELEGRAM_API_ID") or os.getenv("API_ID") or "0")
+    api_hash = os.getenv("TELEGRAM_API_HASH") or os.getenv("API_HASH") or ""
+    if not api_id or not api_hash:
+        return 0
+
+    tg_client = TelegramClient(StringSession(session_str), api_id, api_hash)
+    await tg_client.connect()
     dup = DuplicateChecker()
     qm = QueueManager()
     queued = 0
@@ -379,7 +385,7 @@ async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
     try:
         for bot, source_name, query in bots:
             try:
-                results = await pipeline.client.inline_query(bot, query)
+                results = await tg_client.inline_query(bot, query)
             except Exception as e:
                 logger.debug("Inline year sync error (%s): %s", bot, e)
                 continue
@@ -388,7 +394,7 @@ async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
                 if not title or dup.is_duplicate(title=title, year=year):
                     continue
                 slug = hashlib.md5(f"{source_name}:{title}:{year}".encode("utf-8")).hexdigest()[:10]
-                qm.add_item(QueueItem(
+                await qm.add_item_async(QueueItem(
                     id=f"{source_name}_inline_{year}_{slug}",
                     title=title,
                     year=year,
@@ -399,7 +405,7 @@ async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
                 queued += 1
     finally:
         try:
-            await pipeline.disconnect()
+            await tg_client.disconnect()
         except Exception:
             pass
     if queued:
@@ -430,7 +436,10 @@ async def supervised_run_catalog_worker() -> None:
         sleep_for = interval
         try:
             if tick_idx % 6 == 0:
-                await _sync_inline_year_step(year=int(os.getenv("INLINE_SYNC_YEAR", "2026")), limit=20)
+                try:
+                    await _sync_inline_year_step(year=int(os.getenv("INLINE_SYNC_YEAR", "2026")), limit=20)
+                except Exception as sync_err:
+                    logger.warning("Inline year sync skipped: %s", sync_err)
             res = await run_catalog_worker_tick(prefer_idx=tick_idx)
             tick_idx += 1
             _WORKER_STATE["last_tick_at"] = datetime.now(timezone.utc).isoformat()
