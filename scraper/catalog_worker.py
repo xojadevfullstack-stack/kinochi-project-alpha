@@ -199,7 +199,10 @@ async def _claim_forward_item(
 
     if media_order:
         non_anime_ready = [s for s in ready if s in NON_ANIME_SOURCES]
+        allow_anime = media_order[0] == "anime"
         for mtype in media_order:
+            if mtype == "anime" and not allow_anime:
+                continue
             srcs = ready if mtype == "anime" else non_anime_ready
             for src in srcs:
                 item = await qm.claim_next_async(worker_id=worker_id, source=src, media_type=mtype)
@@ -208,7 +211,7 @@ async def _claim_forward_item(
 
     if not allow_generic_fallback:
         return None
-    fallback_srcs = ready if (not media_order or "anime" in media_order) else [s for s in ready if s in NON_ANIME_SOURCES]
+    fallback_srcs = ready if (media_order and media_order[0] == "anime") else [s for s in ready if s in NON_ANIME_SOURCES]
     for src in fallback_srcs:
         item = await qm.claim_next_async(worker_id=worker_id, source=src)
         if item is not None:
