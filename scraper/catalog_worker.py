@@ -440,7 +440,10 @@ async def supervised_run_catalog_worker() -> None:
         try:
             if tick_idx % 6 == 0:
                 try:
-                    await _sync_inline_year_step(year=int(os.getenv("INLINE_SYNC_YEAR", "2026")), limit=20)
+                    await asyncio.wait_for(
+                        _sync_inline_year_step(year=int(os.getenv("INLINE_SYNC_YEAR", "2026")), limit=10),
+                        timeout=25.0,
+                    )
                 except Exception as sync_err:
                     logger.warning("Inline year sync skipped: %s", sync_err)
             res = await run_catalog_worker_tick(prefer_idx=tick_idx)
