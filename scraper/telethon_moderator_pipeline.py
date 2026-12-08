@@ -5968,6 +5968,12 @@ class TelethonModeratorPipeline:
             try:
                 q_words = {w for w in re.findall(r"[a-z0-9']+", item_title.lower()) if len(w) >= 2}
                 results = await self.client.inline_query(bot, item_title)
+                if not results:
+                    short_q = " ".join(w for w in re.split(r"\s+", re.sub(r"[`'ʻ’]", "", item_title)) if len(w) >= 3)[:32].strip()
+                    if short_q and short_q.lower() != item_title.lower():
+                        results = await self.client.inline_query(bot, short_q)
+                    elif len(q_words) >= 2:
+                        results = await self.client.inline_query(bot, max(q_words, key=len))
                 best_res = None
                 best_overlap = 0.0
                 for res in results or []:
