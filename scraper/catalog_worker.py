@@ -359,6 +359,53 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
             logger.debug("Catalog Telethon disconnect error: %s", disc_err)
 
 
+async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
+    """Lightweight inline-query sync for @asilmediabot ('2026') and @UzmovieTV_Bot ('year:2026')."""
+    session_str = _resolve_catalog_session_string()
+    if not session_str:
+        return 0
+    from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
+    from scraper.duplicate_checker import DuplicateChecker
+    from scraper.queue_manager import QueueItem, QueueManager
+    import hashlib
+
+    pipeline = TelethonModeratorPipeline(copy_only=True)
+    await pipeline.ensure_connected()
+    dup = DuplicateChecker()
+    qm = QueueManager()
+    queued = 0
+    bots = [("asilmediabot", "asilmedia", str(year)), ("UzmovieTV_Bot", "uzmovi", f"year:{year}")]
+    try:
+        for bot, source_name, query in bots:
+            try:
+                results = await pipeline.client.inline_query(bot, query)
+            except Exception as e:
+                logger.debug("Inline year sync error (%s): %s", bot, e)
+                continue
+            for r in (results or [])[:limit]:
+                title = (getattr(r, "title", None) or "").strip()
+                if not title or dup.is_duplicate(title=title, year=year):
+                    continue
+                slug = hashlib.md5(f"{source_name}:{title}:{year}".encode("utf-8")).hexdigest()[:10]
+                qm.add_item(QueueItem(
+                    id=f"{source_name}_inline_{year}_{slug}",
+                    title=title,
+                    year=year,
+                    source=source_name,
+                    media_type="movie",
+                    status="pending",
+                ))
+                queued += 1
+    finally:
+        try:
+            await pipeline.disconnect()
+        except Exception:
+            pass
+    if queued:
+        logger.info("📥 Inline year sync (%s): %s ta yangi kino navbatga qo'shildi.", year, queued)
+    return queued
+
+
 async def supervised_run_catalog_worker() -> None:
     """Long-running background supervisor for Render forward-only catalog growth."""
     interval = max(120, int(os.getenv("CATALOG_WORKER_INTERVAL_SEC", str(DEFAULT_CATALOG_INTERVAL_SEC))))
@@ -381,6 +428,8 @@ async def supervised_run_catalog_worker() -> None:
     while True:
         sleep_for = interval
         try:
+            if tick_idx % 6 == 0:
+                await _sync_inline_year_step(year=int(os.getenv("INLINE_SYNC_YEAR", "2026")), limit=20)
             res = await run_catalog_worker_tick(prefer_idx=tick_idx)
             tick_idx += 1
             _WORKER_STATE["last_tick_at"] = datetime.now(timezone.utc).isoformat()
