@@ -191,8 +191,9 @@ async def _claim_forward_item(
 ) -> Any:
     """Claim one queued item ordered by deficit media_types first, skipping sources in flood cooldown."""
     now_mono = time.monotonic()
-    offset = (datetime.now(TASHKENT_TZ).hour if prefer_idx is None else prefer_idx) % len(FORWARD_ONLY_SOURCES)
-    ordered = FORWARD_ONLY_SOURCES[offset:] + FORWARD_ONLY_SOURCES[:offset]
+    active_sources = FORWARD_ONLY_SOURCES if os.getenv("CATALOG_ALLOW_ANIME", "").lower() in ("1", "true", "yes") else NON_ANIME_SOURCES
+    offset = (datetime.now(TASHKENT_TZ).hour if prefer_idx is None else prefer_idx) % len(active_sources)
+    ordered = active_sources[offset:] + active_sources[:offset]
     ready = [s for s in ordered if _SOURCE_COOLDOWN_UNTIL.get(s, 0.0) <= now_mono]
     if not ready:
         return None
