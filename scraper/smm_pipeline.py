@@ -43,7 +43,7 @@ async def _fetch_poster_bytes(poster_url: Optional[str]) -> Optional[bytes]:
             except Exception as exc:
                 logger.debug("Direct TG poster fetch fallback for %s: %s", file_id, exc)
         if url.startswith("/api/v1/posters/tg/"):
-            base = os.getenv("PUBLIC_API_BASE_URL", "https://kinochi-project-alpha-9g6j.onrender.com").rstrip("/")
+            base = os.getenv("PUBLIC_API_BASE_URL", "https://kinochi-project-alpha.onrender.com").rstrip("/")
             url = f"{base}{url}"
     if not url.startswith(("http://", "https://")):
         return None

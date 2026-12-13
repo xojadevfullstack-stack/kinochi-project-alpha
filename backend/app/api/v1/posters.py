@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/posters", tags=["posters"])
 
 _VALID_FILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{20,160}$")
-_DEFAULT_PUBLIC_API_BASE = "https://kinochi-project-alpha-9g6j.onrender.com"
+_DEFAULT_PUBLIC_API_BASE = "https://kinochi-project-alpha.onrender.com"
 _BACKFILL_SKIP_CACHE: set[str] = set()
 _BACKFILL_SKIP_TTL_SEC = 7 * 86400
 _BACKFILL_DAY_COUNTS: dict[str, int] = {}

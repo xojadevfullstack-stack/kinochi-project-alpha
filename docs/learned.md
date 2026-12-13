@@ -405,3 +405,7 @@
 ## Role-Based Process Isolation & Minimal Worker Health Probe (`run.py`)
 - Concept: **Service Role Presets (`SERVICE_ROLE=api_bot|catalog|smm`) + DB-Free Asyncio Health Server** — Bitta Docker konteyner kodini 3 ta mustaqil Render servisiga bo'lganda har bir servis faqat o'z vazifasini import qiladi (RAM va DB pool tejash), `RUN_API=false` bo'lgan Free Web Service lar esa `0.0.0.0:$PORT` da DB-siz `200 OK /health` berib Render port tekshiruvidan o'tadi.
 - Analogy: Bitta oshxonada oshpaz, ofitsiant va kuryer bir-biriga urilib yurish o'rniga uchta alohida xonaga o'tishi, va har bir xona eshigida "ichkarida ish ketyapti" degan yengil yashil chiroq (`/health`) yonib turishiga o'xshaydi.
+
+## API Base URL Normalization & Migration Drift Guard (`website` + `admin-panel`)
+- Concept: **Single-Source `normalizeApiUrl` (`/api/v1` suffix guard) without stale domain rewrite** — Oldingi migratsiyadan `resolveApiUrl()` ichida qolib ketgan `replace(newUrl, oldUrl)` yangi serverga o'tilganda trafikni o'lik serverga qaytarib yuboradi; `/api/v1` qo'shimchasini kod ichida normallashtirish esa Vercel Env da trailing slash yoki `/api/v1` tushib qolsa ham API chaqiruvlarini himoyalaydi.
+- Analogy: Uy ko'chganda pochta bo'limidagi "yangi manzilga kelgan xatni baribir eski uyga burib yubor" degan eski qog'ozni yirtib tashlab, konvertga "ko'cha nomi bo'lsa ham uy raqamini avtomatik qo'sh" qoidasini yozishga o'xshaydi.

@@ -1230,7 +1230,7 @@ async def run_smm_worker_cycle(
         session_factory = async_session_factory
     raw_chat = os.getenv("STORAGE_CHANNEL_ID", "0").strip()
     storage_chat_id: int | str = int(raw_chat) if raw_chat.lstrip("-").isdigit() else raw_chat
-    base_public_url = os.getenv("PUBLIC_API_BASE_URL", "https://kinochi-project-alpha-9g6j.onrender.com").strip()
+    base_public_url = os.getenv("PUBLIC_API_BASE_URL", "https://kinochi-project-alpha.onrender.com").strip()
 
     async with session_factory() as db:
         res = await run_smm_worker_tick(

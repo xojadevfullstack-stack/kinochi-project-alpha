@@ -1,13 +1,15 @@
-const PROD_API_URL = "https://kinochi-project-alpha-9g6j.onrender.com/api/v1";
+const PROD_API_URL = "https://kinochi-project-alpha.onrender.com/api/v1";
 const DEV_API_URL = "http://127.0.0.1:8000/api/v1";
+
+function normalizeApiUrl(rawUrl: string): string {
+  const clean = rawUrl.trim().replace(/\/+$/, "");
+  return clean.endsWith("/api/v1") ? clean : `${clean}/api/v1`;
+}
 
 function resolveApiUrl(): string {
   const raw = process.env.NEXT_PUBLIC_API_URL?.trim();
   if (raw) {
-    return raw.replace(
-      "https://kinochi-project-alpha.onrender.com",
-      "https://kinochi-project-alpha-9g6j.onrender.com"
-    );
+    return normalizeApiUrl(raw);
   }
   return process.env.NODE_ENV === "production" ? PROD_API_URL : DEV_API_URL;
 }

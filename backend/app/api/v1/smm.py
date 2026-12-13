@@ -221,7 +221,7 @@ async def _bg_publish_job(job_id: int) -> None:
                 target = (job.clip_path or f"uploads/smm/clip_{job.id}.mp4").strip()
                 if not os.path.exists(target) and getattr(job, "clip_storage_message_id", None):
                     await _restore_clip_from_telegram(target, int(job.clip_storage_message_id))
-                base_url = os.getenv("PUBLIC_API_BASE_URL", "https://kinochi-project-alpha-9g6j.onrender.com").strip()
+                base_url = os.getenv("PUBLIC_API_BASE_URL", "https://kinochi-project-alpha.onrender.com").strip()
                 await process_publish_job(db, job, cfg, base_public_url=base_url)
                 await db.commit()
     except Exception as exc:

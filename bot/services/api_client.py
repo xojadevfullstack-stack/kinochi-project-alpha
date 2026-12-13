@@ -331,7 +331,7 @@ class APIClient:
         headers = {}
         if settings.BOT_API_SECRET:
             headers["X-Bot-Secret"] = settings.BOT_API_SECRET
-        public_url = "https://kinochi-project-alpha-9g6j.onrender.com/api/v1/auth/bot-login"
+        public_url = "https://kinochi-project-alpha.onrender.com/api/v1/auth/bot-login"
         try:
             async with httpx.AsyncClient(timeout=10.0) as fallback_client:
                 response = await fallback_client.post(public_url, json=payload, headers=headers)

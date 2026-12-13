@@ -1,9 +1,6 @@
 /** @type {import('next').NextConfig} */
-const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
-const apiUrl = rawApiUrl.replace(
-  'https://kinochi-project-alpha.onrender.com',
-  'https://kinochi-project-alpha-9g6j.onrender.com'
-);
+const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL || 'https://kinochi-project-alpha.onrender.com/api/v1').trim().replace(/\/+$/, '');
+const apiUrl = rawApiUrl.endsWith('/api/v1') ? rawApiUrl : `${rawApiUrl}/api/v1`;
 const backendBase = apiUrl.replace(/\/api\/v1\/?$/, '');
 
 const nextConfig = {
