@@ -9,7 +9,7 @@ import MovieCard from "@/components/catalog/MovieCard";
 import { isAdultContent } from "@/lib/adult";
 import OnboardingSpotlight from "@/components/OnboardingSpotlight";
 import HeroCarousel from "@/components/home/HeroCarousel";
-import { sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
+import { dedupeCatalogItems, sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -123,15 +123,31 @@ export default async function Home() {
   let globalMovies: Movie[] = [];
   let globalSeries: Series[] = [];
   let pagesData: any[] = [];
+  let top10RawItems: any[] = [];
   let collectionsList: any[] = [];
 
   try {
-    const [moviesRes, seriesRes, pagesRes, globalMoviesRes, globalSeriesRes, collectionsRes] = await Promise.all([
+    const [
+      moviesRes,
+      seriesRes,
+      pagesRes,
+      globalMoviesRes,
+      globalSeriesRes,
+      top10MoviesRes,
+      top10SeriesRes,
+      top10GlobalMoviesRes,
+      top10GlobalSeriesRes,
+      collectionsRes,
+    ] = await Promise.all([
       fetchApi("/movies?limit=20&exclude_paged=true&exclude_anime=true"),
       fetchApi("/series?limit=20&exclude_paged=true&exclude_anime=true"),
       fetchApi("/pages"),
       fetchApi("/movies?limit=10"),
       fetchApi("/series?limit=10"),
+      fetchApi("/movies?limit=20&exclude_paged=true&exclude_anime=true&sort=latest"),
+      fetchApi("/series?limit=20&exclude_paged=true&exclude_anime=true&sort=latest"),
+      fetchApi("/movies?limit=10&sort=latest"),
+      fetchApi("/series?limit=10&sort=latest"),
       fetchApi("/collections").catch(() => [])
     ]);
     latestMovies = moviesRes?.items || [];
@@ -153,11 +169,13 @@ export default async function Home() {
       );
     });
 
-    pagesData = await Promise.all(
+    const pageResults = await Promise.all(
       dynamicPages.map(async (page: any) => {
-        const [pageMovies, pageSeries] = await Promise.all([
+        const [pageMovies, pageSeries, pageTopMovies, pageTopSeries] = await Promise.all([
           fetchApi(`/movies?limit=15&page_id=${page.id}`),
-          fetchApi(`/series?limit=15&page_id=${page.id}`)
+          fetchApi(`/series?limit=15&page_id=${page.id}`),
+          fetchApi(`/movies?limit=15&page_id=${page.id}&sort=latest`),
+          fetchApi(`/series?limit=15&page_id=${page.id}&sort=latest`),
         ]);
 
         const combined = [
@@ -174,15 +192,40 @@ export default async function Home() {
             page_slug: page.slug
           }))
         ];
+        const topPool = [
+          ...(pageTopMovies?.items || []).map((m: any) => ({
+            ...m,
+            is_series: false,
+            page_title: page.title,
+            page_slug: page.slug
+          })),
+          ...(pageTopSeries?.items || []).map((s: any) => ({
+            ...s,
+            is_series: true,
+            page_title: page.title,
+            page_slug: page.slug
+          }))
+        ];
 
         const sortedCombined = sortCombinedCatalogItems(combined);
 
         return {
-          ...page,
-          items: sortedCombined.slice(0, 15)
+          pageData: {
+            ...page,
+            items: sortedCombined.slice(0, 15)
+          },
+          topPool,
         };
       })
     );
+    pagesData = pageResults.map((r) => r.pageData);
+    top10RawItems = [
+      ...(top10GlobalMoviesRes?.items || []).map((m: any) => ({ ...m, is_series: false })),
+      ...(top10GlobalSeriesRes?.items || []).map((s: any) => ({ ...s, is_series: true })),
+      ...(top10MoviesRes?.items || []).map((m: any) => ({ ...m, is_series: false })),
+      ...(top10SeriesRes?.items || []).map((s: any) => ({ ...s, is_series: true })),
+      ...pageResults.flatMap((r) => r.topPool || []),
+    ];
   } catch (error) {
     console.error("Error fetching data for home page:", error);
   }
@@ -197,17 +240,9 @@ export default async function Home() {
   ];
 
   // Deduplicate items across multiple categories/pages (e.g. Anime + Multfilm)
-  const seenRecentKeys = new Set<string>();
-  const allRecentItems: any[] = [];
-  for (const item of rawRecentItems) {
-    const key = item.is_series ? `series-${item.id}` : `movie-${item.code || item.id}`;
-    if (!seenRecentKeys.has(key)) {
-      seenRecentKeys.add(key);
-      allRecentItems.push(item);
-    }
-  }
-
+  const allRecentItems: any[] = dedupeCatalogItems(rawRecentItems);
   const sortedRecentItems = sortCombinedCatalogItems(allRecentItems);
+  const top10Items: any[] = sortCombinedCatalogItems(dedupeCatalogItems(top10RawItems), "latest");
 
   const heroSlides = sortedRecentItems.slice(0, 6);
 
@@ -220,7 +255,7 @@ export default async function Home() {
       <HeroCarousel items={heroSlides} botUsername={botUsername} />
 
       {/* 1.5 TOP 10 EDITORIAL PODIUM */}
-      <Top10PodiumSection items={sortedRecentItems} />
+      <Top10PodiumSection items={top10Items} />
 
       {/* ========================================================
           2. YAGONA BIRLASHTIRILGAN PREMYERALAR VA YANGILIKLAR SLIDERI

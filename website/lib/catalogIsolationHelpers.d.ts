@@ -26,4 +26,5 @@ export function buildCatalogListQuery(
     excludeAnime?: boolean;
   }
 ): string;
+export function dedupeCatalogItems<T = any>(items: T[]): T[];
 export function sortCombinedCatalogItems<T = any>(items: T[], sort?: string): T[];

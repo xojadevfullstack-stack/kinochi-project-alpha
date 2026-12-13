@@ -173,6 +173,20 @@ export function buildCatalogListQuery(endpoint, opts = {}) {
   return qs ? `${endpoint}?${qs}` : endpoint;
 }
 
+export function dedupeCatalogItems(items) {
+  const seen = new Set();
+  const out = [];
+  for (const item of items || []) {
+    if (!item) continue;
+    const key = item.is_series ? `series-${item.id}` : `movie-${item.code || item.id}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 export function sortCombinedCatalogItems(items, sort) {
   const list = Array.isArray(items) ? [...items] : [];
   if (sort === "rating" || sort === "imdb") {

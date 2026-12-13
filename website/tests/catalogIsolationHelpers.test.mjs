@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   buildCatalogListQuery,
   filterTop10Items,
@@ -117,4 +120,12 @@ test("sortCombinedCatalogItems defaults to release_year descending while preserv
   assert.deepEqual(sortCombinedCatalogItems(sample).map((x) => x.id), [4, 2, 1, 3]);
   assert.deepEqual(sortCombinedCatalogItems(sample, "year").map((x) => x.id), [4, 2, 1, 3]);
   assert.deepEqual(sortCombinedCatalogItems(sample, "latest").map((x) => x.id), [3, 1, 4, 2]);
+});
+
+test("home page keeps Top10PodiumSection on pre-year sort=latest pool while Hero uses year sort", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const homeSrc = fs.readFileSync(path.join(here, "..", "app", "page.tsx"), "utf8");
+  assert.match(homeSrc, /sort=latest/);
+  assert.match(homeSrc, /<Top10PodiumSection items=\{top10Items\}/);
+  assert.match(homeSrc, /<HeroCarousel items=\{heroSlides\}/);
 });
