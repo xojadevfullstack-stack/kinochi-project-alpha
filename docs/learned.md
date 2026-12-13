@@ -401,3 +401,7 @@
 - Concept: **Relative Deficit Priority (`1 - actual_share / target_share`) + Non-Anime Queue Refresh Gate** — Katalog avtopiloti manbalarni ko'r-ko'rona navbatma-navbat (`1/3`) aylantirsa, tez to'ladigan manba (`anitoob`) bazani egallab oladi; jonli bazadagi `published` sonlarga qarab maqsadli ulush (`35% movie / 25% series / 15% dorama / 15% multfilm / 10% anime`) bo'yicha eng katta nisbiy kamomadli toifani birinchi claim qilish va non-anime kategoriya sahifalarini refresh qilish balansni saqlaydi.
 - Analogy: Do'kon javoniga mol olib kelganda kuryerni navbatma-navbat emas, avval bo'shab qolgan non va sut rastalarini to'ldirib, faqat ular topilmaganda allaqachon to'lib turgan shirinlik rastasiga qo'shimcha yuk tushirishga o'xshaydi.
 
+
+## Role-Based Process Isolation & Minimal Worker Health Probe (`run.py`)
+- Concept: **Service Role Presets (`SERVICE_ROLE=api_bot|catalog|smm`) + DB-Free Asyncio Health Server** — Bitta Docker konteyner kodini 3 ta mustaqil Render servisiga bo'lganda har bir servis faqat o'z vazifasini import qiladi (RAM va DB pool tejash), `RUN_API=false` bo'lgan Free Web Service lar esa `0.0.0.0:$PORT` da DB-siz `200 OK /health` berib Render port tekshiruvidan o'tadi.
+- Analogy: Bitta oshxonada oshpaz, ofitsiant va kuryer bir-biriga urilib yurish o'rniga uchta alohida xonaga o'tishi, va har bir xona eshigida "ichkarida ish ketyapti" degan yengil yashil chiroq (`/health`) yonib turishiga o'xshaydi.

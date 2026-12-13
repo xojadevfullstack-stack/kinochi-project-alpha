@@ -1,7 +1,9 @@
 import asyncio
+import json
 import logging
 import os
 import sys
+from collections.abc import Mapping
 import uvicorn
 from dotenv import load_dotenv
 
@@ -18,6 +20,114 @@ sys.path.append(os.path.join(PROJECT_ROOT, "bot"))
 # ── Logging Configuration ──────────────────────────────────────────
 def setup_global_logging():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+
+
+# ── Service Role & Worker Health Server ──────────────────────────
+SERVICE_ROLE_PRESETS: dict[str, dict[str, bool]] = {
+    "all": {"api": True, "bot": True, "redirect_bot": True, "catalog": True, "smm": True},
+    "api_bot": {"api": True, "bot": True, "redirect_bot": True, "catalog": False, "smm": False},
+    "catalog": {"api": False, "bot": False, "redirect_bot": False, "catalog": True, "smm": False},
+    "smm": {"api": False, "bot": False, "redirect_bot": False, "catalog": False, "smm": True},
+    "api": {"api": True, "bot": False, "redirect_bot": False, "catalog": False, "smm": False},
+    "bot": {"api": False, "bot": True, "redirect_bot": True, "catalog": False, "smm": False},
+}
+
+_FLAG_ENV_MAP: dict[str, str] = {
+    "api": "RUN_API",
+    "bot": "RUN_LOCAL_BOT",
+    "redirect_bot": "RUN_REDIRECT_BOT",
+    "catalog": "RUN_CATALOG_WORKER",
+    "smm": "RUN_SMM_WORKER",
+}
+
+
+def _parse_bool_env(raw: str) -> bool:
+    return raw.strip().lower() not in {"false", "0", "no", "off", ""}
+
+
+def resolve_runtime_flags(env: Mapping[str, str] | None = None) -> dict[str, str | bool]:
+    """Resolve active runtime components from SERVICE_ROLE preset plus explicit RUN_* overrides."""
+    source = os.environ if env is None else env
+    role = (source.get("SERVICE_ROLE") or "all").strip().lower()
+    if role not in SERVICE_ROLE_PRESETS:
+        valid = ", ".join(sorted(SERVICE_ROLE_PRESETS))
+        raise ValueError(f"Unsupported SERVICE_ROLE={role!r}. Valid values: {valid}")
+    flags: dict[str, str | bool] = {"role": role, **SERVICE_ROLE_PRESETS[role]}
+    for key, env_name in _FLAG_ENV_MAP.items():
+        if env_name in source and source[env_name].strip() != "":
+            flags[key] = _parse_bool_env(source[env_name])
+    return flags
+
+
+async def start_worker_health_server(host: str, port: int, role: str) -> asyncio.AbstractServer:
+    """Start a minimal DB-free HTTP /health server so Render Free Web Services stay healthy."""
+    payload = json.dumps({"status": "healthy", "mode": "worker", "role": role}).encode("utf-8")
+
+    async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            raw = await asyncio.wait_for(reader.read(1024), timeout=5.0)
+            first_line = raw.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
+            parts = first_line.split(" ")
+            method = parts[0].upper() if len(parts) >= 1 else ""
+            path = parts[1].split("?", 1)[0] if len(parts) >= 2 else ""
+            if method in {"GET", "HEAD"} and path in {"/", "/health"}:
+                body = b"" if method == "HEAD" else payload
+                response = (
+                    b"HTTP/1.1 200 OK\r\n"
+                    b"Content-Type: application/json\r\n"
+                    + f"Content-Length: {len(payload)}\r\n".encode("ascii")
+                    + b"Connection: close\r\n\r\n"
+                    + body
+                )
+            else:
+                not_found = b'{"detail":"Not Found"}'
+                body = b"" if method == "HEAD" else not_found
+                response = (
+                    b"HTTP/1.1 404 Not Found\r\n"
+                    b"Content-Type: application/json\r\n"
+                    + f"Content-Length: {len(not_found)}\r\n".encode("ascii")
+                    + b"Connection: close\r\n\r\n"
+                    + body
+                )
+            writer.write(response)
+            await writer.drain()
+        except Exception as exc:
+            logging.debug("Worker health connection error: %s", exc)
+        finally:
+            try:
+                writer.close()
+                await writer.wait_closed()
+            except Exception as exc:
+                logging.debug("Worker health close error: %s", exc)
+
+    return await asyncio.start_server(_handle_client, host=host, port=port)
+
+
+async def run_worker_health_server(role: str) -> None:
+    """Run minimal /health server on $PORT for worker-only Render services."""
+    port = int(os.environ.get("PORT", 8000))
+    host = os.environ.get("HOST", "0.0.0.0")
+    server = await start_worker_health_server(host=host, port=port, role=role)
+    logging.info("[WORKER_HEALTH] Listening on %s:%s (role=%s)", host, port, role)
+    async with server:
+        await server.serve_forever()
+
+
+async def worker_keep_alive() -> None:
+    """Self-ping RENDER_EXTERNAL_URL/health every 14m when FastAPI lifespan is not running."""
+    url = os.environ.get("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    if not url:
+        return
+    import httpx
+
+    ping_url = f"{url}/health"
+    while True:
+        await asyncio.sleep(14 * 60)
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                await client.get(ping_url)
+        except Exception as exc:
+            logging.warning("Worker keep-alive ping failed: %s", exc)
 
 # ── Uvicorn API Runner ───────────────────────────────────────────
 async def run_api():
@@ -166,21 +276,33 @@ async def safe_run_catalog_worker():
 async def main():
     setup_global_logging()
     logging.info("CHECKPOINT 1: run.py main() boshlandi")
-    
-    # Patch BACKEND_API_URL to use the correct port dynamically if running locally/on Render
-    port = os.environ.get("PORT", "8000")
-    backend_url = os.environ.get("BACKEND_API_URL", "http://127.0.0.1:8000/api/v1")
-    if "localhost" in backend_url or "127.0.0.1" in backend_url:
-        os.environ["BACKEND_API_URL"] = f"http://127.0.0.1:{port}/api/v1"
-    
-    logging.info("CHECKPOINT 2: asyncio.gather(run_api(), supervised_run_bot(), safe_run_smm_worker(), safe_run_redirect_bot(), safe_run_catalog_worker()) chaqirilmoqda")
-    await asyncio.gather(
-        run_api(),
-        supervised_run_bot(),
-        safe_run_smm_worker(),
-        safe_run_redirect_bot(),
-        safe_run_catalog_worker(),
-    )
+    flags = resolve_runtime_flags(os.environ)
+    logging.info("CHECKPOINT 1b: Runtime flags = %s", flags)
+
+    # Patch BACKEND_API_URL to local port only when FastAPI API runs in this same container
+    if flags["api"]:
+        port = os.environ.get("PORT", "8000")
+        backend_url = os.environ.get("BACKEND_API_URL", "http://127.0.0.1:8000/api/v1")
+        if "localhost" in backend_url or "127.0.0.1" in backend_url:
+            os.environ["BACKEND_API_URL"] = f"http://127.0.0.1:{port}/api/v1"
+
+    tasks = []
+    if flags["api"]:
+        tasks.append(run_api())
+    else:
+        tasks.append(run_worker_health_server(str(flags["role"])))
+        tasks.append(worker_keep_alive())
+    if flags["bot"]:
+        tasks.append(supervised_run_bot())
+    if flags["redirect_bot"]:
+        tasks.append(safe_run_redirect_bot())
+    if flags["smm"]:
+        tasks.append(safe_run_smm_worker())
+    if flags["catalog"]:
+        tasks.append(safe_run_catalog_worker())
+
+    logging.info("CHECKPOINT 2: %d ta faol komponent ishga tushirilmoqda (role=%s)", len(tasks), flags["role"])
+    await asyncio.gather(*tasks)
 
 if __name__ == "__main__":
     try:
