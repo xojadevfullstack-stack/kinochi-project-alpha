@@ -1122,13 +1122,17 @@ async def run_smm_worker_tick(
             if int(buffered) == 0 or need_prime_rubric:
                 gen_job = await auto_pick_catalog_movie(db, now_local=now_local, rubric_only=(int(buffered) > 0 and need_prime_rubric))
     if gen_job and tg_client and storage_chat_id:
-        import gc
-        from app.core.quota_budget import get_render_media_lock
+        from app.core.quota_budget import ensure_render_memory_headroom, get_render_media_lock, trim_process_memory
 
         async with get_render_media_lock():
-            updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
-        gc.collect()
-        if updated_gen.status != "failed":
+            mem_ok, free_mb = ensure_render_memory_headroom()
+            if not mem_ok:
+                logger.warning("SMM generation deferred (low RAM: %.1f MB free): job #%s", free_mb or 0.0, gen_job.id)
+                updated_gen = None
+            else:
+                updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
+        trim_process_memory()
+        if updated_gen is not None and updated_gen.status != "failed":
             generated = 1
 
     if not pub_job and cfg.mode == "FULL_AUTO":

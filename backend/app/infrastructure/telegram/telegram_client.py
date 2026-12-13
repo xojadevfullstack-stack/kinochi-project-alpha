@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import hashlib
 import httpx
 import logging
@@ -32,6 +33,47 @@ class TelegramClient:
         self.base_url = f"https://api.telegram.org/bot{self.bot_token}"
         self._pyrogram_app = None
         self._pyrogram_lock = asyncio.Lock()
+        self._poster_cache: OrderedDict[str, Tuple[bytes, str]] = OrderedDict()
+        self._poster_cache_bytes: int = 0
+        self._poster_semaphores: dict[int, tuple[int, asyncio.Semaphore]] = {}
+
+    def clear_poster_cache(self) -> None:
+        self._poster_cache.clear()
+        self._poster_cache_bytes = 0
+
+    def _get_poster_semaphore(self) -> asyncio.Semaphore:
+        limit = max(1, int(os.getenv("TG_POSTER_MAX_CONCURRENT", "6") or "6"))
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = 0
+        cached = self._poster_semaphores.get(loop_id)
+        if cached is None or cached[0] != limit:
+            sem = asyncio.Semaphore(limit)
+            self._poster_semaphores[loop_id] = (limit, sem)
+            return sem
+        return cached[1]
+
+    def _get_poster_cache(self, file_id: str) -> Optional[Tuple[bytes, str]]:
+        hit = self._poster_cache.get(file_id)
+        if hit is not None:
+            self._poster_cache.move_to_end(file_id)
+        return hit
+
+    def _put_poster_cache(self, file_id: str, entry: Tuple[bytes, str]) -> None:
+        max_bytes = max(0, int(os.getenv("TG_POSTER_CACHE_MAX_BYTES", str(24 * 1024 * 1024)) or "0"))
+        max_entry = max(1, int(os.getenv("TG_POSTER_CACHE_MAX_ENTRY_BYTES", str(512 * 1024)) or "524288"))
+        size = len(entry[0])
+        if max_bytes <= 0 or size > max_bytes or (max_bytes > 4096 and size > max_entry):
+            return
+        old = self._poster_cache.pop(file_id, None)
+        if old is not None:
+            self._poster_cache_bytes -= len(old[0])
+        while self._poster_cache and (self._poster_cache_bytes + size) > max_bytes:
+            _, evicted = self._poster_cache.popitem(last=False)
+            self._poster_cache_bytes -= len(evicted[0])
+        self._poster_cache[file_id] = entry
+        self._poster_cache_bytes += size
 
     async def get_pyrogram_client(self):
         """
@@ -687,9 +729,13 @@ class TelegramClient:
         return None
 
     async def download_file_bytes(self, file_id: str) -> Optional[Tuple[bytes, str]]:
-        """Telegram file_id bo'yicha fayl baytlarini (asosiy va LEGACY_BOT_TOKEN fallback bilan) yuklaydi."""
+        """Telegram file_id bo'yicha fayl baytlarini LRU kesh, semaphore va fallback bilan yuklaydi."""
         if not file_id:
             return None
+        cached = self._get_poster_cache(file_id)
+        if cached is not None:
+            return cached
+
         tokens: list[str] = []
         for raw_tok in (self.bot_token, os.getenv("LEGACY_BOT_TOKEN", "")):
             tok = (raw_tok or "").strip()
@@ -699,11 +745,16 @@ class TelegramClient:
             return None
 
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                for tok in tokens:
-                    res = await self._download_bytes_with_token(client, tok, file_id)
-                    if res is not None:
-                        return res
+            async with self._get_poster_semaphore():
+                cached_after_wait = self._get_poster_cache(file_id)
+                if cached_after_wait is not None:
+                    return cached_after_wait
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    for tok in tokens:
+                        res = await self._download_bytes_with_token(client, tok, file_id)
+                        if res is not None:
+                            self._put_poster_cache(file_id, res)
+                            return res
         except Exception as e:
             logger.warning(f"download_file_bytes error for {file_id}: {e}")
         return None

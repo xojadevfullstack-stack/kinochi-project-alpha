@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import gc
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Tuple
+from typing import Optional, Tuple
 
 from app.core.cache import get_cache, set_cache
 
@@ -21,6 +23,9 @@ DEFAULT_DAILY_BUDGETS: dict[str, int] = {
 
 _MEM_USAGE: dict[str, int] = {}
 _RENDER_LOCKS: dict[int, asyncio.Lock] = {}
+_PROC_MEMINFO_PATH = "/proc/meminfo"
+_CGROUP_V2_MAX_PATH = "/sys/fs/cgroup/memory.max"
+_CGROUP_V2_CUR_PATH = "/sys/fs/cgroup/memory.current"
 
 
 def _today_tashkent() -> str:
@@ -73,6 +78,54 @@ def get_render_media_lock() -> asyncio.Lock:
         lock = asyncio.Lock()
         _RENDER_LOCKS[loop_id] = lock
     return lock
+
+
+def trim_process_memory() -> None:
+    """Release Python cyclic garbage and ask glibc to return freed pages to the OS."""
+    gc.collect()
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        libc.malloc_trim(0)
+    except Exception:
+        pass
+
+
+def get_available_memory_mb() -> Optional[float]:
+    """Return available container/host RAM in MB (min of /proc/meminfo and cgroup v2 limit)."""
+    readings: list[float] = []
+    try:
+        with open(_PROC_MEMINFO_PATH, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        readings.append(int(parts[1]) / 1024.0)
+                    break
+    except Exception:
+        pass
+    try:
+        with open(_CGROUP_V2_MAX_PATH, encoding="utf-8") as fm, open(_CGROUP_V2_CUR_PATH, encoding="utf-8") as fc:
+            raw_max = fm.read().strip()
+            raw_cur = fc.read().strip()
+            if raw_max.isdigit() and raw_cur.isdigit():
+                readings.append(max(0.0, (int(raw_max) - int(raw_cur)) / (1024.0 * 1024.0)))
+    except Exception:
+        pass
+    return min(readings) if readings else None
+
+
+def ensure_render_memory_headroom(min_free_mb: Optional[float] = None) -> Tuple[bool, Optional[float]]:
+    """Trim RAM and verify free container headroom before heavy FFmpeg/Vision work."""
+    target = float(min_free_mb) if min_free_mb is not None else float(os.getenv("RENDER_MIN_FREE_RAM_MB", "110") or "110")
+    avail = get_available_memory_mb()
+    if avail is None:
+        return True, None
+    if avail >= target:
+        return True, avail
+    trim_process_memory()
+    avail_after = get_available_memory_mb()
+    effective = avail if avail_after is None else avail_after
+    return effective >= target, effective
 
 
 def reset_budget_memory() -> None:

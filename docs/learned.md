@@ -413,3 +413,7 @@
 ## Telegram Bot-Scoped `file_id` Migration & Transient `getFile` Retry (`telegram_client.py`)
 - Concept: **Cross-Bot Storage Re-Upload + Stale `file_path` Cache Refresh** — Telegram `file_id` faqat uni yuklagan bot tokeniga bog'langan (`LEGACY_BOT_TOKEN` o'chirilsa eski `file_id` lar `404` beradi); shuning uchun videoni/rasmni yangi `BOT_TOKEN` orqali `STORAGE_CHANNEL_ID` ga qayta yuklab `file_id` larni ko'chirish abadiy yechim beradi, `download_file_bytes` da transient `429`/`5xx` va eskirgan `file_path` keshini avtomatik yangilab qayta urinish esa parallel yuklashdagi tasodifiy `404` ni to'sadi.
 - Analogy: Eski kalitga bog'langan pochta qutisidagi barcha suratlarni yangi kalitli qutiga ko'chirib qo'yish va kalit eskirsa avtomatik yangisini olib qayta ochishga o'xshaydi.
+
+## Cgroup Memory Watermark & Byte-Capped LRU Proxy Guard (`quota_budget.py` + `telegram_client.py`)
+- Concept: **Container-Aware Memory Admission (`cgroup v2 + /proc/meminfo`) + Byte-Capped LRU & Concurrency Semaphore** — 512 MB konteynerda og'ir FFmpeg/VisionGate boshlashdan oldin `min_free_mb=110` bo'lmasa `malloc_trim` bilan tozalab, yetmasa vazifani OOM crashsiz keyingi tickga surish (`graceful shedding`) hamda poster proksisida `6` ta parallel yuklash chegarasi va `24 MB` LRU kesh saqlash CPU/RAM/API portlashini to'xtatadi.
+- Analogy: Yuk mashinasiga yangi tovar ortishdan oldin kuzovda kamida 110 kg bo'sh joy borligini tortib ko'rib, joy yetmasa mashina o'qi sinishidan saqlash uchun keyingi reysga qoldirishga o'xshaydi.

@@ -332,6 +332,13 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
         await qm.update_status_async(item.id, "queued", error_message="Forward-only guard rejected non-forward source")
         return {"processed": 0, "skipped": "unsupported_source"}
 
+    from app.core.quota_budget import ensure_render_memory_headroom, get_render_media_lock, trim_process_memory
+
+    mem_ok, free_mb = ensure_render_memory_headroom()
+    if not mem_ok:
+        await qm.update_status_async(item.id, "queued", error_message=f"Deferred due to low container RAM ({free_mb:.1f} MB free)")
+        return {"processed": 0, "skipped": "low_memory", "free_mb": free_mb}
+
     tg_client = _build_telethon_client()
     try:
         await tg_client.connect()
@@ -342,7 +349,8 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
         dup_checker = DuplicateChecker()
         await dup_checker.refresh_cache()
         pipeline = TelethonModeratorPipeline(client=tg_client, duplicate_checker=dup_checker, copy_only=True)
-        ok = await pipeline.run_item(item)
+        async with get_render_media_lock():
+            ok = await pipeline.run_item(item)
         if not ok:
             return await _handle_unpublished_outcome(qm, item)
         return {"processed": 1, "published": 1, "source": getattr(item, "source", None), "item_id": str(getattr(item, "id", ""))}
@@ -361,6 +369,7 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
             await tg_client.disconnect()
         except Exception as disc_err:
             logger.debug("Catalog Telethon disconnect error: %s", disc_err)
+        trim_process_memory()
 
 
 async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
