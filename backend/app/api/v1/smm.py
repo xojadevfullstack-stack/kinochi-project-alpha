@@ -461,6 +461,62 @@ async def bot_reject_smm_job(
 _RESTORE_LOCKS: dict[str, asyncio.Lock] = {}
 
 
+async def _restore_clip_via_bot_api(dest_path: str, storage_chat_id: int | str, storage_msg_id: int) -> bool:
+    """Restore <=20MB rendered clip via BOT_TOKEN forwardMessage + getFile without needing a Telethon session."""
+    bot_token = (getattr(settings, "BOT_TOKEN", "") or os.getenv("BOT_TOKEN", "")).strip()
+    if not bot_token or not storage_chat_id or not storage_msg_id:
+        return False
+    import httpx
+
+    api_base = f"https://api.telegram.org/bot{bot_token}"
+    tmp_path = f"{dest_path}.tmp.{uuid.uuid4().hex}"
+    forwarded_msg_id: int | None = None
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    try:
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            fwd = await client.post(
+                f"{api_base}/forwardMessage",
+                json={"chat_id": storage_chat_id, "from_chat_id": storage_chat_id, "message_id": int(storage_msg_id), "disable_notification": True},
+            )
+            fwd_json = fwd.json() if fwd.status_code == 200 else {}
+            if not fwd_json.get("ok"):
+                return False
+            res = fwd_json.get("result") or {}
+            forwarded_msg_id = res.get("message_id")
+            media_obj = res.get("video") or res.get("document") or res.get("animation") or {}
+            file_id = (media_obj.get("file_id") or "").strip()
+            if not file_id:
+                return False
+            gf = await client.get(f"{api_base}/getFile", params={"file_id": file_id})
+            gf_json = gf.json() if gf.status_code == 200 else {}
+            file_path = ((gf_json.get("result") or {}).get("file_path") or "").strip()
+            if not gf_json.get("ok") or not file_path:
+                return False
+            dl = await client.get(f"https://api.telegram.org/file/bot{bot_token}/{file_path.lstrip('/')}")
+            if dl.status_code != 200 or not dl.content:
+                return False
+            with open(tmp_path, "wb") as fh:
+                fh.write(dl.content)
+            if os.path.getsize(tmp_path) > 0:
+                os.replace(tmp_path, dest_path)
+            return os.path.exists(dest_path) and os.path.getsize(dest_path) > 0
+    except Exception as exc:
+        logger.warning("SMM clip Bot API restore #%s failed: %s", storage_msg_id, exc)
+        return False
+    finally:
+        if forwarded_msg_id:
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as c_del:
+                    await c_del.post(f"{api_base}/deleteMessage", json={"chat_id": storage_chat_id, "message_id": int(forwarded_msg_id)})
+            except Exception:
+                pass
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
 async def _restore_clip_from_telegram(dest_path: str, storage_msg_id: int) -> bool:
     """Lazily restore rendered clip from Telegram Storage Channel with per-file lock against concurrent races."""
     if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
@@ -469,7 +525,7 @@ async def _restore_clip_from_telegram(dest_path: str, storage_msg_id: int) -> bo
     api_id = settings.TELEGRAM_API_ID
     api_hash = (settings.TELEGRAM_API_HASH or "").strip()
     raw_chat = str(settings.STORAGE_CHANNEL_ID or "").strip()
-    if not sess or not api_id or not api_hash or not raw_chat or not storage_msg_id:
+    if not raw_chat or not storage_msg_id:
         return False
     storage_chat_id: int | str = int(raw_chat) if raw_chat.lstrip("-").isdigit() else raw_chat
     abs_dest = os.path.abspath(dest_path)
@@ -477,33 +533,34 @@ async def _restore_clip_from_telegram(dest_path: str, storage_msg_id: int) -> bo
     async with lock:
         if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
             return True
-        tmp_path = f"{dest_path}.tmp.{uuid.uuid4().hex}"
-        try:
-            from telethon import TelegramClient
-            from telethon.sessions import StringSession
-
-            os.makedirs(os.path.dirname(abs_dest), exist_ok=True)
-            client = TelegramClient(StringSession(sess), int(api_id), api_hash)
-            await client.connect()
+        if sess and api_id and api_hash:
+            tmp_path = f"{dest_path}.tmp.{uuid.uuid4().hex}"
             try:
-                msg = await client.get_messages(storage_chat_id, ids=int(storage_msg_id))
-                if not msg or not getattr(msg, "media", None):
-                    return False
-                await client.download_media(msg, file=tmp_path)
-                if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
-                    os.replace(tmp_path, dest_path)
-                return os.path.exists(dest_path) and os.path.getsize(dest_path) > 0
-            finally:
-                await client.disconnect()
-        except Exception as exc:
-            logger.warning("SMM clip restore from Telegram #%s failed: %s", storage_msg_id, exc)
-            return False
-        finally:
-            if os.path.exists(tmp_path):
+                from telethon import TelegramClient
+                from telethon.sessions import StringSession
+
+                os.makedirs(os.path.dirname(abs_dest), exist_ok=True)
+                client = TelegramClient(StringSession(sess), int(api_id), api_hash)
+                await client.connect()
                 try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
+                    msg = await client.get_messages(storage_chat_id, ids=int(storage_msg_id))
+                    if msg and getattr(msg, "media", None):
+                        await client.download_media(msg, file=tmp_path)
+                        if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
+                            os.replace(tmp_path, dest_path)
+                        if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
+                            return True
+                finally:
+                    await client.disconnect()
+            except Exception as exc:
+                logger.warning("SMM clip restore from Telegram #%s failed: %s", storage_msg_id, exc)
+            finally:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+        return await _restore_clip_via_bot_api(dest_path, storage_chat_id, int(storage_msg_id))
 
 
 @router.api_route("/jobs/{job_id}/video", methods=["GET", "HEAD"])
