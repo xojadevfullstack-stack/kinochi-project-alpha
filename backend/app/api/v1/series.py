@@ -138,7 +138,7 @@ async def list_series(
     search: str | None = Query(None, description="Qidiruv"),
     year: int | None = Query(None, description="Yil"),
     genre: str | None = Query(None, description="Janr"),
-    sort: str | None = Query(None, description="Saralash: rating, latest, az, popular"),
+    sort: str | None = Query(None, description="Saralash: year (default), rating, latest, az, popular"),
     service: SeriesService = Depends(get_series_service)
 ):
     """List series (Public: published)."""

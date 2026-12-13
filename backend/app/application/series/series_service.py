@@ -23,23 +23,10 @@ class SeriesService:
     # --- Series ---
     async def get_all_series(self, skip: int = 0, limit: int = 100, category_id: int | None = None, page_id: int | None = None, exclude_paged: bool = False, publish_status: str | None = None, sort: str | None = None, **kwargs) -> Tuple[List[Series], int]:
         kwargs_clean = {k: v for k, v in kwargs.items() if v is not None}
-        fetch_skip = 0 if sort else skip
-        fetch_limit = max(100, skip + limit) if sort else limit
         if publish_status is not None:
-            series_models, total = await self.repository.get_all_series(fetch_skip, fetch_limit, category_id, page_id, exclude_paged, publish_status=publish_status, sort=sort, **kwargs_clean)
+            series_models, total = await self.repository.get_all_series(skip, limit, category_id, page_id, exclude_paged, publish_status=publish_status, sort=sort, **kwargs_clean)
         else:
-            series_models, total = await self.repository.get_all_series(fetch_skip, fetch_limit, category_id, page_id, exclude_paged, sort=sort, **kwargs_clean)
-
-        if sort:
-            if sort == "rating":
-                series_models.sort(key=lambda s: (s.imdb_rating if s.imdb_rating is not None else -1.0, s.id or 0), reverse=True)
-            elif sort == "latest":
-                series_models.sort(key=lambda s: (s.release_year if s.release_year is not None else -1, s.id or 0), reverse=True)
-            elif sort in ("popular", "views"):
-                series_models.sort(key=lambda s: (s.view_count if s.view_count is not None else 0, s.id or 0), reverse=True)
-            elif sort == "az":
-                series_models.sort(key=lambda s: (s.title or "").lower())
-            series_models = series_models[skip : skip + limit]
+            series_models, total = await self.repository.get_all_series(skip, limit, category_id, page_id, exclude_paged, sort=sort, **kwargs_clean)
 
         return [Series.model_validate(s) for s in series_models], total
 

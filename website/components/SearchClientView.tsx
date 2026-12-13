@@ -48,7 +48,7 @@ export default function SearchClientView({
   const [mediaType, setMediaType] = useState<"all" | "movie" | "series">(
     initialType === "series" ? "series" : initialType === "movie" ? "movie" : "all"
   );
-  const [sortOrder, setSortOrder] = useState<"default" | "rating" | "latest">("default");
+  const [sortOrder, setSortOrder] = useState<"default" | "year" | "rating" | "latest">("default");
 
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -391,9 +391,10 @@ export default function SearchClientView({
                   aria-label="Qidiruv natijalarini saralash"
                   className="bg-white dark:bg-[#13151b] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white text-xs rounded-xl px-3 py-1.5 focus:border-primary focus:ring-1 focus:ring-primary outline-none cursor-pointer"
                 >
-                  <option value="default">Moslik bo'yicha</option>
+                  <option value="default">Moslik bo'yicha</option>
+                  <option value="year">Yili (yangisidan eskisga)</option>
                   <option value="rating">Reyting bo'yicha</option>
-                  <option value="latest">Eng yangilari</option>
+                  <option value="latest">Oxirgi yuklanganlar</option>
                 </select>
               </div>
             </div>
@@ -410,6 +411,11 @@ export default function SearchClientView({
                   if (sortOrder === "rating") {
                     return Number(b.imdb_rating || b.tmdb_rating || 0) - Number(a.imdb_rating || a.tmdb_rating || 0);
                   }
+                  if (sortOrder === "year") {
+                    const yDiff = Number(b.release_year || 0) - Number(a.release_year || 0);
+                    if (yDiff !== 0) return yDiff;
+                    return Number(b.id || 0) - Number(a.id || 0);
+                  }
                   if (sortOrder === "latest") {
                     const tA = new Date(a.updated_at || a.created_at || 0).getTime();
                     const tB = new Date(b.updated_at || b.created_at || 0).getTime();

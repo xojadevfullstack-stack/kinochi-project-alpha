@@ -9,6 +9,7 @@ import MovieCard from "@/components/catalog/MovieCard";
 import { isAdultContent } from "@/lib/adult";
 import OnboardingSpotlight from "@/components/OnboardingSpotlight";
 import HeroCarousel from "@/components/home/HeroCarousel";
+import { sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -174,13 +175,11 @@ export default async function Home() {
           }))
         ];
 
-        combined.sort(
-          (a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()
-        );
+        const sortedCombined = sortCombinedCatalogItems(combined);
 
         return {
           ...page,
-          items: combined.slice(0, 15)
+          items: sortedCombined.slice(0, 15)
         };
       })
     );
@@ -208,19 +207,12 @@ export default async function Home() {
     }
   }
 
-  allRecentItems.sort((a, b) => {
-    const timeA = new Date(a.updated_at || a.created_at || 0).getTime();
-    const timeB = new Date(b.updated_at || b.created_at || 0).getTime();
-    if (timeB !== timeA) {
-      return timeB - timeA;
-    }
-    return (b.id || 0) - (a.id || 0);
-  });
+  const sortedRecentItems = sortCombinedCatalogItems(allRecentItems);
 
-  const heroSlides = allRecentItems.slice(0, 6);
+  const heroSlides = sortedRecentItems.slice(0, 6);
 
   // Yagona birlashtirilgan "Eng so'nggi premyeralar va yangiliklar" ro'yxati (Hero ostidagi ixcham slayder)
-  const unifiedRecentItems = allRecentItems.slice(1, 25);
+  const unifiedRecentItems = sortedRecentItems.slice(1, 25);
 
   return (
     <>
@@ -228,7 +220,7 @@ export default async function Home() {
       <HeroCarousel items={heroSlides} botUsername={botUsername} />
 
       {/* 1.5 TOP 10 EDITORIAL PODIUM */}
-      <Top10PodiumSection items={allRecentItems} />
+      <Top10PodiumSection items={sortedRecentItems} />
 
       {/* ========================================================
           2. YAGONA BIRLASHTIRILGAN PREMYERALAR VA YANGILIKLAR SLIDERI

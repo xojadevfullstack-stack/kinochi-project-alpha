@@ -264,3 +264,19 @@ def build_media_breakdown(counts: dict[str, int]) -> list[dict[str, Any]]:
             "target_pct": round(target_share * 100.0, 1),
         })
     return rows
+
+
+def build_catalog_order_by(model: Any, sort: str | None = None) -> tuple[Any, ...]:
+    """Return SQLAlchemy ORDER BY clauses defaulting to newest release_year first."""
+    sort_key = (sort or "").strip().lower()
+    updated_col = func.coalesce(model.updated_at, model.created_at) if hasattr(model, "updated_at") else model.created_at
+    year_expr = func.coalesce(func.nullif(model.release_year, 0), 0)
+    if sort_key == "rating":
+        return (model.imdb_rating.desc().nullslast(), year_expr.desc(), model.id.desc())
+    if sort_key == "latest":
+        return (updated_col.desc().nullslast(), model.id.desc())
+    if sort_key in ("popular", "views"):
+        return (model.view_count.desc().nullslast(), model.id.desc())
+    if sort_key == "az":
+        return (model.title.asc(), model.id.asc())
+    return (year_expr.desc(), updated_col.desc().nullslast(), model.id.desc())

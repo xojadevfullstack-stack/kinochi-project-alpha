@@ -17,6 +17,7 @@ from app.infrastructure.db.models.category import CategoryModel
 from app.infrastructure.db.models.translation import MovieTranslationModel
 from app.infrastructure.db.query_filters import (
     anime_condition,
+    build_catalog_order_by,
     build_genre_conditions,
     build_multilingual_title_conditions,
     exclude_adult_media,
@@ -336,16 +337,7 @@ class MovieRepositoryImpl(IMovieRepository):
         count_query = select(func.count()).select_from(query.subquery())
         total = await self.session.scalar(count_query)
         
-        if sort == "rating":
-            order_clause = [MovieModel.imdb_rating.desc().nullslast(), MovieModel.id.desc()]
-        elif sort == "latest":
-            order_clause = [MovieModel.created_at.desc().nullslast(), MovieModel.id.desc()]
-        elif sort in ("popular", "views"):
-            order_clause = [MovieModel.view_count.desc().nullslast(), MovieModel.id.desc()]
-        elif sort == "az":
-            order_clause = [MovieModel.title.asc(), MovieModel.id.asc()]
-        else:
-            order_clause = [MovieModel.id.desc()]
+        order_clause = build_catalog_order_by(MovieModel, sort)
 
         result = await self.session.execute(query.order_by(*order_clause).offset(skip).limit(limit))
         models = result.scalars().all()

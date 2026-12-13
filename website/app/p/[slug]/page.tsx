@@ -7,6 +7,7 @@ import { CatalogItem } from "@/lib/api/catalog";
 import BackButton from "@/components/BackButton";
 import { BreadcrumbTitle } from "@/components/BreadcrumbContext";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
+import { sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
 
 type Category = {
   id: number;
@@ -82,31 +83,7 @@ export default async function DynamicPage({
       const movies: CatalogItem[] = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
       const seriesList: CatalogItem[] = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
       const unsorted = [...movies, ...seriesList];
-      if (searchParams.sort === "rating" || searchParams.sort === "imdb") {
-        combinedItems = unsorted.sort((a, b) => {
-          const rA = Number(a.imdb_rating ?? 0);
-          const rB = Number(b.imdb_rating ?? 0);
-          if (rB !== rA) return rB - rA;
-          const yA = Number(a.release_year ?? 0);
-          const yB = Number(b.release_year ?? 0);
-          if (yB !== yA) return yB - yA;
-          return Number(b.id || 0) - Number(a.id || 0);
-        });
-      } else if (searchParams.sort === "latest") {
-        combinedItems = unsorted.sort((a, b) => {
-          const tA = new Date(a.updated_at || a.created_at || 0).getTime();
-          const tB = new Date(b.updated_at || b.created_at || 0).getTime();
-          if (tB !== tA) return tB - tA;
-          return Number(b.id || 0) - Number(a.id || 0);
-        });
-      } else {
-        combinedItems = unsorted.sort((a, b) => {
-          const tA = new Date(a.updated_at || a.created_at || 0).getTime();
-          const tB = new Date(b.updated_at || b.created_at || 0).getTime();
-          if (tB !== tA) return tB - tA;
-          return Number(b.id || 0) - Number(a.id || 0);
-        });
-      }
+      combinedItems = sortCombinedCatalogItems(unsorted, searchParams.sort);
       total = (moviesData?.total || 0) + (seriesData?.total || 0);
       categories = categoriesData || [];
     }

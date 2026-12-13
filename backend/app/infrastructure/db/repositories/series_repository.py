@@ -9,6 +9,7 @@ from app.infrastructure.db.models.category import CategoryModel
 from app.infrastructure.db.models.translation import EpisodeTranslationModel
 from app.infrastructure.db.query_filters import (
     anime_condition,
+    build_catalog_order_by,
     build_genre_conditions,
     build_multilingual_title_conditions,
     exclude_adult_media,
@@ -121,16 +122,7 @@ class SeriesRepository:
         total = await self.session.scalar(total_stmt)
         
         effective_sort = sort or kwargs.get("sort")
-        if effective_sort == "rating":
-            stmt = stmt.order_by(SeriesModel.imdb_rating.desc().nullslast(), SeriesModel.id.desc())
-        elif effective_sort == "latest":
-            stmt = stmt.order_by(func.coalesce(SeriesModel.updated_at, SeriesModel.created_at).desc(), SeriesModel.id.desc())
-        elif effective_sort in ("popular", "views"):
-            stmt = stmt.order_by(SeriesModel.view_count.desc().nullslast(), SeriesModel.id.desc())
-        elif effective_sort == "az":
-            stmt = stmt.order_by(SeriesModel.title.asc(), SeriesModel.id.asc())
-        else:
-            stmt = stmt.order_by(func.coalesce(SeriesModel.updated_at, SeriesModel.created_at).desc(), SeriesModel.id.desc())
+        stmt = stmt.order_by(*build_catalog_order_by(SeriesModel, effective_sort))
 
         stmt = stmt.offset(skip).limit(limit)
         result = await self.session.execute(stmt)

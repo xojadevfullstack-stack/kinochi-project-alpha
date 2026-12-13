@@ -173,7 +173,9 @@ async def get_page_content(
     )
     if publish_status is not None:
         movie_stmt = movie_stmt.where(MovieModel.publish_status == publish_status)
-    movie_stmt = movie_stmt.order_by(MovieModel.id.desc())
+    from app.infrastructure.db.query_filters import build_catalog_order_by
+
+    movie_stmt = movie_stmt.order_by(*build_catalog_order_by(MovieModel, None))
     movies_res = await session.execute(movie_stmt)
     movies = movies_res.scalars().all()
 
@@ -185,7 +187,7 @@ async def get_page_content(
     )
     if publish_status is not None:
         series_stmt = series_stmt.where(SeriesModel.publish_status == publish_status)
-    series_stmt = series_stmt.order_by(SeriesModel.id.desc())
+    series_stmt = series_stmt.order_by(*build_catalog_order_by(SeriesModel, None))
     series_res = await session.execute(series_stmt)
     series_list = series_res.scalars().all()
 

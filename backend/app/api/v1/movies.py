@@ -316,7 +316,7 @@ async def list_movies(
     genre: str | None = None,
     year: int | None = None,
     search: str | None = None,
-    sort: str | None = Query(None, description="Sort order: rating, latest, popular, az"),
+    sort: str | None = Query(None, description="Sort order: year (default), rating, latest, popular, az"),
     page_id: int | None = None,
     exclude_paged: bool = False,
     exclude_anime: bool = False,

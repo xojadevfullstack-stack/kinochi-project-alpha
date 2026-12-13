@@ -62,13 +62,22 @@ async def test_filter_series_sort_by_rating_and_latest(engine, db_session: Async
                 f"Expected rating sort [s3({s3.id}), s2({s2.id}), s1({s1.id})], got {rating_ids}"
             )
 
-            # 2. Assert Sort by Latest Year DESC
+            # 2. Assert Sort by Year DESC (release_year DESC)
+            resp_year = await client.get("/api/v1/series?sort=year")
+            assert resp_year.status_code == 200, resp_year.text
+            items_year = resp_year.json()["items"]
+            year_ids = [s["id"] for s in items_year if s["id"] in target_ids]
+            assert year_ids == [s1.id, s2.id, s3.id], (
+                f"Expected year sort [s1({s1.id}), s2({s2.id}), s3({s3.id})], got {year_ids}"
+            )
+
+            # 3. Assert Sort by Latest (newest additions / updated_at DESC, id DESC)
             resp_latest = await client.get("/api/v1/series?sort=latest")
             assert resp_latest.status_code == 200, resp_latest.text
             items_latest = resp_latest.json()["items"]
             latest_ids = [s["id"] for s in items_latest if s["id"] in target_ids]
-            assert latest_ids == [s1.id, s2.id, s3.id], (
-                f"Expected latest sort [s1({s1.id}), s2({s2.id}), s3({s3.id})], got {latest_ids}"
+            assert latest_ids == [s3.id, s2.id, s1.id], (
+                f"Expected latest sort [s3({s3.id}), s2({s2.id}), s1({s1.id})], got {latest_ids}"
             )
     finally:
         fastapi_app.dependency_overrides.pop(get_db_session, None)

@@ -105,3 +105,16 @@ test("filterTop10Items isolates movie, series, anime, dorama, and cartoon tabs",
   assert.deepEqual(filterTop10Items(sample, "dorama").map((x) => x.id), [5]);
   assert.deepEqual(filterTop10Items(sample, "cartoon").map((x) => x.id), [6]);
 });
+
+test("sortCombinedCatalogItems defaults to release_year descending while preserving latest", () => {
+  const sample = [
+    { id: 1, release_year: 2017, created_at: "2026-12-14T00:00:00Z" },
+    { id: 2, release_year: 2025, created_at: "2026-12-10T00:00:00Z" },
+    { id: 3, release_year: null, created_at: "2026-12-15T00:00:00Z" },
+    { id: 4, release_year: 2025, created_at: "2026-12-12T00:00:00Z" },
+  ];
+
+  assert.deepEqual(sortCombinedCatalogItems(sample).map((x) => x.id), [4, 2, 1, 3]);
+  assert.deepEqual(sortCombinedCatalogItems(sample, "year").map((x) => x.id), [4, 2, 1, 3]);
+  assert.deepEqual(sortCombinedCatalogItems(sample, "latest").map((x) => x.id), [3, 1, 4, 2]);
+});

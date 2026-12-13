@@ -166,7 +166,8 @@ function FilterDropdown({
 }
 
 const SORT_OPTIONS: DropdownOption[] = [
-  { id: "latest", name: "Eng yangilari" },
+  { id: "year", name: "Yili (yangisidan eskisga)" },
+  { id: "latest", name: "Oxirgi yuklanganlar" },
   { id: "rating", name: "Reyting bo'yicha" },
 ];
 

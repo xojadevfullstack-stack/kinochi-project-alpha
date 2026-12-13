@@ -186,7 +186,18 @@ export function sortCombinedCatalogItems(items, sort) {
       return Number(b?.id || 0) - Number(a?.id || 0);
     });
   }
+  if (sort === "latest") {
+    return list.sort((a, b) => {
+      const tA = new Date(a?.updated_at || a?.created_at || 0).getTime();
+      const tB = new Date(b?.updated_at || b?.created_at || 0).getTime();
+      if (tB !== tA) return tB - tA;
+      return Number(b?.id || 0) - Number(a?.id || 0);
+    });
+  }
   return list.sort((a, b) => {
+    const yA = Number(a?.release_year || 0);
+    const yB = Number(b?.release_year || 0);
+    if (yB !== yA) return yB - yA;
     const tA = new Date(a?.updated_at || a?.created_at || 0).getTime();
     const tB = new Date(b?.updated_at || b?.created_at || 0).getTime();
     if (tB !== tA) return tB - tA;
