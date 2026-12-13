@@ -417,3 +417,7 @@
 ## Cgroup Memory Watermark & Byte-Capped LRU Proxy Guard (`quota_budget.py` + `telegram_client.py`)
 - Concept: **Container-Aware Memory Admission (`cgroup v2 + /proc/meminfo`) + Byte-Capped LRU & Concurrency Semaphore** — 512 MB konteynerda og'ir FFmpeg/VisionGate boshlashdan oldin `min_free_mb=110` bo'lmasa `malloc_trim` bilan tozalab, yetmasa vazifani OOM crashsiz keyingi tickga surish (`graceful shedding`) hamda poster proksisida `6` ta parallel yuklash chegarasi va `24 MB` LRU kesh saqlash CPU/RAM/API portlashini to'xtatadi.
 - Analogy: Yuk mashinasiga yangi tovar ortishdan oldin kuzovda kamida 110 kg bo'sh joy borligini tortib ko'rib, joy yetmasa mashina o'qi sinishidan saqlash uchun keyingi reysga qoldirishga o'xshaydi.
+
+## Bot-First Year Cascade & Deep Rolling Page Cursor (`catalog_worker.py`)
+- Concept: **Bot-First Year Cascade (`2026->2023`) + Rolling Page Cursor (`1..25`) + Per-Source Failure Soft-Cooldown (`900s`)** — Mismatched site IDs (`uzmovi.net`) fail silently in `@UzmovieTV_Bot`; querying bots directly by year (`inline_query`) with `DuplicateChecker.refresh_cache()` and genre classification (`_detect_inline_media_type`), rolling past exhausted `1..5` site pages on `asilmedia`, and cooling down any source after `4` consecutive misses prevents starvation and idle failure loops.
+- Analogy: Qulfi mos kelmaydigan eski ombor eshigini qayta-qayta taqillatish o'rniga bevosita katalog sotuvchisidan "2026-yilgi yangiliklar bormi?" deb so'rab, boshqa omborning esa birinchi 5 ta emas, 6–25-javonlarini ham ochib ko'rishga o'xshaydi.

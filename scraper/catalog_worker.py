@@ -29,6 +29,12 @@ DEFAULT_CATALOG_TARGET_SHARES: dict[str, float] = {
 DEFAULT_CATALOG_INTERVAL_SEC = 300
 TASHKENT_TZ = timezone(timedelta(hours=5))
 _SOURCE_COOLDOWN_UNTIL: dict[str, float] = {}
+_SOURCE_FAIL_STREAK: dict[str, int] = {}
+_SCAN_PAGE_CURSOR: int = 1
+_INLINE_YEAR_INDEX: int = 0
+INLINE_CASCADE_YEARS: tuple[int, ...] = (2026, 2025, 2024, 2023)
+SOFT_FAIL_STREAK_LIMIT = 4
+SOFT_COOLDOWN_SECONDS = 900
 _WORKER_STATE: dict[str, Any] = {
     "running": False,
     "started_at": None,
@@ -125,7 +131,7 @@ async def _count_published_by_media_type(session_factory: Any) -> dict[str, int]
         return {}
 
 
-async def _fetch_category_bundle(fetch_fn: Any, urls: tuple[str, ...]) -> list[Any]:
+async def _fetch_category_bundle(fetch_fn: Any, urls: tuple[str, ...], per_cat_limit: int = 15) -> list[Any]:
     """Fetch multiple category feeds concurrently and deduplicate string source_ids."""
     results = await asyncio.gather(*(fetch_fn(u) for u in urls), return_exceptions=True)
     merged: list[Any] = []
@@ -133,6 +139,7 @@ async def _fetch_category_bundle(fetch_fn: Any, urls: tuple[str, ...]) -> list[A
     for res in results:
         if isinstance(res, Exception) or not res:
             continue
+        cat_kept = 0
         for it in res:
             sid = getattr(it, "source_id", None)
             if isinstance(sid, str) and sid:
@@ -140,18 +147,31 @@ async def _fetch_category_bundle(fetch_fn: Any, urls: tuple[str, ...]) -> list[A
                     continue
                 seen_ids.add(sid)
             merged.append(it)
+            cat_kept += 1
+            if cat_kept >= per_cat_limit:
+                break
     return merged
 
 
 async def _refresh_forward_queues_if_empty(qm: QueueManager) -> int:
-    """Scan pages 1..5 of forward-only movie, series, dorama, multfilm and anime feeds."""
+    """Scan forward-only feeds using a rolling 1..25 page cursor (uzmovi site disabled by default)."""
+    global _SCAN_PAGE_CURSOR
     import aiohttp
     from scraper.anitoob_parser import parse_anitoob_page_async
     from scraper.site_parser import parse_asilmedia_page_async, parse_uzmovi_page_async
 
+    uz_site_enabled = _env_flag("UZMOVI_SITE_SCAN_ENABLED", False)
+    max_pages = max(5, int(os.getenv("CATALOG_SCAN_MAX_PAGES", "25") or "25"))
+    start_page = _SCAN_PAGE_CURSOR if 1 <= _SCAN_PAGE_CURSOR <= max_pages else 1
+    page_order = list(range(start_page, min(start_page + 8, max_pages + 1)))
+    if 1 not in page_order:
+        page_order.insert(0, 1)
+
     added_total = 0
+    last_scanned_page = start_page
     async with aiohttp.ClientSession() as session:
-        for page in range(1, 6):
+        for page in page_order:
+            last_scanned_page = page
             suf = "" if page == 1 else f"page/{page}/"
             uz_suf = "" if page == 1 else f"/page/{page}/"
             asil_urls = (
@@ -159,17 +179,19 @@ async def _refresh_forward_queues_if_empty(qm: QueueManager) -> int:
                 f"https://asilmedia.org/films/serial/{suf}",
                 f"https://asilmedia.org/films/multfilmlar_multiklar/{suf}",
             )
-            uz_urls = (
-                f"https://uzmovi.net/tarjima-kinolarri{uz_suf}",
-                f"https://uzmovi.net/serialar{uz_suf}",
-                f"https://uzmovi.net/drama{uz_suf}",
-                f"https://uzmovi.net/multfilmlari{uz_suf}",
-            )
-            sources_cfg = (
-                ("asilmedia", lambda: _fetch_category_bundle(lambda u: parse_asilmedia_page_async(session, u), asil_urls)),
-                ("uzmovi", lambda: _fetch_category_bundle(lambda u: parse_uzmovi_page_async(session, u), uz_urls)),
-                ("anitoob", lambda: parse_anitoob_page_async(session, page=page)),
-            )
+            sources_cfg: list[tuple[str, Any]] = [
+                ("asilmedia", lambda urls=asil_urls: _fetch_category_bundle(lambda u: parse_asilmedia_page_async(session, u), urls)),
+                ("anitoob", lambda p=page: parse_anitoob_page_async(session, page=p)),
+            ]
+            if uz_site_enabled:
+                uz_urls = (
+                    f"https://uzmovi.net/tarjima-kinolarri{uz_suf}",
+                    f"https://uzmovi.net/serialar{uz_suf}",
+                    f"https://uzmovi.net/drama{uz_suf}",
+                    f"https://uzmovi.net/multfilmlari{uz_suf}",
+                )
+                sources_cfg.append(("uzmovi", lambda urls=uz_urls: _fetch_category_bundle(lambda u: parse_uzmovi_page_async(session, u), urls)))
+
             for src, fetch_fn in sources_cfg:
                 try:
                     items = await fetch_fn()
@@ -177,9 +199,38 @@ async def _refresh_forward_queues_if_empty(qm: QueueManager) -> int:
                         added_total += int(await qm.add_items_batch_async(items[:45]))
                 except Exception as exc:
                     logger.warning("Render catalog page-%s parse failed (%s): %s", page, src, exc)
-            if added_total >= 5:
+            if added_total >= 12:
                 break
+    _SCAN_PAGE_CURSOR = (last_scanned_page % max_pages) + 1
     return added_total
+
+
+def record_source_outcome(source: str | None, published: int) -> None:
+    """Apply short per-source cooldown after consecutive non-flood failures; reset on publish."""
+    src = (source or "").strip().lower()
+    if not src:
+        return
+    if published > 0:
+        _SOURCE_FAIL_STREAK[src] = 0
+        return
+    streak = _SOURCE_FAIL_STREAK.get(src, 0) + 1
+    _SOURCE_FAIL_STREAK[src] = streak
+    if streak >= SOFT_FAIL_STREAK_LIMIT:
+        _SOURCE_COOLDOWN_UNTIL[src] = max(_SOURCE_COOLDOWN_UNTIL.get(src, 0.0), time.monotonic() + SOFT_COOLDOWN_SECONDS)
+        _SOURCE_FAIL_STREAK[src] = 0
+        logger.warning("Source %r reached %s consecutive failures; soft cooldown %ss.", src, streak, SOFT_COOLDOWN_SECONDS)
+
+
+def _detect_inline_media_type(title: str, description: str) -> str:
+    """Classify inline bot search result into movie, series, dorama, or multfilm."""
+    text = f"{title or ''} {description or ''}".lower()
+    if any(k in text for k in ("multfilm", "multik", "animats", "animation", "cartoon")):
+        return "multfilm"
+    if any(k in text for k in ("dorama", "korey", "xitoy", "k-drama")):
+        return "dorama"
+    if any(k in text for k in ("serial", "fasl", "mavsum", "qism", "season", "episode")):
+        return "series"
+    return "movie"
 
 
 async def _claim_forward_item(
@@ -211,7 +262,9 @@ async def _claim_forward_item(
 
     if not allow_generic_fallback:
         return None
-    fallback_srcs = ready if (media_order and media_order[0] == "anime") else [s for s in ready if s in NON_ANIME_SOURCES]
+    fallback_srcs = list(ready) if (not media_order or media_order[0] == "anime") else (
+        [s for s in ready if s in NON_ANIME_SOURCES] + [s for s in ready if s not in NON_ANIME_SOURCES]
+    )
     for src in fallback_srcs:
         item = await qm.claim_next_async(worker_id=worker_id, source=src)
         if item is not None:
@@ -351,9 +404,14 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
         pipeline = TelethonModeratorPipeline(client=tg_client, duplicate_checker=dup_checker, copy_only=True)
         async with get_render_media_lock():
             ok = await pipeline.run_item(item)
+        src_name = getattr(item, "source", None)
         if not ok:
-            return await _handle_unpublished_outcome(qm, item)
-        return {"processed": 1, "published": 1, "source": getattr(item, "source", None), "item_id": str(getattr(item, "id", ""))}
+            outcome = await _handle_unpublished_outcome(qm, item)
+            if not outcome.get("flood_wait"):
+                record_source_outcome(src_name, published=0)
+            return outcome
+        record_source_outcome(src_name, published=1)
+        return {"processed": 1, "published": 1, "source": src_name, "item_id": str(getattr(item, "id", ""))}
     except Exception as exc:
         logger.warning("Render catalog worker item failed (%s): %s", getattr(item, "id", "?"), exc)
         flood_res = await _handle_unpublished_outcome(qm, item, exc_text=str(exc))
@@ -372,13 +430,12 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
         trim_process_memory()
 
 
-async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
-    """Lightweight inline-query sync for @asilmediabot ('2026') and @UzmovieTV_Bot ('year:2026')."""
+async def _sync_inline_year_step(year: int | None = None, limit: int = 20) -> int:
+    """Bot-first inline year cascade (2026 -> 2025 -> 2024 -> 2023) with DuplicateChecker & type detection."""
+    global _INLINE_YEAR_INDEX
     session_str = _resolve_catalog_session_string()
     if not session_str:
         return 0
-    from telethon import TelegramClient
-    from telethon.sessions import StringSession
     from scraper.duplicate_checker import DuplicateChecker
     from scraper.queue_manager import QueueItem, QueueManager
     import hashlib
@@ -388,12 +445,19 @@ async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
     if not api_id or not api_hash:
         return 0
 
-    tg_client = TelegramClient(StringSession(session_str), api_id, api_hash)
+    if year is None:
+        target_year = INLINE_CASCADE_YEARS[_INLINE_YEAR_INDEX % len(INLINE_CASCADE_YEARS)]
+        _INLINE_YEAR_INDEX = (_INLINE_YEAR_INDEX + 1) % len(INLINE_CASCADE_YEARS)
+    else:
+        target_year = int(year)
+
+    tg_client = _build_telethon_client()
     await tg_client.connect()
     dup = DuplicateChecker()
+    await dup.refresh_cache()
     qm = QueueManager()
     queued = 0
-    bots = [("asilmediabot", "asilmedia", str(year)), ("UzmovieTV_Bot", "uzmovi", f"year:{year}")]
+    bots = [("asilmediabot", "asilmedia", str(target_year)), ("UzmovieTV_Bot", "uzmovi", f"year:{target_year}")]
     try:
         for bot, source_name, query in bots:
             try:
@@ -403,16 +467,23 @@ async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
                 continue
             for r in (results or [])[:limit]:
                 title = (getattr(r, "title", None) or "").strip()
-                if not title or dup.is_duplicate(title=title, year=year):
+                desc = (getattr(r, "description", None) or "").strip()
+                if not title or dup.is_duplicate(title=title, year=target_year):
                     continue
-                slug = hashlib.md5(f"{source_name}:{title}:{year}".encode("utf-8")).hexdigest()[:10]
+                mtype = _detect_inline_media_type(title, desc)
+                slug = hashlib.md5(f"{source_name}:{title}:{target_year}".encode("utf-8")).hexdigest()[:10]
+                m_code = re.search(r"kodi?\s*:\s*(\d+)", f"{title} {desc}", re.IGNORECASE)
+                item_id = f"{source_name}_{m_code.group(1)}" if m_code else f"{source_name}_inline_{target_year}_{slug}"
                 await qm.add_item_async(QueueItem(
-                    id=f"{source_name}_inline_{year}_{slug}",
+                    id=item_id,
+                    source_id=item_id,
                     title=title,
-                    year=year,
+                    year=target_year,
                     source=source_name,
-                    media_type="movie",
+                    media_type=mtype,
+                    url=f"tg_inline://{bot}/{item_id}",
                     status="pending",
+                    priority=max(5, target_year - 2010),
                 ))
                 queued += 1
     finally:
@@ -421,7 +492,7 @@ async def _sync_inline_year_step(year: int = 2026, limit: int = 20) -> int:
         except Exception:
             pass
     if queued:
-        logger.info("📥 Inline year sync (%s): %s ta yangi kino navbatga qo'shildi.", year, queued)
+        logger.info("📥 Bot inline cascade (%s): %s ta yangi media navbatga qo'shildi.", target_year, queued)
     return queued
 
 
@@ -447,11 +518,13 @@ async def supervised_run_catalog_worker() -> None:
     while True:
         sleep_for = interval
         try:
-            if tick_idx % 6 == 0:
+            if tick_idx % 3 == 0:
                 try:
+                    raw_yr = os.getenv("INLINE_SYNC_YEAR", "").strip()
+                    sync_yr = int(raw_yr) if raw_yr.isdigit() else None
                     await asyncio.wait_for(
-                        _sync_inline_year_step(year=int(os.getenv("INLINE_SYNC_YEAR", "2026")), limit=10),
-                        timeout=25.0,
+                        _sync_inline_year_step(year=sync_yr, limit=15),
+                        timeout=30.0,
                     )
                 except Exception as sync_err:
                     logger.warning("Inline year sync skipped: %s", sync_err)

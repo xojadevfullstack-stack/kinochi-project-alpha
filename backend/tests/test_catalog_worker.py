@@ -307,8 +307,10 @@ async def test_claim_forward_item_prioritizes_deficit_media_types_before_anime()
 
 
 @pytest.mark.asyncio
-async def test_refresh_forward_queues_if_empty_scans_series_dorama_and_multfilm_categories():
+async def test_refresh_forward_queues_if_empty_scans_series_dorama_and_multfilm_categories(monkeypatch):
     from scraper.catalog_worker import _refresh_forward_queues_if_empty
+
+    monkeypatch.setenv("UZMOVI_SITE_SCAN_ENABLED", "true")
 
     seen_uzmovi_urls = []
     seen_asil_urls = []

@@ -5903,9 +5903,10 @@ class TelethonModeratorPipeline:
     ) -> Optional[Message]:
         bot = "UzmovieTV_Bot"
 
-        # M3: Faqat aniq raqamli kod. Inline qidiruv taqiqlanadi!
+        # M3: Faqat aniq raqamli kod, yoki bot-inline navbat elementlari uchun to'g'ridan-to'g'ri inline qidiruv.
         clean_code = str(code or query or "").strip()
-        if not clean_code or not clean_code.isdigit():
+        is_bot_inline_item = bool(item and str(getattr(item, "url", "") or "").startswith("tg_inline://"))
+        if (not clean_code or not clean_code.isdigit()) and not is_bot_inline_item:
             logger.warning(f"[@{bot}] Uzmovi uchun aniq raqamli kod yo'q ('{clean_code}') -> needs_review ('no_exact_code')")
             if item:
                 item.status = "needs_review"
@@ -5922,12 +5923,15 @@ class TelethonModeratorPipeline:
                 QueueManager().update_status(item.id, "needs_review", error_message="uzmovi_code_unverified")
             return None
 
-        logger.info(f"[@{bot}] botiga aniq kod yuborilmoqda: '{clean_code}'...")
-        sent = await self.client.send_message(bot, clean_code)
-        def has_uzmovie_reply(msgs):
-            return any(m.file or m.buttons or "topilmadi" in (m.text or "").lower() for m in msgs)
-        recent = await poll_new_messages(self.client, bot, sent.id, timeout=6.0, condition=has_uzmovie_reply)
-        self._last_donor_reply = " / ".join((m.text or "")[:80] for m in recent) or "javob kelmadi"
+        recent: list[Any] = []
+        self._last_donor_reply = ""
+        if clean_code.isdigit():
+            logger.info(f"[@{bot}] botiga aniq kod yuborilmoqda: '{clean_code}'...")
+            sent = await self.client.send_message(bot, clean_code)
+            def has_uzmovie_reply(msgs):
+                return any(m.file or m.buttons or "topilmadi" in (m.text or "").lower() for m in msgs)
+            recent = await poll_new_messages(self.client, bot, sent.id, timeout=6.0, condition=has_uzmovie_reply)
+            self._last_donor_reply = " / ".join((m.text or "")[:80] for m in recent) or "javob kelmadi"
         for m in recent:
             if m.file:
                 logger.info(f"✅ [@{bot}] dan video muvaffaqiyatli qabul qilindi (Kod #{clean_code})!")
@@ -5969,10 +5973,15 @@ class TelethonModeratorPipeline:
                 q_words = {w for w in re.findall(r"[a-z0-9']+", item_title.lower()) if len(w) >= 2}
                 results = await self.client.inline_query(bot, item_title)
                 if not results:
-                    short_q = " ".join(w for w in re.split(r"\s+", re.sub(r"[`'ʻ’]", "", item_title)) if len(w) >= 3)[:32].strip()
+                    clean_words = [w for w in re.split(r"\s+", re.sub(r"[`'ʻ’.,:!?]", " ", item_title)) if len(w) >= 3]
+                    short_q = " ".join(clean_words)[:32].strip()
                     if short_q and short_q.lower() != item_title.lower():
                         results = await self.client.inline_query(bot, short_q)
-                    elif len(q_words) >= 2:
+                    if not results and len(clean_words) >= 2:
+                        two_words = " ".join(clean_words[:2])
+                        if two_words.lower() not in {item_title.lower(), short_q.lower()}:
+                            results = await self.client.inline_query(bot, two_words)
+                    if not results and q_words:
                         results = await self.client.inline_query(bot, max(q_words, key=len))
                 best_res = None
                 best_overlap = 0.0
