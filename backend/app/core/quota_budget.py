@@ -7,7 +7,7 @@ import ctypes
 import gc
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 from app.core.cache import get_cache, set_cache
 
@@ -22,7 +22,46 @@ DEFAULT_DAILY_BUDGETS: dict[str, int] = {
 }
 
 _MEM_USAGE: dict[str, int] = {}
-_RENDER_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+class _ReentrantAsyncLock:
+    """Task-reentrant wrapper around asyncio.Lock so nested Vision/FFmpeg guards never self-deadlock."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._owner: Optional[asyncio.Task[Any]] = None
+        self._depth: int = 0
+
+    def locked(self) -> bool:
+        return self._lock.locked()
+
+    async def acquire(self) -> bool:
+        task = asyncio.current_task()
+        if task is not None and self._owner is task and self._depth > 0:
+            self._depth += 1
+            return True
+        await self._lock.acquire()
+        self._owner = task
+        self._depth = 1
+        return True
+
+    def release(self) -> None:
+        if self._depth > 1:
+            self._depth -= 1
+            return
+        self._depth = 0
+        self._owner = None
+        self._lock.release()
+
+    async def __aenter__(self) -> "_ReentrantAsyncLock":
+        await self.acquire()
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.release()
+
+
+_RENDER_LOCKS: dict[int, _ReentrantAsyncLock] = {}
 _PROC_MEMINFO_PATH = "/proc/meminfo"
 _CGROUP_V2_MAX_PATH = "/sys/fs/cgroup/memory.max"
 _CGROUP_V2_CUR_PATH = "/sys/fs/cgroup/memory.current"
@@ -67,15 +106,15 @@ async def check_and_consume_budget(service: str, units: int = 1) -> Tuple[bool, 
     return True, max(0, limit - new_used)
 
 
-def get_render_media_lock() -> asyncio.Lock:
-    """Return a shared asyncio.Lock per event loop so FFmpeg and OpenCV never contend on 512MB RAM."""
+def get_render_media_lock() -> _ReentrantAsyncLock:
+    """Return a shared task-reentrant lock per event loop so FFmpeg and OpenCV never contend on 512MB RAM."""
     try:
         loop_id = id(asyncio.get_running_loop())
     except RuntimeError:
         loop_id = 0
     lock = _RENDER_LOCKS.get(loop_id)
     if lock is None:
-        lock = asyncio.Lock()
+        lock = _ReentrantAsyncLock()
         _RENDER_LOCKS[loop_id] = lock
     return lock
 

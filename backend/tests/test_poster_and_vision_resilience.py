@@ -104,3 +104,41 @@ async def test_run_item_timeout_releases_item_back_to_queued():
     call_args = mock_qm.update_status_async.call_args
     assert call_args.args[0] == "asilmedia_18147"
     assert call_args.args[1] == "queued"
+
+
+@pytest.mark.asyncio
+async def test_verify_autopilot_media_vision_does_not_deadlock_inside_render_media_lock():
+    from app.core.quota_budget import get_render_media_lock
+    from scraper.autopilot_vision_gate import verify_autopilot_media_vision
+
+    mock_client = MagicMock()
+    mock_verifier = MagicMock()
+    mock_verifier.extract_frames_from_message = AsyncMock(return_value=["frame_1"])
+    mock_verifier.verify_content = AsyncMock(
+        return_value={
+            "is_match": True,
+            "confidence": "HIGH",
+            "detected_title": "Leo",
+            "detected_season": None,
+            "detected_episode": None,
+            "reason": "Matched",
+        }
+    )
+    mock_msg = MagicMock()
+    mock_msg.media = MagicMock()
+
+    with patch("app.core.quota_budget.check_and_consume_budget", new=AsyncMock(return_value=(True, 100))):
+        async with get_render_media_lock():
+            ok, err = await asyncio.wait_for(
+                verify_autopilot_media_vision(
+                    client=mock_client,
+                    verifier=mock_verifier,
+                    storage_msg=mock_msg,
+                    title="Leo",
+                    kind="movie",
+                ),
+                timeout=1.0,
+            )
+    assert ok is True
+    assert err is None
+

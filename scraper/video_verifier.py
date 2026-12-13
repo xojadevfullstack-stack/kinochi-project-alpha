@@ -222,14 +222,15 @@ class VideoVerifier:
 
             # Check if moov is present at start. For non-MKV MP4 files without FastStart, stitch moov from end
             if not is_mkv and not has_moov and total_size and total_size > written_bytes:
-                end_fetch_bytes = min(total_size, 4 * 1024 * 1024)
-                end_offset = max(0, total_size - end_fetch_bytes)
+                end_fetch_bytes = min(total_size, 8 * 1024 * 1024)
+                end_offset = (max(0, total_size - end_fetch_bytes) // 524288) * 524288
 
                 async def _download_tail() -> bytearray:
                     buf = bytearray()
+                    tail_target = max(end_fetch_bytes, total_size - end_offset)
                     async for chunk in client.iter_download(message.media, offset=end_offset, request_size=1024 * 1024):
                         buf.extend(chunk)
-                        if len(buf) >= end_fetch_bytes:
+                        if len(buf) >= tail_target:
                             break
                     return buf
 

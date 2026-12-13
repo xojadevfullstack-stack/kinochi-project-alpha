@@ -39,4 +39,4 @@ alembic heads -> l2a3b4c5d6e7 (head)
 - **Bounded Thread-Pool Media Decode + Result Reuse** — og'ir OpenCV (`cv2`) video kadr ochishni alohida oqimga (`to_thread`) chiqarib, tarmoq va dekodga vaqt chegarasi qo'yish hamda `1-QADAM` natijasini qayta ishlatish event loop qotib qolishini to'xtatadi.
 
 ## Next step
-- Clean `PUBLIC_API_BASE_URL` in Render Dashboard, push/deploy updates to Render A/B & Vercel, and wait for user signal to begin the 4-channel donor feed plan.
+- Deploy latest commit on Render B (`Manual Deploy -> Deploy latest commit`) so `_ReentrantAsyncLock` and 8 MB aligned `moov` tail go live, verify `Leo` / `Suv osti dunyosi` reach Topic + DB `published`, and wait for user signal to begin the 4-channel donor feed plan.
