@@ -1017,6 +1017,10 @@ class TelethonModeratorPipeline:
         except asyncio.TimeoutError:
             logger.error(f"⏱️ '{item.title}' jarayoni {item_timeout // 60} daqiqadan oshdi (Timeout). Keyingi kinoga o'tilmoqda...")
             print(f"⏱️ '{item.title}' jarayoni {item_timeout // 60} daqiqadan oshdi (Timeout). Keyingi kinoga o'tilmoqda...", flush=True)
+            try:
+                await QueueManager().update_status_async(item.id, "queued", error_message=f"Timeout ({item_timeout // 60} daq)")
+            except Exception:
+                pass
             return False
 
     async def _run_item_inner(self, item: QueueItem, target_bot: str = "asilmediabot", max_episodes: Optional[int] = None) -> bool:
@@ -5304,7 +5308,9 @@ class TelethonModeratorPipeline:
                 title=title,
                 kind="movie",
                 num_frames=3,
-                chunk_size_mb=22,
+                chunk_size_mb=12,
+                pre_extracted_frames=v_frames or None,
+                pre_verified_result=vg_movie_res or None,
             )
             if not v_ok:
                 if (v_err or "").startswith("vision_unavailable:"):

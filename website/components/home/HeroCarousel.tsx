@@ -171,6 +171,7 @@ export default function HeroCarousel({ items, botUsername }: HeroCarouselProps) 
               >
                 <div className="aspect-[2/3] w-full rounded-xl overflow-hidden border border-white/15 group-hover:border-[#E50914] shadow-2xl relative bg-surface-container-high transition-colors">
                   <AdultPoster
+                    key={current.poster_url || String(current.id)}
                     src={current.poster_url}
                     alt={current.title}
                     is18Plus={is18Plus}

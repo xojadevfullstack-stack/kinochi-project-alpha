@@ -26,13 +26,24 @@ _DEFAULT_BACKFILL_DAILY_LIMIT = 5
 _BACKFILL_LAST_RUN_MONOTONIC: float = 0.0
 
 
+def _normalize_public_api_base(raw_base: str) -> str:
+    """Normalize PUBLIC_API_BASE_URL, collapsing accidental duplicate schemes like https:https://."""
+    cleaned = (raw_base or "").strip()
+    cleaned = re.sub(r"^(?:https?:/*)+", "", cleaned, flags=re.IGNORECASE).strip("/")
+    if not cleaned:
+        return _DEFAULT_PUBLIC_API_BASE
+    if raw_base.strip().lower().startswith("http://") and not raw_base.strip().lower().startswith("http:https"):
+        return f"http://{cleaned}"
+    return f"https://{cleaned}"
+
+
 def build_telegram_poster_url(file_id: str) -> str:
     """Build a permanent public backend proxy URL for a Telegram-stored poster."""
-    base = (
+    base = _normalize_public_api_base(
         os.getenv("PUBLIC_API_BASE_URL")
         or os.getenv("RENDER_EXTERNAL_URL")
         or _DEFAULT_PUBLIC_API_BASE
-    ).strip().rstrip("/")
+    )
     return f"{base}/api/v1/posters/tg/{file_id}"
 
 
@@ -112,7 +123,7 @@ async def upload_poster_to_telegram(
 
 
 @router.get("/tg/{file_id}")
-@limiter.limit("300/minute")
+@limiter.limit("1500/minute")
 async def get_telegram_poster(request: Request, file_id: str) -> Response:
     """Stream a Telegram-stored poster publicly without exposing BOT_TOKEN."""
     if not _VALID_FILE_ID_RE.match(file_id):

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 
 import { useAgeVerification } from "@/hooks/useAgeVerification";
@@ -34,8 +34,44 @@ export default function AdultPoster({
   const { isMounted, isVerified } = useAgeVerification();
   const { showAdultContent } = useAuth();
   const [hasError, setHasError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  if (hasError || !src) {
+  useEffect(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    setHasError(false);
+    setRetryCount(0);
+    return () => {
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+      }
+    };
+  }, [src]);
+
+  const handleImageError = () => {
+    if (retryCount >= 2) {
+      setHasError(true);
+      return;
+    }
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+    }
+    const delayMs = retryCount === 0 ? 800 : 2000;
+    retryTimerRef.current = setTimeout(() => {
+      setRetryCount((prev) => prev + 1);
+    }, delayMs);
+  };
+
+  const normalizedSrc = src?.replace(/^(?:https?:)+(?=\/\/)/i, "https:") || "";
+  const effectiveSrc =
+    retryCount > 0 && normalizedSrc
+      ? `${normalizedSrc}${normalizedSrc.includes("?") ? "&" : "?"}_r=${retryCount}`
+      : normalizedSrc;
+
+  if (hasError || !effectiveSrc) {
     return (
       <div className={`w-full h-full flex flex-col items-center justify-center bg-surface-container-high text-gray-500 ${className}`}>
         <span className="material-symbols-outlined text-4xl mb-2 opacity-30">movie</span>
@@ -47,7 +83,7 @@ export default function AdultPoster({
   if (!is18Plus) {
     return (
       <Image
-        src={src}
+        src={effectiveSrc}
         alt={alt}
         fill={fill}
         priority={priority}
@@ -56,7 +92,7 @@ export default function AdultPoster({
         sizes={sizes}
         unoptimized
         className={imageClassName || className}
-        onError={() => setHasError(true)}
+        onError={handleImageError}
       />
     );
   }
@@ -69,7 +105,7 @@ export default function AdultPoster({
   return (
     <>
       <Image
-        src={src}
+        src={effectiveSrc}
         alt={alt}
         fill={fill}
         priority={priority}
@@ -82,7 +118,7 @@ export default function AdultPoster({
             ? "blur-xl scale-110 brightness-75 select-none"
             : "blur-0 scale-100 brightness-100"
         }`}
-        onError={() => setHasError(true)}
+        onError={handleImageError}
       />
 
       {shouldBlur && showWarningBadge && (

@@ -425,3 +425,8 @@
 ## Bot-API Self-Forward Clip Restore Across Split Render Services (`smm.py`)
 - Concept: **Stateless `forwardMessage -> getFile -> deleteMessage` Restore without Shared Telethon Session** — When Render B renders clips and stores `clip_storage_message_id` while Render A (`SERVICE_ROLE=api_bot`) serves `/api/v1/smm/jobs/{id}/video` without `SMM_TELEGRAM_STRING_SESSION`, self-forwarding the message inside `STORAGE_CHANNEL_ID` via `BOT_TOKEN` yields `video.file_id` for `<=20 MB` HTTP download and immediately cleans up the temporary copy.
 - Analogy: Ikki bo'lim bitta kalitni talashib qolmasligi uchun arxiv xonasidagi hujjatni boshqaruvchi bot o'z nusxa ruxsatnomasi bilan bir soniyaga ko'chirib olib, darhol o'sha vaqtinchalik nusxani yo'q qilishiga o'xshaydi.
+
+
+## Thread-Offloaded Video Decoding & Duplicate-Extraction Elimination (`video_verifier.py` + `autopilot_vision_gate.py`)
+- Concept: **Bounded Thread-Pool Media Decode + Result Reuse & Timeout Cleanup** — Asynchronous `asyncio` loop ichida to'g'ridan-to'g'ri `cv2.VideoCapture` ochish va bir xil fayl uchun `1-QADAM` hamda `3-QADAM` da ikki marta partial stream tortish 20 daqiqalik `TimeoutError` va `in_progress` osilib qolishiga olib keladi; yuklab olishni vaqt chegarasi (`45s`) bilan cheklash, `cv2` ni `asyncio.to_thread` da `25s` timeout bilan bajarish, `1-QADAM` kadrlarini Vision Gate da qayta ishlatish va `TimeoutError` da item statusini `queued` ga qaytarish quvurni qotishdan saqlaydi.
+- Analogy: Yuk mashinasi omborga kirishda hujjatlarni bir marta tekshirib o'tgandan keyin, ichki eshikda yana 20 daqiqa boshqatdan tushirib sanamaslik va darvoza yopilib qolsa yukni yo'l o'rtasida tashlab ketmay navbatga qaytarishga o'xshaydi.

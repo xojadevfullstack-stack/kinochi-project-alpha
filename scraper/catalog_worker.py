@@ -371,7 +371,7 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
         from app.infrastructure.db.session import async_session_factory
         qm_factory = async_session_factory
     qm = QueueManager(session_factory=qm_factory)
-    await qm.recover_stale_in_progress_async(max_age_seconds=1800)
+    await qm.recover_stale_in_progress_async(max_age_seconds=900)
     counts = await _count_published_by_media_type(qm_factory)
     media_order = compute_media_type_priority(counts)
     non_anime_order = [m for m in media_order if m != "anime"]

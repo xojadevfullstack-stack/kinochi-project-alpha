@@ -214,16 +214,13 @@ async def verify_autopilot_media_vision(
     num_frames: int = 3,
     chunk_size_mb: int = 20,
     expected_aliases: Optional[list[str]] = None,
+    pre_extracted_frames: Optional[list[str]] = None,
+    pre_verified_result: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, Optional[str]]:
     """
     Avtopilot uchun yengil va xavfsiz AI Vision darvozasi:
-    1. 15MB oqim yuklab olinadi (boshlanishi + oxiridagi moov atom).
-    2. Videoning 3 xil vaqt kodidan (timecode) 3 ta alohida kadr olinadi.
-    3. Gemini 3.5 Flash Lite orqali 3 ta kadr birgalikda tekshiriladi.
-    4. Agar ochiq-oydin boshqa kontent (masalan Kakegurui vs Oshi no Ko) aniqlansa:
-       -> (False, "Vision Mismatch ...") qaytaradi.
-    5. Agar API 429 bo'lsa yoki qorong'i kadr bo'lsa:
-       -> Xatolik tufayli skreperni to'xtatmaydi, (True, None) bilan o'tkazadi (Graceful fallback).
+    1. Agar oldindan olingan kadrlar bo'lmasa, video oqimidan 3 ta kadr olinadi.
+    2. Gemini Vision orqali kadrlar kutilgan kontentga mosligi tekshiriladi.
     """
     if not storage_msg or not storage_msg.media:
         return True, None
@@ -231,28 +228,34 @@ async def verify_autopilot_media_vision(
     try:
         from app.core.quota_budget import check_and_consume_budget, get_render_media_lock
 
-        async with get_render_media_lock():
-            frames = await verifier.extract_frames_from_message(
-                client, storage_msg, num_frames=num_frames, chunk_size_mb=chunk_size_mb
-            )
+        frames = list(pre_extracted_frames) if pre_extracted_frames else []
+        if not frames:
+            async with get_render_media_lock():
+                frames = await verifier.extract_frames_from_message(
+                    client, storage_msg, num_frames=num_frames, chunk_size_mb=chunk_size_mb
+                )
         if not frames:
             logger.warning(f"VisionGate: No frames decoded for '{title}'. Failing closed (vision_unavailable).")
             return False, f"vision_unavailable: '{title}' videodan kadr ajratib bo'lmadi"
 
-        allowed, _ = await check_and_consume_budget("gemini_catalog", units=1)
-        if not allowed:
-            return False, "vision_unavailable: Kunlik Gemini katalog kvotasi tugadi"
+        pre_conf = str((pre_verified_result or {}).get("confidence", "")).upper()
+        if isinstance(pre_verified_result, dict) and pre_verified_result and pre_conf not in ("", "ERROR", "NONE"):
+            res = pre_verified_result
+        else:
+            allowed, _ = await check_and_consume_budget("gemini_catalog", units=1)
+            if not allowed:
+                return False, "vision_unavailable: Kunlik Gemini katalog kvotasi tugadi"
 
-        thumb_b64 = await _extract_optional_thumb_b64(client, storage_msg)
-        frames_for_vision = [*frames, thumb_b64] if thumb_b64 else frames
+            thumb_b64 = await _extract_optional_thumb_b64(client, storage_msg)
+            frames_for_vision = [*frames, thumb_b64] if thumb_b64 else frames
 
-        res = await verifier.verify_content(
-            frames_b64=frames_for_vision,
-            expected_title=title,
-            expected_type=kind,
-            expected_season=season_number,
-            expected_episode=episode_number
-        )
+            res = await verifier.verify_content(
+                frames_b64=frames_for_vision,
+                expected_title=title,
+                expected_type=kind,
+                expected_season=season_number,
+                expected_episode=episode_number
+            )
 
         is_match = res.get("is_match", False)
         det_title = (res.get("detected_title") or "").strip()
