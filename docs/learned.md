@@ -409,3 +409,7 @@
 ## API Base URL Normalization & Migration Drift Guard (`website` + `admin-panel`)
 - Concept: **Single-Source `normalizeApiUrl` (`/api/v1` suffix guard) without stale domain rewrite** — Oldingi migratsiyadan `resolveApiUrl()` ichida qolib ketgan `replace(newUrl, oldUrl)` yangi serverga o'tilganda trafikni o'lik serverga qaytarib yuboradi; `/api/v1` qo'shimchasini kod ichida normallashtirish esa Vercel Env da trailing slash yoki `/api/v1` tushib qolsa ham API chaqiruvlarini himoyalaydi.
 - Analogy: Uy ko'chganda pochta bo'limidagi "yangi manzilga kelgan xatni baribir eski uyga burib yubor" degan eski qog'ozni yirtib tashlab, konvertga "ko'cha nomi bo'lsa ham uy raqamini avtomatik qo'sh" qoidasini yozishga o'xshaydi.
+
+## Telegram Bot-Scoped `file_id` Migration & Transient `getFile` Retry (`telegram_client.py`)
+- Concept: **Cross-Bot Storage Re-Upload + Stale `file_path` Cache Refresh** — Telegram `file_id` faqat uni yuklagan bot tokeniga bog'langan (`LEGACY_BOT_TOKEN` o'chirilsa eski `file_id` lar `404` beradi); shuning uchun videoni/rasmni yangi `BOT_TOKEN` orqali `STORAGE_CHANNEL_ID` ga qayta yuklab `file_id` larni ko'chirish abadiy yechim beradi, `download_file_bytes` da transient `429`/`5xx` va eskirgan `file_path` keshini avtomatik yangilab qayta urinish esa parallel yuklashdagi tasodifiy `404` ni to'sadi.
+- Analogy: Eski kalitga bog'langan pochta qutisidagi barcha suratlarni yangi kalitli qutiga ko'chirib qo'yish va kalit eskirsa avtomatik yangisini olib qayta ochishga o'xshaydi.

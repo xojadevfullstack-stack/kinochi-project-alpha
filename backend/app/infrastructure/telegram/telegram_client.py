@@ -654,24 +654,37 @@ class TelegramClient:
 
         tok_tag = hashlib.sha256(token.encode("utf-8")).hexdigest()[:8]
         cache_key = f"cache:tg_file_path:{tok_tag}:{file_id}"
-        file_path: Optional[str] = await get_cache(cache_key)
-        if not file_path:
-            meta_resp = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id})
-            if meta_resp.status_code != 200 or not meta_resp.json().get("ok"):
-                logger.warning(f"Telegram getFile failed for {file_id}: {meta_resp.status_code}")
-                return None
-            file_path = (meta_resp.json().get("result") or {}).get("file_path")
-            if not file_path:
-                return None
-            await set_cache(cache_key, file_path, ttl_seconds=2700)
+        force_refresh = False
 
-        dl_url = f"https://api.telegram.org/file/bot{token}/{file_path.lstrip('/')}"
-        file_resp = await client.get(dl_url)
-        if file_resp.status_code != 200:
+        for attempt in range(2):
+            file_path: Optional[str] = None if force_refresh else await get_cache(cache_key)
+            if not file_path:
+                meta_resp = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id})
+                if meta_resp.status_code != 200 or not meta_resp.json().get("ok"):
+                    logger.warning(f"Telegram getFile failed for {file_id}: {meta_resp.status_code}")
+                    if meta_resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
+                        await asyncio.sleep(0.25)
+                        force_refresh = True
+                        continue
+                    return None
+                file_path = (meta_resp.json().get("result") or {}).get("file_path")
+                if not file_path:
+                    return None
+                await set_cache(cache_key, file_path, ttl_seconds=2700)
+
+            dl_url = f"https://api.telegram.org/file/bot{token}/{file_path.lstrip('/')}"
+            file_resp = await client.get(dl_url)
+            if file_resp.status_code == 200:
+                mime = "image/png" if file_path.lower().endswith(".png") else "image/jpeg"
+                return file_resp.content, mime
+
             logger.warning(f"Telegram file download failed ({file_resp.status_code}) for {file_id}")
+            if attempt == 0:
+                force_refresh = True
+                await asyncio.sleep(0.2)
+                continue
             return None
-        mime = "image/png" if file_path.lower().endswith(".png") else "image/jpeg"
-        return file_resp.content, mime
+        return None
 
     async def download_file_bytes(self, file_id: str) -> Optional[Tuple[bytes, str]]:
         """Telegram file_id bo'yicha fayl baytlarini (asosiy va LEGACY_BOT_TOKEN fallback bilan) yuklaydi."""
