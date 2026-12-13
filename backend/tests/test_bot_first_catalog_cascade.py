@@ -99,9 +99,12 @@ async def test_sync_inline_year_cascade_rotates_years_and_refreshes_duplicate_ca
         ]
     )
 
-    fake_dup = MagicMock()
-    fake_dup.refresh_cache = AsyncMock()
-    fake_dup.is_duplicate = MagicMock(return_value=False)
+    from scraper.duplicate_checker import DuplicateChecker
+
+    real_dup = DuplicateChecker()
+    real_dup._movies = [{"id": 1, "title": "Existing Movie", "release_year": 2026}]
+    real_dup._series = []
+    real_dup.refresh_cache = AsyncMock()
 
     added_items = []
     fake_qm = MagicMock()
@@ -109,7 +112,7 @@ async def test_sync_inline_year_cascade_rotates_years_and_refreshes_duplicate_ca
 
     with (
         patch.object(catalog_worker, "_build_telethon_client", return_value=fake_tg),
-        patch("scraper.duplicate_checker.DuplicateChecker", return_value=fake_dup),
+        patch("scraper.duplicate_checker.DuplicateChecker", return_value=real_dup),
         patch("scraper.queue_manager.QueueManager", return_value=fake_qm),
     ):
         cnt1 = await catalog_worker._sync_inline_year_step(year=None, limit=10)
@@ -117,7 +120,7 @@ async def test_sync_inline_year_cascade_rotates_years_and_refreshes_duplicate_ca
 
     assert cnt1 >= 1
     assert cnt2 >= 1
-    fake_dup.refresh_cache.assert_awaited()
+    real_dup.refresh_cache.assert_awaited()
     assert added_items[0].media_type == "multfilm"
     years_queried = [call.args[1] for call in fake_tg.inline_query.call_args_list]
     assert "2026" in years_queried

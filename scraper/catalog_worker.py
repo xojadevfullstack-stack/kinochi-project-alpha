@@ -468,9 +468,12 @@ async def _sync_inline_year_step(year: int | None = None, limit: int = 20) -> in
             for r in (results or [])[:limit]:
                 title = (getattr(r, "title", None) or "").strip()
                 desc = (getattr(r, "description", None) or "").strip()
-                if not title or dup.is_duplicate(title=title, year=target_year):
+                if not title:
                     continue
                 mtype = _detect_inline_media_type(title, desc)
+                dup_res = await dup.check(title=title, year=target_year, media_type=mtype)
+                if getattr(dup_res, "is_duplicate", False):
+                    continue
                 slug = hashlib.md5(f"{source_name}:{title}:{target_year}".encode("utf-8")).hexdigest()[:10]
                 m_code = re.search(r"kodi?\s*:\s*(\d+)", f"{title} {desc}", re.IGNORECASE)
                 item_id = f"{source_name}_{m_code.group(1)}" if m_code else f"{source_name}_inline_{target_year}_{slug}"
