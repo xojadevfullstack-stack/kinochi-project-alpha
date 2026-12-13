@@ -15,6 +15,35 @@ from typing import List, Dict, Any, Optional
 
 _DOWNLOAD_TIMEOUT_SEC = 45.0
 _DECODE_TIMEOUT_SEC = 25.0
+_BASE_CANDIDATE_SECONDS: tuple[int, ...] = (175, 145, 120, 95, 75, 65, 85, 55, 45, 35, 25, 20, 15, 10, 5)
+_PROGRESSIVE_MAX_BYTES = 24 * 1024 * 1024
+
+
+def _extract_doc_duration(doc: Any) -> int:
+    """Extract duration in seconds from Telegram Document attributes if present."""
+    for attr in (getattr(doc, "attributes", None) or ()):
+        dur = getattr(attr, "duration", None)
+        if isinstance(dur, (int, float)) and dur > 0:
+            return int(dur)
+    return 0
+
+
+def _select_candidate_seconds(
+    total_size: Optional[int],
+    written_bytes: int,
+    duration_sec: int = 0,
+) -> List[int]:
+    """Keep candidate seek seconds inside the downloaded prefix to avoid sparse-hole timeouts."""
+    base = list(_BASE_CANDIDATE_SECONDS)
+    if not total_size or total_size <= 0 or written_bytes >= total_size:
+        return base
+    if duration_sec > 0:
+        est_sec = int(duration_sec * (written_bytes / max(total_size, 1)))
+    else:
+        est_sec = max(15, int(written_bytes / 180_000))
+    max_safe_sec = max(15, int(est_sec * 0.85))
+    filtered = [s for s in base if s <= max_safe_sec]
+    return filtered if filtered else [15, 10, 5]
 
 def is_frame_valid(frame: np.ndarray, min_brightness: float = 15.0, min_laplacian_var: float = 30.0) -> bool:
     """Checks if a frame is not solid black, solid color, or overly blurred."""
@@ -132,38 +161,50 @@ class VideoVerifier:
         mime = getattr(doc, "mime_type", "") if doc else ""
         is_mkv = "matroska" in mime or "webm" in mime
         file_suffix = ".mkv" if is_mkv else ".mp4"
+        duration_sec = _extract_doc_duration(doc)
+        total_size_hint = getattr(doc, "size", None) if doc else None
 
         with tempfile.NamedTemporaryFile(suffix=file_suffix, delete=False) as tmp:
             tmp_path = tmp.name
 
-        def _extract_frames_sync() -> tuple[List[str], List[Dict[str, Any]]]:
+        def _extract_frames_sync(current_written: int) -> tuple[List[str], List[Dict[str, Any]]]:
             out_b64: List[str] = []
             out_meta: List[Dict[str, Any]] = []
+            relaxed_pool: List[tuple[int, str]] = []
             if cv2 is None:
                 return out_b64, out_meta
+
+            def _encode_frame(frame: np.ndarray) -> str:
+                h, w = frame.shape[:2]
+                if w > 720:
+                    frame = cv2.resize(frame, (720, int(h * (720 / w))))
+                _, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                return base64.b64encode(buffer).decode("utf-8")
+
             cap = cv2.VideoCapture(tmp_path)
             try:
                 fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
                 if fps <= 0 or fps > 120:
                     fps = 24.0
-                candidate_seconds = [175, 145, 120, 95, 75, 65, 85, 55, 45, 35, 25, 20, 15, 10, 5]
+                candidate_seconds = _select_candidate_seconds(total_size_hint, current_written, duration_sec)
                 seen_seconds: list[int] = []
                 for sec in candidate_seconds:
                     if any(abs(sec - s) < 4 for s in seen_seconds):
                         continue
                     cap.set(cv2.CAP_PROP_POS_FRAMES, int(sec * fps))
                     ret, frame = cap.read()
-                    if ret and is_frame_valid(frame):
+                    if not ret or frame is None:
+                        continue
+                    if is_frame_valid(frame):
                         seen_seconds.append(sec)
-                        h, w = frame.shape[:2]
-                        if w > 720:
-                            frame = cv2.resize(frame, (720, int(h * (720 / w))))
-                        _, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
-                        b64_str = base64.b64encode(buffer).decode("utf-8")
+                        b64_str = _encode_frame(frame)
                         out_b64.append(b64_str)
                         out_meta.append({"second": sec, "timecode": f"{sec//60:02d}:{sec%60:02d}", "b64": b64_str})
                         if len(out_b64) >= num_frames:
                             break
+                    elif len(relaxed_pool) < num_frames and is_frame_valid(frame, min_brightness=8.0, min_laplacian_var=10.0):
+                        seen_seconds.append(sec)
+                        relaxed_pool.append((sec, _encode_frame(frame)))
                 if len(out_b64) < num_frames:
                     step = max(int(fps * 3), 15)
                     curr = int(fps * 2)
@@ -173,20 +214,23 @@ class VideoVerifier:
                         curr += step
                         cap.set(cv2.CAP_PROP_POS_FRAMES, curr)
                         ret, frame = cap.read()
-                        if not ret:
+                        if not ret or frame is None:
                             break
+                        sec = int(curr / fps)
+                        if any(abs(sec - s) < 2 for s in seen_seconds):
+                            continue
                         if is_frame_valid(frame):
-                            sec = int(curr / fps)
-                            if any(abs(sec - s) < 2 for s in seen_seconds):
-                                continue
                             seen_seconds.append(sec)
-                            h, w = frame.shape[:2]
-                            if w > 720:
-                                frame = cv2.resize(frame, (720, int(h * (720 / w))))
-                            _, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
-                            b64_str = base64.b64encode(buffer).decode("utf-8")
+                            b64_str = _encode_frame(frame)
                             out_b64.append(b64_str)
                             out_meta.append({"second": sec, "timecode": f"{sec//60:02d}:{sec%60:02d}", "b64": b64_str})
+                        elif len(relaxed_pool) < num_frames and is_frame_valid(frame, min_brightness=8.0, min_laplacian_var=10.0):
+                            seen_seconds.append(sec)
+                            relaxed_pool.append((sec, _encode_frame(frame)))
+                if not out_b64 and relaxed_pool:
+                    for sec, b64_str in relaxed_pool[:num_frames]:
+                        out_b64.append(b64_str)
+                        out_meta.append({"second": sec, "timecode": f"{sec//60:02d}:{sec%60:02d}", "b64": b64_str})
             finally:
                 cap.release()
             return out_b64, out_meta
@@ -196,29 +240,34 @@ class VideoVerifier:
             written_bytes = 0
             has_moov = False
 
-            async def _download_prefix() -> tuple[int, bool]:
-                w_bytes = 0
+            async def _download_prefix(start_offset: int, target_total: int) -> tuple[int, bool]:
+                w_bytes = start_offset
                 found_moov = False
                 tail = b""
-                with open(tmp_path, "wb") as f:
-                    async for chunk in client.iter_download(message.media, offset=0, request_size=1024 * 1024):
+                mode = "wb" if start_offset == 0 else "r+b"
+                with open(tmp_path, mode) as f:
+                    if start_offset > 0:
+                        f.seek(start_offset)
+                    async for chunk in client.iter_download(message.media, offset=start_offset, request_size=1024 * 1024):
                         chunk_bytes = bytes(chunk) if not isinstance(chunk, (bytes, bytearray)) else chunk
                         if not found_moov and (b"moov" in chunk_bytes or b"moov" in (tail + chunk_bytes[:4])):
                             found_moov = True
                         tail = bytes(chunk_bytes[-3:]) if len(chunk_bytes) >= 3 else bytes(chunk_bytes)
                         f.write(chunk_bytes)
                         w_bytes += len(chunk_bytes)
-                        if w_bytes >= max_bytes:
+                        if w_bytes >= target_total:
                             break
                 return w_bytes, found_moov
 
             try:
-                written_bytes, has_moov = await asyncio.wait_for(_download_prefix(), timeout=_DOWNLOAD_TIMEOUT_SEC)
+                written_bytes, has_moov = await asyncio.wait_for(
+                    _download_prefix(0, max_bytes), timeout=_DOWNLOAD_TIMEOUT_SEC
+                )
             except (asyncio.TimeoutError, Exception) as dl_err:
                 print(f"[WARN] Vision frame download stalled/failed: {dl_err}", flush=True)
                 return []
 
-            total_size = getattr(doc, "size", None) if doc else written_bytes
+            total_size = total_size_hint if total_size_hint else written_bytes
 
             # Check if moov is present at start. For non-MKV MP4 files without FastStart, stitch moov from end
             if not is_mkv and not has_moov and total_size and total_size > written_bytes:
@@ -249,11 +298,25 @@ class VideoVerifier:
 
             try:
                 frames_b64, frames_meta = await asyncio.wait_for(
-                    asyncio.to_thread(_extract_frames_sync), timeout=_DECODE_TIMEOUT_SEC
+                    asyncio.to_thread(_extract_frames_sync, written_bytes), timeout=_DECODE_TIMEOUT_SEC
                 )
             except (asyncio.TimeoutError, Exception) as dec_err:
                 print(f"[WARN] Vision frame decode timed out/failed: {dec_err}", flush=True)
-                return []
+                frames_b64, frames_meta = [], []
+
+            extend_cap = min(total_size or 0, _PROGRESSIVE_MAX_BYTES)
+            if not frames_b64 and total_size and written_bytes < extend_cap:
+                resume_offset = (written_bytes // 524288) * 524288
+                try:
+                    written_bytes, _ = await asyncio.wait_for(
+                        _download_prefix(resume_offset, extend_cap), timeout=_DOWNLOAD_TIMEOUT_SEC
+                    )
+                    frames_b64, frames_meta = await asyncio.wait_for(
+                        asyncio.to_thread(_extract_frames_sync, written_bytes), timeout=_DECODE_TIMEOUT_SEC
+                    )
+                except (asyncio.TimeoutError, Exception) as ext_err:
+                    print(f"[WARN] Vision frame progressive extension failed: {ext_err}", flush=True)
+                    return []
         finally:
             if os.path.exists(tmp_path):
                 try:

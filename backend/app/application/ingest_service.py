@@ -113,6 +113,7 @@ class IngestService:
 
         stmt = stmt.order_by(
             IngestItemModel.priority.desc(),
+            IngestItemModel.attempts.asc(),
             IngestItemModel.id.asc(),
         ).limit(1)
 
