@@ -1,13 +1,13 @@
 import { fetchApi } from "@/lib/api";
 import { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import BackButton from "@/components/BackButton";
 import { BreadcrumbTitle } from "@/components/BreadcrumbContext";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
-import { sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
+import { resolveDynamicPageHref, sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
 
 type Category = {
   id: number;
@@ -28,6 +28,16 @@ export async function generateMetadata({ params }: { params: { slug: string } })
   }
 }
 
+function _buildDedicatedRedirectUrl(targetBase: string, searchParams: Record<string, string | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const key of ["genre", "year", "sort", "search"]) {
+    const val = searchParams?.[key];
+    if (val) qs.set(key, String(val));
+  }
+  const encoded = qs.toString();
+  return encoded ? `${targetBase}?${encoded}` : targetBase;
+}
+
 export default async function DynamicPage({
   params,
   searchParams = {}
@@ -35,6 +45,11 @@ export default async function DynamicPage({
   params: { slug: string };
   searchParams?: { category?: string; genre?: string; year?: string; sort?: string; search?: string };
 }) {
+  const preRedirect = resolveDynamicPageHref(params.slug);
+  if (!preRedirect.startsWith("/p/")) {
+    redirect(_buildDedicatedRedirectUrl(preRedirect, searchParams));
+  }
+
   let page = null;
   let combinedItems: CatalogItem[] = [];
   let total = 0;
@@ -93,6 +108,11 @@ export default async function DynamicPage({
 
   if (!page) {
     notFound();
+  }
+
+  const resolvedAfterLoad = resolveDynamicPageHref(params.slug, page?.title);
+  if (!resolvedAfterLoad.startsWith("/p/")) {
+    redirect(_buildDedicatedRedirectUrl(resolvedAfterLoad, searchParams));
   }
 
   return (

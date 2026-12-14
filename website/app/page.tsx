@@ -9,7 +9,8 @@ import MovieCard from "@/components/catalog/MovieCard";
 import { isAdultContent } from "@/lib/adult";
 import OnboardingSpotlight from "@/components/OnboardingSpotlight";
 import HeroCarousel from "@/components/home/HeroCarousel";
-import { dedupeCatalogItems, sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
+import HomeCarouselRow from "@/components/home/HomeCarouselRow";
+import { dedupeCatalogItems, resolveDynamicPageHref, sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -60,59 +61,44 @@ const MovieRow = ({
 }) => {
   if (!items || items.length === 0) return null;
 
-  const viewAllHref = isDynamicPage ? `/p/${pageSlug}` : (isSeries ? "/series" : "/movies");
+  const viewAllHref = isDynamicPage
+    ? resolveDynamicPageHref(pageSlug, title)
+    : (isSeries ? "/series" : "/movies");
 
   return (
-    <section className="max-w-container-max mx-auto px-gutter mb-14 sm:mb-16 cv-auto">
-      <div className="mb-stack-md flex items-center justify-between">
-        <h2 className="font-headline-md text-headline-md text-text-primary flex items-center gap-2">
-          <span className="w-1 h-6 bg-primary rounded-full block" />
-          <span>{title}</span>
-        </h2>
-        <Link
-          href={viewAllHref}
-          className="text-text-secondary hover:text-text-primary text-sm font-semibold transition-all duration-200 hover:scale-105 active:scale-95 flex items-center gap-1 group"
-        >
-          <span>Barchasi</span>
-          <span className="material-symbols-outlined text-[16px] group-hover:translate-x-0.5 transition-transform">
-            chevron_right
-          </span>
-        </Link>
-      </div>
-      <div className="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-6 pt-2">
-        {items.map((item, idx) => {
-          const itemIsSeries = isDynamicPage ? !!item.is_series : isSeries;
-          const normalizedItem = {
-            ...item,
-            is_series: itemIsSeries,
-          };
-          return (
-            <div
-              key={itemIsSeries ? `s-${item.id}` : `m-${item.code || item.id}`}
-              className={`${idx >= 6 ? "hidden sm:block " : ""}w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start`}
-            >
-              <MovieCard item={normalizedItem} />
-            </div>
-          );
-        })}
-        <Link
-          href={viewAllHref}
-          className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] aspect-[2/3] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-primary/35 hover:border-primary bg-white/95 dark:bg-[#0E1117]/75 hover:bg-slate-50 dark:hover:bg-[#141824] p-2.5 sm:p-4 flex flex-col items-center justify-center text-center transition-all duration-300 group shadow-sm hover:shadow-lg"
-        >
-          <span className="material-symbols-outlined text-primary text-3xl sm:text-4xl mb-1.5 group-hover:scale-110 transition-transform">
-            grid_view
-          </span>
-          <span className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-gray-300 line-clamp-1 mb-2">
-            {title}
-          </span>
-          <span className="inline-flex items-center gap-0.5 text-[11px] sm:text-xs font-bold text-primary group-hover:underline">
-            <span className="sm:hidden">Barchasi</span>
-            <span className="hidden sm:inline">Barchasini ko&apos;rish</span>
-            <span className="material-symbols-outlined text-[14px]">chevron_right</span>
-          </span>
-        </Link>
-      </div>
-    </section>
+    <HomeCarouselRow title={title} rightHref={viewAllHref}>
+      {items.map((item, idx) => {
+        const itemIsSeries = isDynamicPage ? !!item.is_series : isSeries;
+        const normalizedItem = {
+          ...item,
+          is_series: itemIsSeries,
+        };
+        return (
+          <div
+            key={itemIsSeries ? `s-${item.id}` : `m-${item.code || item.id}`}
+            className={`${idx >= 6 ? "hidden sm:block " : ""}w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start`}
+          >
+            <MovieCard item={normalizedItem} />
+          </div>
+        );
+      })}
+      <Link
+        href={viewAllHref}
+        className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] aspect-[2/3] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-primary/35 hover:border-primary bg-white/95 dark:bg-[#0E1117]/75 hover:bg-slate-50 dark:hover:bg-[#141824] p-2.5 sm:p-4 flex flex-col items-center justify-center text-center transition-all duration-300 group shadow-sm hover:shadow-lg"
+      >
+        <span className="material-symbols-outlined text-primary text-3xl sm:text-4xl mb-1.5 group-hover:scale-110 transition-transform">
+          grid_view
+        </span>
+        <span className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-gray-300 line-clamp-1 mb-2">
+          {title}
+        </span>
+        <span className="inline-flex items-center gap-0.5 text-[11px] sm:text-xs font-bold text-primary group-hover:underline">
+          <span className="sm:hidden">Barchasi</span>
+          <span className="hidden sm:inline">Barchasini ko&apos;rish</span>
+          <span className="material-symbols-outlined text-[14px]">chevron_right</span>
+        </span>
+      </Link>
+    </HomeCarouselRow>
   );
 };
 
@@ -262,52 +248,42 @@ export default async function Home() {
           (Hero banner ostida, ixcham va minimalist kartochkalar)
       ======================================================== */}
       {unifiedRecentItems.length > 0 && (
-        <section className="max-w-container-max mx-auto px-gutter mb-12 sm:mb-16 mt-4">
-          <div className="flex items-center justify-between mb-4 gap-2">
-            <h2 className="font-headline-md text-base sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold whitespace-nowrap">
-              <span className="w-1 h-5 sm:h-6 bg-primary rounded-full block shrink-0" />
-              <span>Premyeralar va yangiliklar</span>
-            </h2>
-            <Link
-              href="/catalog"
-              className="text-text-secondary hover:text-primary text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1 group shrink-0"
+        <HomeCarouselRow
+          title="Premyeralar va yangiliklar"
+          rightHref="/catalog"
+          rightLabel="Barchasi (Katalogda)"
+          rightLabelMobile="Barchasi"
+          rightIcon="arrow_forward"
+          sectionClassName="max-w-container-max mx-auto px-gutter mb-12 sm:mb-16 mt-4"
+          headerClassName="flex items-center justify-between mb-4 gap-2"
+          titleClassName="font-headline-md text-base sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold whitespace-nowrap"
+          trackClassName="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1"
+        >
+          {unifiedRecentItems.map((item, idx) => (
+            <div
+              key={item.is_series ? `rec-s-${item.id}` : `rec-m-${item.code || item.id}`}
+              className={`${idx >= 6 ? "hidden sm:block " : ""}w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start`}
             >
-              <span className="hidden sm:inline">Barchasi (Katalogda)</span>
+              <MovieCard item={item} />
+            </div>
+          ))}
+          <Link
+            href="/catalog"
+            className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] aspect-[2/3] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-primary/35 hover:border-primary bg-white/95 dark:bg-[#0E1117]/75 hover:bg-slate-50 dark:hover:bg-[#141824] p-2.5 sm:p-4 flex flex-col items-center justify-center text-center transition-all duration-300 group shadow-sm hover:shadow-lg"
+          >
+            <span className="material-symbols-outlined text-primary text-3xl sm:text-4xl mb-1.5 group-hover:scale-110 transition-transform">
+              movie_filter
+            </span>
+            <span className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-gray-300 mb-2">
+              Katalog
+            </span>
+            <span className="inline-flex items-center gap-0.5 text-[11px] sm:text-xs font-bold text-primary group-hover:underline">
               <span className="sm:hidden">Barchasi</span>
-              <span className="material-symbols-outlined text-[16px] group-hover:translate-x-0.5 transition-transform">
-                arrow_forward
-              </span>
-            </Link>
-          </div>
-
-          {/* Ixcham Scroll Slayder */}
-          <div className="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1">
-            {unifiedRecentItems.map((item, idx) => (
-              <div
-                key={item.is_series ? `rec-s-${item.id}` : `rec-m-${item.code || item.id}`}
-                className={`${idx >= 6 ? "hidden sm:block " : ""}w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start`}
-              >
-                <MovieCard item={item} />
-              </div>
-            ))}
-            <Link
-              href="/catalog"
-              className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] aspect-[2/3] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-primary/35 hover:border-primary bg-white/95 dark:bg-[#0E1117]/75 hover:bg-slate-50 dark:hover:bg-[#141824] p-2.5 sm:p-4 flex flex-col items-center justify-center text-center transition-all duration-300 group shadow-sm hover:shadow-lg"
-            >
-              <span className="material-symbols-outlined text-primary text-3xl sm:text-4xl mb-1.5 group-hover:scale-110 transition-transform">
-                movie_filter
-              </span>
-              <span className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-gray-300 mb-2">
-                Katalog
-              </span>
-              <span className="inline-flex items-center gap-0.5 text-[11px] sm:text-xs font-bold text-primary group-hover:underline">
-                <span className="sm:hidden">Barchasi</span>
-                <span className="hidden sm:inline">Barchasini ko&apos;rish</span>
-                <span className="material-symbols-outlined text-[14px]">chevron_right</span>
-              </span>
-            </Link>
-          </div>
-        </section>
+              <span className="hidden sm:inline">Barchasini ko&apos;rish</span>
+              <span className="material-symbols-outlined text-[14px]">chevron_right</span>
+            </span>
+          </Link>
+        </HomeCarouselRow>
       )}
 
       {/* Personalized Recommendations (Only visible if authenticated) */}

@@ -11,6 +11,7 @@ import {
   isCartoonItem,
   isDedicatedPagedItem,
   isDoramaItem,
+  resolveDynamicPageHref,
   sortCombinedCatalogItems,
 } from "../lib/catalogIsolationHelpers.mjs";
 
@@ -128,4 +129,33 @@ test("home page keeps Top10PodiumSection on pre-year sort=latest pool while Hero
   assert.match(homeSrc, /sort=latest/);
   assert.match(homeSrc, /<Top10PodiumSection items=\{top10Items\}/);
   assert.match(homeSrc, /<HeroCarousel items=\{heroSlides\}/);
+});
+
+test("resolveDynamicPageHref maps dedicated section slugs and titles to unified routes", () => {
+  assert.equal(resolveDynamicPageHref("anime", "Anime"), "/anime");
+  assert.equal(resolveDynamicPageHref("dorama", "Doramalar"), "/doramas");
+  assert.equal(resolveDynamicPageHref("doramalar", "Dorama"), "/doramas");
+  assert.equal(resolveDynamicPageHref("multfilm", "Multfilm"), "/cartoons");
+  assert.equal(resolveDynamicPageHref("multfilmlar", "Multfilmlar"), "/cartoons");
+  assert.equal(resolveDynamicPageHref("cartoon", "Animatsiya"), "/cartoons");
+  assert.equal(resolveDynamicPageHref("kinolar", "Kinolar"), "/movies");
+  assert.equal(resolveDynamicPageHref("seriallar", "Seriallar"), "/series");
+  assert.equal(resolveDynamicPageHref("marvel-dc", "Marvel va DC"), "/p/marvel-dc");
+});
+
+test("home rows, dynamic page route, and ContinueWatching use dedicated routes and carousel nav", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const homeSrc = fs.readFileSync(path.join(here, "..", "app", "page.tsx"), "utf8");
+  const dynSrc = fs.readFileSync(path.join(here, "..", "app", "p", "[slug]", "page.tsx"), "utf8");
+  const cwSrc = fs.readFileSync(path.join(here, "..", "components", "home", "ContinueWatchingSection.tsx"), "utf8");
+  const navSrc = fs.readFileSync(path.join(here, "..", "components", "home", "HomeCarouselRow.tsx"), "utf8");
+
+  assert.match(homeSrc, /resolveDynamicPageHref/);
+  assert.doesNotMatch(homeSrc, /const viewAllHref = isDynamicPage \? `\/p\/\$\{pageSlug\}`/);
+  assert.match(homeSrc, /HomeCarouselRow/);
+  assert.match(dynSrc, /resolveDynamicPageHref/);
+  assert.match(dynSrc, /redirect\(/);
+  assert.match(cwSrc, /HomeCarouselRow/);
+  assert.match(navSrc, /chevron_left/);
+  assert.match(navSrc, /chevron_right/);
 });

@@ -464,3 +464,7 @@
 ## Clean Auto-AI Recut & Telegram Callback Parity (`smm.py` + `smm_admin.py` + `admin-panel/app/smm/page.tsx`)
 - Concept: **Shared State-Reset Recut Helper (`_apply_recut`) + Multi-Channel Parity (Admin UI & Telegram)** — Qayta kesishda faqat `status='generating'` emas, balki `start_sec=0.0`, `clip_path=None`, `clip_storage_message_id=None`, `scheduled_at=None` tozalanmasa worker yana eski kadr/video bilan ishlaydi; umumiy helper admin JWT va Telegram Bot endpointlarida bir xil xavfsiz resetni ta'minlaydi.
 - Analogy: Gazeta sahifasida rasm xato chiqsa ustiga "qayta bos" yorlig'i yopishtirish bilan cheklanmay, eski qolip va taymerni ham olib tashlab fotografa "boshqa toza joydan qaytadan surat ol" deb buyruq berishga o'xshaydi.
+
+## Canonical Section Routing & Shared Carousel Controls (`catalogIsolationHelpers.mjs` + `HomeCarouselRow.tsx`)
+- Concept: **Canonical Section Resolver (`resolveDynamicPageHref`) & Redirect Parity** — Bosh sahifa karuseli va `CatalogTypeNav` `/p/anime` kabi eski dinamik slugga link berib tursa, foydalanuvchi headerdagi `/anime`, `/doramas`, `/cartoons` sahifalaridan farqli eski UI ga tushib qoladi; yagona resolver + `/p/[slug]` redirecti barcha kirish nuqtalarini birlashtiradi.
+- Analogy: Yangi ochilgan asosiy zalga boshqa eshiklardan to'g'ri yo'l qo'yilib, foyedagi ko'rsatkich eski ombor eshigiga qarab qolsa, barcha yo'l belgilarini yangi zal eshigiga burib qo'yishga o'xshaydi.

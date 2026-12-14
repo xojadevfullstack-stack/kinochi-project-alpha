@@ -23,6 +23,38 @@ const DEDICATED_BASE_PATHS = new Set([
   "/cartoons",
 ]);
 
+const EXACT_SECTION_SLUGS = {
+  kinolar: "/movies",
+  kino: "/movies",
+  movie: "/movies",
+  movies: "/movies",
+  seriallar: "/series",
+  serial: "/series",
+  series: "/series",
+  anime: "/anime",
+  animelar: "/anime",
+  dorama: "/doramas",
+  doramalar: "/doramas",
+  multfilm: "/cartoons",
+  multfilmlar: "/cartoons",
+  cartoon: "/cartoons",
+  cartoons: "/cartoons",
+  animatsiya: "/cartoons",
+};
+
+export function resolveDynamicPageHref(slug, title = "") {
+  const rawSlug = String(slug || "").trim();
+  const slugNorm = rawSlug.toLowerCase();
+  const titleNorm = String(title || "").trim().toLowerCase();
+  if (EXACT_SECTION_SLUGS[slugNorm]) return EXACT_SECTION_SLUGS[slugNorm];
+  if (EXACT_SECTION_SLUGS[titleNorm]) return EXACT_SECTION_SLUGS[titleNorm];
+  const hay = `${slugNorm} ${titleNorm}`;
+  if (hay.includes("anime")) return "/anime";
+  if (hay.includes("dorama")) return "/doramas";
+  if (hay.includes("multfilm") || hay.includes("cartoon") || hay.includes("animatsiya")) return "/cartoons";
+  return `/p/${rawSlug}`;
+}
+
 function matchesSectionMetadata(item, { categoryIds = [], pageIds = [], keywords = [], includeTitle = false }) {
   if (!item || typeof item !== "object") return false;
   if (

@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth/AuthProvider";
 import { getHistory, HistoryItem } from "@/lib/api/history";
 import { fetchApi } from "@/lib/api";
 import MovieCard from "@/components/catalog/MovieCard";
+import HomeCarouselRow from "@/components/home/HomeCarouselRow";
 import { CatalogItem } from "@/lib/api/catalog";
 
 export interface ContinueItem {
@@ -257,94 +258,84 @@ export default function ContinueWatchingSection() {
     };
   }, [loadItems]);
 
-  return (
-    <section className="max-w-container-max mx-auto px-gutter mb-12 sm:mb-16 mt-6 relative z-20">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="font-headline-md text-lg sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold">
-          <span className="w-1 h-6 bg-primary rounded-full block" />
-          <span>Ko'rishni davom ettirish</span>
-        </h2>
-        {items.length > 0 && (
-          <Link
-            href="/profile?tab=history"
-            className="text-text-secondary hover:text-white text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1 group"
-          >
-            <span>Barchasi (Tarix)</span>
-            <span className="material-symbols-outlined text-[16px] group-hover:translate-x-0.5 transition-transform">
-              arrow_forward
-            </span>
-          </Link>
-        )}
+  const emptyOrLoadingNode = loading ? (
+    <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-4 pt-1">
+      {[1, 2, 3, 4].map((i) => (
+        <div
+          key={i}
+          className="w-[140px] sm:w-[170px] md:w-[200px] shrink-0 aspect-[2/3] rounded-xl bg-white/5 animate-pulse"
+        />
+      ))}
+    </div>
+  ) : items.length === 0 ? (
+    /* Empty State Card */
+    <div className="p-6 sm:p-8 rounded-2xl bg-white/[0.03] border border-white/10 backdrop-blur-md flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div className="flex items-center gap-4 text-center sm:text-left">
+        <div className="w-12 h-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+          <span className="material-symbols-outlined text-2xl">history</span>
+        </div>
+        <div>
+          <h3 className="text-sm sm:text-base font-bold text-white mb-1">
+            Davom ettirish uchun filmlar yo'q
+          </h3>
+          <p className="text-xs text-text-secondary max-w-md">
+            Biror kino yoki serialni tomosha qilishni boshlang, u avtomatik ravishda ushbu ro'yxatda paydo bo'ladi.
+          </p>
+        </div>
       </div>
+      <Link
+        href="/catalog"
+        className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs sm:text-sm border border-white/15 flex items-center gap-2 transition-all hover:scale-[1.02] active:scale-95 shrink-0"
+      >
+        <span className="material-symbols-outlined text-[18px]">movie</span>
+        <span>Katalogni ochish</span>
+      </Link>
+    </div>
+  ) : undefined;
 
-      {loading ? (
-        <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-4 pt-1">
-          {[1, 2, 3, 4].map((i) => (
-            <div
-              key={i}
-              className="w-[140px] sm:w-[170px] md:w-[200px] shrink-0 aspect-[2/3] rounded-xl bg-white/5 animate-pulse"
-            />
-          ))}
-        </div>
-      ) : items.length === 0 ? (
-        /* Empty State Card */
-        <div className="p-6 sm:p-8 rounded-2xl bg-white/[0.03] border border-white/10 backdrop-blur-md flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-4 text-center sm:text-left">
-            <div className="w-12 h-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
-              <span className="material-symbols-outlined text-2xl">history</span>
-            </div>
-            <div>
-              <h3 className="text-sm sm:text-base font-bold text-white mb-1">
-                Davom ettirish uchun filmlar yo'q
-              </h3>
-              <p className="text-xs text-text-secondary max-w-md">
-                Biror kino yoki serialni tomosha qilishni boshlang, u avtomatik ravishda ushbu ro'yxatda paydo bo'ladi.
-              </p>
-            </div>
-          </div>
-          <Link
-            href="/catalog"
-            className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs sm:text-sm border border-white/15 flex items-center gap-2 transition-all hover:scale-[1.02] active:scale-95 shrink-0"
+  return (
+    <HomeCarouselRow
+      title="Ko'rishni davom ettirish"
+      rightHref={items.length > 0 ? "/profile?tab=history" : undefined}
+      rightLabel="Barchasi (Tarix)"
+      rightIcon="arrow_forward"
+      showArrows={!loading && items.length > 0}
+      sectionClassName="max-w-container-max mx-auto px-gutter mb-12 sm:mb-16 mt-6 relative z-20"
+      headerClassName="flex items-center justify-between mb-4 gap-2"
+      titleClassName="font-headline-md text-lg sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold"
+      trackClassName="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1"
+      emptyState={emptyOrLoadingNode}
+    >
+      {items.map((item) => {
+        const cleanCode = item.code && !String(item.code).startsWith("http") && String(item.code) !== "0" ? String(item.code) : "";
+        const cleanId = item.id && !String(item.id).startsWith("http") && String(item.id) !== "0" ? String(item.id) : "";
+        const target = cleanId || cleanCode;
+        if (!target || target === "unknown" || target === "0") return null;
+
+        const targetHref = item.is_series ? `/series/${target}` : `/movie/${cleanCode || target}`;
+        const numericId = typeof item.id === "number" && item.id > 0 ? item.id : (Number(cleanId) || Number(cleanCode) || 0);
+
+        const catalogItem: CatalogItem = {
+          id: numericId,
+          code: cleanCode || (isNaN(Number(target)) ? target : undefined),
+          title: item.title,
+          poster_url: item.poster_url,
+          is_series: item.is_series,
+          genres: item.genres || (item.is_series ? "Serial" : "Kino"),
+          release_year: item.release_year || null,
+          imdb_rating: item.imdb_rating ?? null,
+          tmdb_rating: null,
+        };
+
+        return (
+          <div
+            key={`cw-${item.id}-${item.code || ""}`}
+            className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start"
           >
-            <span className="material-symbols-outlined text-[18px]">movie</span>
-            <span>Katalogni ochish</span>
-          </Link>
-        </div>
-      ) : (
-        /* Scrollable List of In-Progress Cards */
-        <div className="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1">
-          {items.map((item) => {
-            const cleanCode = item.code && !String(item.code).startsWith("http") && String(item.code) !== "0" ? String(item.code) : "";
-            const cleanId = item.id && !String(item.id).startsWith("http") && String(item.id) !== "0" ? String(item.id) : "";
-            const target = cleanId || cleanCode;
-            if (!target || target === "unknown" || target === "0") return null;
-
-            const targetHref = item.is_series ? `/series/${target}` : `/movie/${cleanCode || target}`;
-            const numericId = typeof item.id === "number" && item.id > 0 ? item.id : (Number(cleanId) || Number(cleanCode) || 0);
-
-            const catalogItem: CatalogItem = {
-              id: numericId,
-              code: cleanCode || (isNaN(Number(target)) ? target : undefined),
-              title: item.title,
-              poster_url: item.poster_url,
-              is_series: item.is_series,
-              genres: item.genres || (item.is_series ? "Serial" : "Kino"),
-              release_year: item.release_year || null,
-              imdb_rating: item.imdb_rating ?? null,
-              tmdb_rating: null,
-            };
-
-            return (
-              <div
-                key={`cw-${item.id}-${item.code || ""}`}
-                className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start"
-              >
-                <MovieCard item={catalogItem} statusBadge="in_progress" href={targetHref} />
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
+            <MovieCard item={catalogItem} statusBadge="in_progress" href={targetHref} />
+          </div>
+        );
+      })}
+    </HomeCarouselRow>
   );
 }
