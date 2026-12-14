@@ -329,6 +329,139 @@ async def auto_pick_catalog_movie(
     )
 
 
+async def enqueue_unposted_catalog_jobs(
+    db: AsyncSession,
+    *,
+    limit: int = 200,
+    include_series: bool = True,
+    resume_paused: bool = False,
+) -> dict[str, int]:
+    """Queue eligible published movies/series without SMM jobs and optionally resume paused jobs."""
+    resumed_paused = 0
+    movies_queued = 0
+    series_queued = 0
+    budget = max(1, int(limit))
+
+    used_codes = set(
+        str(c).strip()
+        for c in (await db.execute(select(SmmClipJobModel.movie_code).where(SmmClipJobModel.status != "paused"))).scalars().all()
+        if c
+    )
+    if resume_paused:
+        paused_rows = (
+            await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "paused").order_by(SmmClipJobModel.id.asc()))
+        ).scalars().all()
+        for job in paused_rows:
+            if budget <= 0:
+                break
+            code = (job.movie_code or "").strip()
+            if code and code in used_codes:
+                continue
+            job.status = "generating"
+            job.progress_pct = 0
+            job.progress_stage = "Navbatga qaytarildi"
+            if code:
+                used_codes.add(code)
+            resumed_paused += 1
+            budget -= 1
+
+    if budget > 0:
+        used_movie_ids = select(SmmClipJobModel.media_id).where(
+            SmmClipJobModel.media_type == "movie", SmmClipJobModel.media_id.isnot(None)
+        )
+        has_m_storage = exists(
+            select(MovieTranslationModel.id).where(
+                MovieTranslationModel.movie_id == MovieModel.id,
+                MovieTranslationModel.storage_channel_message_id.isnot(None),
+            )
+        )
+        movies = (
+            await db.execute(
+                select(MovieModel)
+                .where(
+                    MovieModel.publish_status == "published",
+                    or_(MovieModel.is_18_plus.is_(False), MovieModel.is_18_plus.is_(None)),
+                    has_m_storage,
+                    MovieModel.id.notin_(used_movie_ids),
+                )
+                .order_by(func.coalesce(MovieModel.release_year, 0).desc(), func.coalesce(MovieModel.imdb_rating, 0.0).desc(), MovieModel.id.desc())
+                .limit(budget * 2)
+            )
+        ).scalars().all()
+        for m in movies:
+            if budget <= 0:
+                break
+            code = (getattr(m, "short_code", None) or m.code or "").strip()
+            if not code or code in used_codes:
+                continue
+            ok, _ = is_media_smm_eligible(bool(getattr(m, "is_18_plus", False)), m.genres, m.title)
+            if not ok:
+                continue
+            await enqueue_smm_clip_job(db=db, movie_code=code, title=m.title, media_id=m.id, media_type="movie")
+            used_codes.add(code)
+            movies_queued += 1
+            budget -= 1
+
+    if include_series and budget > 0:
+        used_series_ids = (
+            select(SeasonModel.series_id)
+            .join(EpisodeModel, EpisodeModel.season_id == SeasonModel.id)
+            .join(SmmClipJobModel, (SmmClipJobModel.media_type == "episode") & (SmmClipJobModel.media_id == EpisodeModel.id))
+        )
+        has_ep_storage = exists(
+            select(EpisodeTranslationModel.id).where(
+                EpisodeTranslationModel.episode_id == EpisodeModel.id,
+                EpisodeTranslationModel.storage_channel_message_id.isnot(None),
+            )
+        )
+        ser_rows = (
+            await db.execute(
+                select(SeriesModel)
+                .where(
+                    SeriesModel.publish_status == "published",
+                    or_(SeriesModel.is_18_plus.is_(False), SeriesModel.is_18_plus.is_(None)),
+                    SeriesModel.id.notin_(used_series_ids),
+                )
+                .order_by(func.coalesce(SeriesModel.release_year, 0).desc(), func.coalesce(SeriesModel.imdb_rating, 0.0).desc(), SeriesModel.id.desc())
+                .limit(budget * 2)
+            )
+        ).scalars().all()
+        for ser in ser_rows:
+            if budget <= 0:
+                break
+            ok, _ = is_media_smm_eligible(bool(getattr(ser, "is_18_plus", False)), getattr(ser, "genres", None), ser.title)
+            if not ok:
+                continue
+            first_ep = (
+                await db.execute(
+                    select(EpisodeModel, SeasonModel)
+                    .join(SeasonModel, EpisodeModel.season_id == SeasonModel.id)
+                    .where(SeasonModel.series_id == ser.id, has_ep_storage)
+                    .order_by(SeasonModel.season_number.asc(), EpisodeModel.episode_number.asc())
+                    .limit(1)
+                )
+            ).first()
+            if not first_ep:
+                continue
+            ep, sn = first_ep
+            ep_code = (getattr(ep, "short_code", None) or ep.code or "").strip()
+            if not ep_code or ep_code in used_codes:
+                continue
+            ep_title = f"{ser.title} S{int(sn.season_number):02d}E{int(ep.episode_number):02d}"
+            await enqueue_smm_clip_job(db=db, movie_code=ep_code, title=ep_title, media_id=ep.id, media_type="episode")
+            used_codes.add(ep_code)
+            series_queued += 1
+            budget -= 1
+
+    await db.flush()
+    return {
+        "movies_queued": movies_queued,
+        "series_queued": series_queued,
+        "resumed_paused": resumed_paused,
+        "total_queued": movies_queued + series_queued + resumed_paused,
+    }
+
+
 async def assign_clip_number_if_missing(db: AsyncSession, job: SmmClipJobModel) -> int:
     """Assign sequential clip_number (MAX+1) only once a clip is ready, avoiding PK gaps."""
     existing_num = getattr(job, "clip_number", None)

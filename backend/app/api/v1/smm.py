@@ -306,6 +306,25 @@ async def get_smm_progress(db: AsyncSession = Depends(get_db_session), _admin: d
     }
 
 
+@router.post("/enqueue-unposted")
+async def enqueue_unposted_smm_jobs_endpoint(
+    limit: int = Query(200, ge=1, le=500),
+    include_series: bool = Query(True),
+    resume_paused: bool = Query(True),
+    db: AsyncSession = Depends(get_db_session),
+    _admin: dict = Depends(get_current_admin),
+):
+    """Queue all published eligible movies/series missing SMM clip jobs and resume paused jobs."""
+    _ensure_repo_root_on_path()
+    from scraper.smm_worker import enqueue_unposted_catalog_jobs
+
+    res = await enqueue_unposted_catalog_jobs(
+        db, limit=limit, include_series=include_series, resume_paused=resume_paused
+    )
+    await db.commit()
+    return res
+
+
 @router.post("/jobs", status_code=status.HTTP_201_CREATED)
 async def create_smm_job(
     payload: SmmClipJobCreate,
