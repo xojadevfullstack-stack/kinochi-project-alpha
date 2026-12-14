@@ -14,6 +14,7 @@ _ACTION_LABELS = {
     "smm_approve": "✅ Klipp tasdiqlandi va nashr navbatiga qo'shildi.",
     "smm_publish": "🚀 Klipp darhol kanalga chiqarish navbatiga yuborildi!",
     "smm_reject": "❌ Klipp rad etildi.",
+    "smm_recut": "🔄 Klipp Auto AI orqali qayta kesishga yuborildi.",
 }
 
 
@@ -28,9 +29,9 @@ def _is_smm_admin(user_id: int) -> bool:
     return True if not allowed else user_id in allowed
 
 
-@router.callback_query(F.data.startswith(("smm_approve:", "smm_publish:", "smm_reject:")))
+@router.callback_query(F.data.startswith(("smm_approve:", "smm_publish:", "smm_reject:", "smm_recut:")))
 async def handle_smm_callback(callback: CallbackQuery) -> None:
-    """Handle admin approve / publish now / reject inline buttons from SMM preview messages."""
+    """Handle admin approve / publish now / reject / recut inline buttons from SMM preview messages."""
     try:
         user_id = getattr(getattr(callback, "from_user", None), "id", 0)
         if not _is_smm_admin(int(user_id)):
@@ -44,7 +45,7 @@ async def handle_smm_callback(callback: CallbackQuery) -> None:
             return
 
         job_id = int(raw_id)
-        action = "reject" if prefix == "smm_reject" else "approve"
+        action = "reject" if prefix == "smm_reject" else ("recut" if prefix == "smm_recut" else "approve")
         publish_now = prefix == "smm_publish"
 
         result = await api_client.act_on_smm_job(

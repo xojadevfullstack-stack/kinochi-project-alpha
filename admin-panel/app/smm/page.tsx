@@ -259,8 +259,9 @@ export default function SmmStudioPage() {
 
   const runAction = async (id: number, action: "approve" | "reject" | "recut", body?: { start_sec?: number; duration_sec?: number; publish_now?: boolean }) => {
     try {
-      if (action === "recut" && typeof body?.start_sec === "number") {
-        setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, start_sec: body.start_sec!, status: "generating", progress_pct: 0 } : j)));
+      if (action === "recut") {
+        const nextStart = typeof body?.start_sec === "number" ? body.start_sec : 0;
+        setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, start_sec: nextStart, clip_path: null, status: "generating", progress_pct: 0 } : j)));
         setBrokenVideo((prev) => ({ ...prev, [id]: false }));
       }
       await fetchApi(`/smm/jobs/${id}/${action}`, { method: "POST", body: body ? JSON.stringify(body) : undefined });
@@ -682,6 +683,7 @@ export default function SmmStudioPage() {
             <div className="flex gap-2">
               <input placeholder="Yangi soniya" value={recutStart[job.id] ?? String(job.start_sec)} onChange={(e) => setRecutStart({ ...recutStart, [job.id]: e.target.value })} className="w-24 bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white" />
               <button onClick={() => runAction(job.id, "recut", { start_sec: Number(recutStart[job.id] ?? job.start_sec), duration_sec: job.duration_sec })} className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-white">Qayta kesish</button>
+              <button onClick={() => runAction(job.id, "recut", { start_sec: 0, duration_sec: job.duration_sec })} title="AI avtomatik yangi xavfsiz sahna tanlaydi" className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-white">Auto AI</button>
             </div>
             <div className="grid grid-cols-3 gap-2 pt-1">
               <button disabled={!job.clip_path} onClick={() => runAction(job.id, "approve", { publish_now: false })} className="py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 disabled:cursor-not-allowed text-xs text-white font-medium">Tasdiqlash</button>

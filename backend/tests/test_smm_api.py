@@ -258,3 +258,49 @@ def test_smm_job_supports_clip_mode_and_hook_text_and_28s_default(admin_client):
     assert body["duration_sec"] == 28.0
 
 
+def test_smm_recut_endpoints_clear_stale_clip_and_allow_bot_auto_recut(client, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "BOT_API_SECRET", "bot_secret_recut")
+    monkeypatch.delenv("ADMIN_IDS", raising=False)
+    monkeypatch.delenv("SMM_ADMIN_TELEGRAM_ID", raising=False)
+
+    app.dependency_overrides[get_current_admin] = lambda: {"id": 1, "username": "xojadevops", "role": "superadmin"}
+    try:
+        client.put("/api/v1/smm/settings", json={"admin_telegram_id": "1990156236"})
+        created = client.post(
+            "/api/v1/smm/jobs",
+            json={"media_type": "movie", "movie_code": "1018", "title": "Titanlar hujumi", "start_sec": 5990.0, "clip_path": "uploads/smm/clip_75.mp4"},
+        )
+        assert created.status_code == 201
+        jid = created.json()["id"]
+
+        # Admin Auto-AI recut without explicit start_sec resets to 0.0 and clears stale clip_path
+        r_admin = client.post(f"/api/v1/smm/jobs/{jid}/recut", json={})
+        assert r_admin.status_code == 200
+        j_admin = r_admin.json()
+        assert j_admin["status"] == "generating"
+        assert j_admin["start_sec"] == 0.0
+        assert j_admin["clip_path"] is None
+    finally:
+        app.dependency_overrides.pop(get_current_admin, None)
+
+    # Bot endpoint blocks unauthorized user and supports authorized admin auto recut
+    bad_bot = client.post(
+        f"/api/v1/smm/bot/jobs/{jid}/recut",
+        json={"telegram_user_id": 111111},
+        headers={"X-Bot-Secret": "bot_secret_recut"},
+    )
+    assert bad_bot.status_code == 403
+
+    ok_bot = client.post(
+        f"/api/v1/smm/bot/jobs/{jid}/recut",
+        json={"telegram_user_id": 1990156236},
+        headers={"X-Bot-Secret": "bot_secret_recut"},
+    )
+    assert ok_bot.status_code == 200
+    assert ok_bot.json()["status"] == "generating"
+    assert ok_bot.json()["start_sec"] == 0.0
+
+
+

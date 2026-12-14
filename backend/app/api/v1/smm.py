@@ -62,9 +62,15 @@ class SmmBotRejectRequest(BaseModel):
     telegram_user_id: int | None = None
 
 
+class SmmBotRecutRequest(BaseModel):
+    start_sec: float | None = Field(default=None, ge=0.0)
+    duration_sec: float | None = Field(default=None, ge=10.0, le=90.0)
+    telegram_user_id: int | None = None
+
+
 class SmmRecutRequest(BaseModel):
-    start_sec: float = Field(ge=0.0)
-    duration_sec: float = Field(default=45.0, ge=10.0, le=90.0)
+    start_sec: float | None = Field(default=None, ge=0.0)
+    duration_sec: float | None = Field(default=None, ge=10.0, le=90.0)
 
 
 async def _get_or_create_settings(db: AsyncSession) -> SmmSettingsModel:
@@ -400,22 +406,37 @@ async def approve_smm_job(
     return updated
 
 
-@router.post("/jobs/{job_id}/recut")
-async def recut_smm_job(
-    job_id: int,
-    payload: SmmRecutRequest,
-    db: AsyncSession = Depends(get_db_session),
-    _admin: dict = Depends(get_current_admin),
-):
-    job = await _get_job_or_404(db, job_id)
-    job.start_sec = payload.start_sec
-    job.duration_sec = payload.duration_sec
+async def _apply_recut(
+    db: AsyncSession,
+    job: SmmClipJobModel,
+    start_sec: float | None = None,
+    duration_sec: float | None = None,
+) -> SmmClipJobModel:
+    job.start_sec = float(start_sec) if start_sec is not None else 0.0
+    if duration_sec is not None:
+        job.duration_sec = float(duration_sec)
+    job.clip_path = None
+    job.clip_storage_message_id = None
+    job.scheduled_at = None
+    job.error_message = None
     job.status = "generating"
     job.progress_pct = 0
     job.progress_stage = "Qayta kesish kutilmoqda"
     await db.flush()
     await db.refresh(job)
     return job
+
+
+@router.post("/jobs/{job_id}/recut")
+async def recut_smm_job(
+    job_id: int,
+    payload: SmmRecutRequest | None = None,
+    db: AsyncSession = Depends(get_db_session),
+    _admin: dict = Depends(get_current_admin),
+):
+    req = payload or SmmRecutRequest()
+    job = await _get_job_or_404(db, job_id)
+    return await _apply_recut(db, job, start_sec=req.start_sec, duration_sec=req.duration_sec)
 
 
 @router.post("/jobs/{job_id}/reject")
@@ -475,6 +496,19 @@ async def bot_reject_smm_job(
     await _verify_bot_admin_user(db, req.telegram_user_id)
     job = await _get_job_or_404(db, job_id)
     return await _apply_reject(db, job)
+
+
+@router.post("/bot/jobs/{job_id}/recut")
+async def bot_recut_smm_job(
+    job_id: int,
+    payload: SmmBotRecutRequest | None = None,
+    db: AsyncSession = Depends(get_db_session),
+    _: None = Depends(_verify_bot_secret),
+):
+    req = payload or SmmBotRecutRequest()
+    await _verify_bot_admin_user(db, req.telegram_user_id)
+    job = await _get_job_or_404(db, job_id)
+    return await _apply_recut(db, job, start_sec=req.start_sec, duration_sec=req.duration_sec)
 
 
 _RESTORE_LOCKS: dict[str, asyncio.Lock] = {}

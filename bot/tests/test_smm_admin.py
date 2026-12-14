@@ -18,11 +18,12 @@ async def test_smm_callback_requires_admin_and_executes_actions(monkeypatch):
     mock_act.assert_not_awaited()
     assert cb_unauth.answer.await_args_list[0].kwargs.get("show_alert") is True
 
-    # Authorized admin triggers approve, publish, reject cleanly
+    # Authorized admin triggers approve, publish, reject, recut cleanly
     for data, expected_action, expected_pub in [
         ("smm_approve:7", "approve", False),
         ("smm_publish:7", "approve", True),
         ("smm_reject:7", "reject", False),
+        ("smm_recut:7", "recut", False),
     ]:
         cb = MagicMock()
         cb.from_user = MagicMock(id=111222)

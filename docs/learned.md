@@ -460,3 +460,7 @@
 ## Fail-Closed Vision Ad Screening & PTS-Scaled Audio-First Subtitles (`smm_scene_scorer.py` + `smm_pipeline.py` + `smm_clipper.py`)
 - Concept: **Fail-Closed Safety Screening + Audio-First PTS-Aligned Subtitling** — Vision API `ReadTimeout` paytida `is_clean=True` qaytarish yoki burchak `blur_boxes` borligi sabab `has_ad_banner=True` ni o'tkazib yuborish qimor bannerli (#75) kliplarni chiqarib yuboradi, OpenSubtitles (`effective_dur / srt_end_sec`) ni dublyaj audiosidan oldin qo'yish va `.ass` vaqtini `setpts=0.98*(PTS-STARTPTS)` ga ko'paytirmaslik esa subtitrlarni siljitadi.
 - Analogy: Qorovul uxlab qolsa darvozani ochiq qoldirmasdan yopiq saqlash (fail-closed) va qo'shiqchi ovozini begona tarjima qog'ozidan emas, to'g'ridan-to'g'ri studiya mikrofonidan tezlik sozlagichi (`0.98x`) bilan baravar yozib olishga o'xshaydi.
+
+## Clean Auto-AI Recut & Telegram Callback Parity (`smm.py` + `smm_admin.py` + `admin-panel/app/smm/page.tsx`)
+- Concept: **Shared State-Reset Recut Helper (`_apply_recut`) + Multi-Channel Parity (Admin UI & Telegram)** — Qayta kesishda faqat `status='generating'` emas, balki `start_sec=0.0`, `clip_path=None`, `clip_storage_message_id=None`, `scheduled_at=None` tozalanmasa worker yana eski kadr/video bilan ishlaydi; umumiy helper admin JWT va Telegram Bot endpointlarida bir xil xavfsiz resetni ta'minlaydi.
+- Analogy: Gazeta sahifasida rasm xato chiqsa ustiga "qayta bos" yorlig'i yopishtirish bilan cheklanmay, eski qolip va taymerni ham olib tashlab fotografa "boshqa toza joydan qaytadan surat ol" deb buyruq berishga o'xshaydi.

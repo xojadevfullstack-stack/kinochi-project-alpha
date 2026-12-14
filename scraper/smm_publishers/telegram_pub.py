@@ -155,6 +155,7 @@ async def send_admin_smm_preview(
                 ],
                 [
                     {"text": "❌ Rad etish", "callback_data": f"smm_reject:{job_id}"},
+                    {"text": "🔄 Qayta kesish", "callback_data": f"smm_recut:{job_id}"},
                     {"text": "🎛 Admin Panel (/smm)", "url": admin_panel_url},
                 ],
             ]

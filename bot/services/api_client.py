@@ -596,10 +596,11 @@ class APIClient:
         publish_now: bool = False,
         telegram_user_id: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Execute approve/publish/reject on an SMM clip job via bot secret endpoint."""
+        """Execute approve/publish/reject/recut on an SMM clip job via bot secret endpoint."""
         try:
-            endpoint = f"/smm/bot/jobs/{job_id}/{'reject' if action == 'reject' else 'approve'}"
-            body: Dict[str, Any] = {} if action == "reject" else {"publish_now": publish_now}
+            op = action if action in ("reject", "recut") else "approve"
+            endpoint = f"/smm/bot/jobs/{job_id}/{op}"
+            body: Dict[str, Any] = {} if op != "approve" else {"publish_now": publish_now}
             if telegram_user_id is not None:
                 body["telegram_user_id"] = int(telegram_user_id)
             resp = await self.client.post(endpoint, json=body)
