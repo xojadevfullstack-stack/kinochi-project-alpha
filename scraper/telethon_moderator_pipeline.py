@@ -660,10 +660,24 @@ def pick_best_series_search_button(
 
 
 
-def extract_quality_ladder(buttons: Any) -> List[Dict[str, Any]]:
+def _parse_button_size_mb(text: str) -> Optional[float]:
+    """Parse explicit file size (e.g. '977 MB', '2.4 GB') from quality button label."""
+    if not text:
+        return None
+    m_gb = re.search(r"(\d+(?:[.,]\d+)?)\s*gb\b", text, re.IGNORECASE)
+    if m_gb:
+        return float(m_gb.group(1).replace(",", ".")) * 1024.0
+    m_mb = re.search(r"(\d+(?:[.,]\d+)?)\s*mb\b", text, re.IGNORECASE)
+    if m_mb:
+        return float(m_mb.group(1).replace(",", "."))
+    return None
+
+
+def extract_quality_ladder(buttons: Any, prefer_max_rank: Optional[int] = None) -> List[Dict[str, Any]]:
     """
-    Tugmalardan barcha sifatlarni ajratib oladi va eng yuqori sifatdan pastga qarab tartiblaydi:
-    4K (2160) -> 2K (1440) -> 1080p (1080) -> 720p (720) -> 480p (480) -> 360p (360)
+    Tugmalardan barcha sifatlarni ajratib oladi va tartiblaydi.
+    prefer_max_rank=720 bo'lsa: avval <=720p (720 -> 480 -> 360) olinadi;
+    faqat <=720p tugma umuman bo'lmagandagina >720p (1080 -> 2K -> 4K) qoladi.
     """
     ladder = []
     if not buttons:
@@ -702,6 +716,14 @@ def extract_quality_ladder(buttons: Any) -> List[Dict[str, Any]]:
                     "label": label,
                     "btn": btn
                 })
+
+    if prefer_max_rank is not None and ladder:
+        under_cap = [x for x in ladder if x["rank"] <= prefer_max_rank]
+        if under_cap:
+            under_cap.sort(key=lambda x: x["rank"], reverse=True)
+            return under_cap
+        ladder.sort(key=lambda x: x["rank"])
+        return ladder
 
     ladder.sort(key=lambda x: x["rank"], reverse=True)
     return ladder
@@ -5620,7 +5642,8 @@ class TelethonModeratorPipeline:
         if max_file_size_mb is None:
             max_file_size_mb = 1980.0
 
-        ladder = extract_quality_ladder(card_msg.buttons)
+        prefer_max_rank = 720 if "asilmedia" in (bot or "").lower() else None
+        ladder = extract_quality_ladder(card_msg.buttons, prefer_max_rank=prefer_max_rank)
         if not ladder:
             for r_idx, row in enumerate(card_msg.buttons or []):
                 for c_idx, btn in enumerate(row):
@@ -5636,6 +5659,12 @@ class TelethonModeratorPipeline:
             logger.warning(f"[@{bot}] Sifat tugmalari topilmadi!")
             return None, "720p"
 
+        filtered_ladder = [
+            q for q in ladder
+            if (_parse_button_size_mb(q.get("text", "")) or 0.0) <= max_file_size_mb
+        ]
+        if filtered_ladder:
+            ladder = filtered_ladder
         logger.info(f"[@{bot}] Sifatlar kaskadi (yuqoridan pastga): {[q['label'] for q in ladder]}")
 
         def is_valid_vid(m):
@@ -5870,9 +5899,9 @@ class TelethonModeratorPipeline:
             return await self._fetch_kinochilar_video(item=item, query=exact_code or (item.title if item else ""), year=item.year if item else None)
 
         if is_uzmovie:
-            # M3: Uzmovi uchun nom bo'yicha inline qidiruv taqiqlanadi: faqat aniq kod!
-            # Agar kod bo'lmasa yoki site ID >6 xonali bo'lib aniq bot kodi bo'lmasa -> needs_review ("no_exact_code")
-            if not exact_code or not exact_code.isdigit():
+            # M3: Sayt ID si kodga ega bo'lmasa needs_review ('no_exact_code'); faqat tg_inline:// bot-inline ruxsat etiladi
+            is_bot_inline_item = bool(item and str(getattr(item, "url", "") or "").startswith("tg_inline://"))
+            if (not exact_code or not exact_code.isdigit()) and not is_bot_inline_item:
                 logger.warning(f"[@UzmovieTV_Bot] Aniq kod topilmadi ({getattr(item, 'id', None)}) -> needs_review ('no_exact_code')")
                 if item:
                     item.status = "needs_review"
@@ -5888,7 +5917,7 @@ class TelethonModeratorPipeline:
                     item.error_message = "uzmovi_code_unverified"
                     QueueManager().update_status(item.id, "needs_review", error_message="uzmovi_code_unverified")
                 return None
-            return await self._fetch_uzmovie_video(query=exact_code, code=exact_code, item=item)
+            return await self._fetch_uzmovie_video(query=exact_code or (getattr(item, "title", None) or ""), code=exact_code, item=item)
 
         # Asilmedia (faqat asilmedia source uchun)
         if not exact_code:

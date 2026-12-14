@@ -233,18 +233,63 @@ def _detect_inline_media_type(title: str, description: str) -> str:
     return "movie"
 
 
+async def _hydrate_source_cooldowns_from_db(session_factory: Any = None) -> None:
+    """Restore active donor bot flood cooldowns from recent queued DB items across restarts."""
+    from app.infrastructure.db.models.ingest_item import IngestItemModel
+
+    if session_factory is None:
+        from app.infrastructure.db.session import async_session_factory
+        session_factory = async_session_factory
+    try:
+        async with session_factory() as db:
+            rows = (
+                await db.execute(
+                    select(IngestItemModel)
+                    .where(
+                        IngestItemModel.source.in_(FORWARD_ONLY_SOURCES),
+                        IngestItemModel.status == "queued",
+                        IngestItemModel.reason.isnot(None),
+                    )
+                    .order_by(IngestItemModel.updated_at.desc())
+                    .limit(12)
+                )
+            ).scalars().all()
+    except Exception as exc:
+        logger.debug("Source cooldown hydration skipped: %s", exc)
+        return
+    now_utc = datetime.now(timezone.utc)
+    now_mono = time.monotonic()
+    for row in rows:
+        src = getattr(row, "source", None)
+        reason = getattr(row, "reason", None) or ""
+        upd = getattr(row, "updated_at", None)
+        if not src or not reason or not upd:
+            continue
+        flood_sec = _parse_flood_sleep_seconds(reason)
+        if flood_sec is None:
+            continue
+        upd_utc = upd if upd.tzinfo else upd.replace(tzinfo=timezone.utc)
+        remaining = flood_sec - (now_utc - upd_utc).total_seconds()
+        if remaining > 0:
+            _SOURCE_COOLDOWN_UNTIL[src] = max(_SOURCE_COOLDOWN_UNTIL.get(src, 0.0), now_mono + remaining)
+
+
 async def _claim_forward_item(
     qm: QueueManager,
     worker_id: str = "render_forward",
     prefer_idx: int | None = None,
     media_order: list[str] | None = None,
     allow_generic_fallback: bool = True,
+    allow_anime_source: bool = True,
 ) -> Any:
     """Claim one queued item ordered by deficit media_types first, skipping sources in flood cooldown."""
     now_mono = time.monotonic()
     offset = (datetime.now(TASHKENT_TZ).hour if prefer_idx is None else prefer_idx) % len(FORWARD_ONLY_SOURCES)
     ordered = FORWARD_ONLY_SOURCES[offset:] + FORWARD_ONLY_SOURCES[:offset]
-    ready = [s for s in ordered if _SOURCE_COOLDOWN_UNTIL.get(s, 0.0) <= now_mono]
+    ready = [
+        s for s in ordered
+        if _SOURCE_COOLDOWN_UNTIL.get(s, 0.0) <= now_mono and (allow_anime_source or s in NON_ANIME_SOURCES)
+    ]
     if not ready:
         return None
 
@@ -372,13 +417,18 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
         qm_factory = async_session_factory
     qm = QueueManager(session_factory=qm_factory)
     await qm.recover_stale_in_progress_async(max_age_seconds=900)
+    await _hydrate_source_cooldowns_from_db(qm_factory)
     counts = await _count_published_by_media_type(qm_factory)
     media_order = compute_media_type_priority(counts)
+    total_pub = sum(max(0, int(v or 0)) for v in (counts or {}).values())
+    anime_over_cap = total_pub >= 20 and (max(0, int(counts.get("anime", 0) or 0)) / total_pub) > (DEFAULT_CATALOG_TARGET_SHARES["anime"] * 1.5)
     non_anime_order = [m for m in media_order if m != "anime"]
     item = await _claim_forward_item(qm, prefer_idx=prefer_idx, media_order=non_anime_order, allow_generic_fallback=False)
     if item is None:
         await _refresh_forward_queues_if_empty(qm)
-        item = await _claim_forward_item(qm, prefer_idx=prefer_idx, media_order=media_order)
+        item = await _claim_forward_item(
+            qm, prefer_idx=prefer_idx, media_order=media_order, allow_anime_source=(not anime_over_cap)
+        )
     if item is None:
         return {"processed": 0, "skipped": "empty_queue"}
     if getattr(item, "source", None) not in FORWARD_ONLY_SOURCES:

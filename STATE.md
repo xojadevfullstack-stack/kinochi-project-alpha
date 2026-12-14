@@ -4,14 +4,12 @@
 Vebsayt (`TelegramWatchButton`, TMA swipe qulfi, ixcham mobil media sahifa, OS qurilma Light/Dark mavzusi, jonli `/auth/public-config` + `stream_enabled` VPS darvozasi), Bot (kanal obunasi normallashtirish va WebApp auto-login) hamda Admin Panel tuzatishlari tayyorlanib tekshirilmoqda; VPS/domen olinmaguncha web stream tugmalari `STREAM_SERVICE_URL` bo'shligi sababli yopib qo'yildi.
 
 ## In progress (slice, branch)
-- Slice: `Restore TOP 10 Podium Pool to Pre-Year-Sort (sort=latest) on Home Page`.
-- Branch: `feat/smm-autopilot` & `main` (pushed).
+- Slice: `Donor Bot 720p Quota Guard, DB Flood Cooldown, Uzmovi tg_inline Bypass & Anime Over-Cap Guard` (ready locally for commit/push).
+- Branch: `feat/smm-autopilot` & `main` (uncommitted Slice 1 local changes).
 
 ## Blocked
-- `@asilmediabot` ustida avtopilot sessiyasida flood wait faol (~181 daqiqa, ~23:15 Toshkent vaqtigacha; izolyatsiya qilingan, boshqa manbalarga xalaqit bermaydi).
-- Render `/health` da ba'zan Redis/Gemini kvota ogohlantirishi bo'lishi mumkin; joriy YouTube OAuth tokeni yangilangan (`7/7 Faol`).
-- `@UzmovieTV_Bot` da yangi `uzmovi.net` filmlari (*Ayol makri* `9164`, *Ajrashaman* `9219`) mavjud emas (`needs_review` / `not_in_donor_bot` — Render forward-only bo'lgani uchun sayt pleeridan yuklanmaydi).
-- Jonli web stream (`streamer/`) uchun VPS/domen tayyorlanguncha `STREAM_SERVICE_URL` bo'sh qoldirilgan (`stream_enabled: false`).
+- `@asilmediabot` ustida 30 ta kunlik limit tugagan (`~11 soat 59 daqiqa` kutish); yangi `720p -> 480p -> 360p` va DB cooldown kodi push/deploy qilingandan keyin `1 kino = 1 fayl` rejimida ishlaydi.
+- Make.com da foydalanuvchi ko'rsatgan `Kot Bich` akkauntida faqat 2 ta *Insights/Stats* scenario (`7280547`, `7280357`, `3-dek` dan beri) bor va Dec 11/13/14 da `0` kredit ishlatilgan; `MAKE_WEBHOOK_URL` ulangan 2-Make.com akkauntining Reels Publish scenario'si va `YOUTUBE_REFRESH_TOKEN` (`HTTP 400`) yangilanishi kutilmoqda.
 
 ## Next step (one task)
 - Render A va Render B env da `PUBLIC_API_BASE_URL` ni `https://kinochi-project-alpha.onrender.com` ga tuzatish, o'zgarishlarni push/deploy qilish (`Render A`, `Render B`, `Vercel`) va foydalanuvchi ruxsat berishi bilan 4 ta donor Telegram kanal (`Uzmovie TV`, `AsilMedia.Net`, `ANITOOBtv`, `Animelar`) rejasini boshlash.
