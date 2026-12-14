@@ -294,10 +294,6 @@ export default async function Home() {
 
       <RecommendationsSection />
 
-      {/* iTV Style Multi-Row Animated Marquee Section */}
-      <MediaMarqueeSection items={allRecentItems} />
-
-
       {/* Horizontal Scrolling Rows for Bo'limlar */}
       <div className="space-y-margin-desktop py-4 relative z-20 bg-transparent">
         <MovieRow title="Kinolar" items={latestMovies} />
@@ -313,6 +309,10 @@ export default async function Home() {
           />
         ))}
       </div>
+
+      {/* iTV Style 3-Row Bento Animated Marquee Section (Before Footer) */}
+      <MediaMarqueeSection items={allRecentItems} />
+
       {/* Interactive First-Time Spotlight Onboarding */}
       <OnboardingSpotlight />
     </>

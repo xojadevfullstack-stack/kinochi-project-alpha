@@ -468,3 +468,7 @@
 ## Canonical Section Routing & Shared Carousel Controls (`catalogIsolationHelpers.mjs` + `HomeCarouselRow.tsx`)
 - Concept: **Canonical Section Resolver (`resolveDynamicPageHref`) & Redirect Parity** — Bosh sahifa karuseli va `CatalogTypeNav` `/p/anime` kabi eski dinamik slugga link berib tursa, foydalanuvchi headerdagi `/anime`, `/doramas`, `/cartoons` sahifalaridan farqli eski UI ga tushib qoladi; yagona resolver + `/p/[slug]` redirecti barcha kirish nuqtalarini birlashtiradi.
 - Analogy: Yangi ochilgan asosiy zalga boshqa eshiklardan to'g'ri yo'l qo'yilib, foyedagi ko'rsatkich eski ombor eshigiga qarab qolsa, barcha yo'l belgilarini yangi zal eshigiga burib qo'yishga o'xshaydi.
+
+## ITV Bento Marquee Restoration (`MediaMarqueeSection.tsx` + `globals.css`)
+- Concept: **Explicit Grid Track Bento Modules & CSS Suppression Hygiene** — `globals.css` dagi `body.pure-minimal section:has(.animate-marquee-left) { display: none !important; }` qoidasi komponentni DOM dan yashirib qo'ygan edi; `grid-rows-3` bilan qator balandliklarini aniq berish `row-span-2 col-span-2` bento kataklarining bo'yi `0` bo'lib qolishini oldini oladi.
+- Analogy: Do'kon vitrinasi tayyor bo'lsa ham oldiga qora parda (`display: none`) tortib qo'yilganiga o'xshaydi — pardani olib, javonlarni katta-kichik shisha tokchalarga aniq o'lcham bilan terish kerak.

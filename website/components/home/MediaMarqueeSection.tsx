@@ -21,53 +21,52 @@ interface MediaMarqueeSectionProps {
   items: MediaMarqueeItem[];
 }
 
+type BentoGroup =
+  | { kind: "top-large"; items: [MediaMarqueeItem, MediaMarqueeItem, MediaMarqueeItem] }
+  | { kind: "bottom-large"; items: [MediaMarqueeItem, MediaMarqueeItem, MediaMarqueeItem] }
+  | { kind: "col"; items: [MediaMarqueeItem, MediaMarqueeItem, MediaMarqueeItem] };
+
+function buildBentoGroups(source: MediaMarqueeItem[]): BentoGroup[] {
+  if (!source.length) return [];
+  const pool: MediaMarqueeItem[] = [];
+  while (pool.length < 36) {
+    pool.push(...source);
+  }
+  const at = (i: number) => pool[i % pool.length];
+  const groups: BentoGroup[] = [];
+  let idx = 0;
+  let cycle = 0;
+  while (idx + 9 <= pool.length && groups.length < 18) {
+    groups.push({
+      kind: cycle % 2 === 0 ? "top-large" : "bottom-large",
+      items: [at(idx), at(idx + 1), at(idx + 2)],
+    });
+    groups.push({ kind: "col", items: [at(idx + 3), at(idx + 4), at(idx + 5)] });
+    groups.push({ kind: "col", items: [at(idx + 6), at(idx + 7), at(idx + 8)] });
+    idx += 9;
+    cycle += 1;
+  }
+  return groups;
+}
+
 export default function MediaMarqueeSection({ items }: MediaMarqueeSectionProps) {
-  // Split items into 3 balanced rows, duplicated for seamless infinite loop
-  const { row1, row2, row3 } = useMemo(() => {
-    const list = items ? [...items] : [];
-    if (list.length === 0) return { row1: [], row2: [], row3: [] };
+  const groups = useMemo(() => buildBentoGroups(items || []), [items]);
 
-    const third = Math.ceil(list.length / 3);
-    const r1 = list.slice(0, third);
-    const r2 = list.slice(third, third * 2);
-    const r3 = list.slice(third * 2);
+  if (!items || items.length === 0 || groups.length === 0) return null;
 
-    // Ensure enough items to fill ultra-wide screens smoothly (repeat 3-4 times)
-    const duplicateList = (arr: MediaMarqueeItem[]) => {
-      let res: MediaMarqueeItem[] = [];
-      const source = arr.length > 0 ? arr : list;
-      while (res.length < 24 && source.length > 0) {
-        res = [...res, ...source];
-      }
-      return res;
-    };
-
-    return {
-      row1: duplicateList(r1),
-      row2: duplicateList(r2),
-      row3: duplicateList(r3),
-    };
-  }, [items]);
-
-  // If no items passed, don't render
-  if (!items || items.length === 0 || row1.length === 0) return null;
-
-  const renderCard = (item: MediaMarqueeItem, index: number, rowId: string) => {
+  const renderTile = (item: MediaMarqueeItem, key: string, large: boolean) => {
     const isSeries = !!item.is_series || (!item.code && !!item.id);
     const href = isSeries ? `/series/${item.id}` : `/movie/${item.code || item.id}`;
     const is18 = isAdultContent(item);
 
-    // Stagger card sizes: every 4th card is a wide rectangle like Setanta/TV Cinema in reference
-    const isWide = (index + (rowId === "r2" ? 1 : rowId === "r3" ? 2 : 0)) % 4 === 0;
-
     return (
       <Link
-        key={`mq-${rowId}-${item.id}-${index}`}
+        key={key}
         href={href}
-        className={`group relative shrink-0 rounded-2xl overflow-hidden cursor-pointer bg-white/[0.04] border border-white/10 hover:border-white/30 hover:scale-105 transition-all duration-300 shadow-sm hover:shadow-xl hover:shadow-black/70 ${
-          isWide
-            ? "w-48 sm:w-56 md:w-64 h-28 sm:h-32 md:h-36"
-            : "w-28 sm:w-32 md:w-36 h-28 sm:h-32 md:h-36"
+        className={`group relative rounded-2xl overflow-hidden cursor-pointer bg-white/[0.04] border border-white/10 hover:border-[#E50914] transition-all duration-300 shadow-sm hover:shadow-xl hover:shadow-black/70 ${
+          large
+            ? "col-span-2 row-span-2 w-full h-full"
+            : "w-28 h-28 sm:w-32 sm:h-32 md:w-36 md:h-36 shrink-0"
         }`}
       >
         {item.poster_url ? (
@@ -76,8 +75,8 @@ export default function MediaMarqueeSection({ items }: MediaMarqueeSectionProps)
             alt={item.title}
             is18Plus={is18}
             fill
-            sizes="(max-width: 640px) 120px, 200px"
-            imageClassName="object-cover group-hover:scale-110 transition-transform duration-700 ease-out"
+            sizes={large ? "(max-width: 640px) 240px, 300px" : "(max-width: 640px) 120px, 160px"}
+            imageClassName="object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center bg-surface-container-high text-gray-500">
@@ -85,10 +84,8 @@ export default function MediaMarqueeSection({ items }: MediaMarqueeSectionProps)
           </div>
         )}
 
-        {/* Ambient Dark Gradient */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/20 opacity-75 group-hover:opacity-40 transition-opacity pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/15 opacity-75 group-hover:opacity-45 transition-opacity pointer-events-none" />
 
-        {/* Top Badges (18+ only when applicable) */}
         {is18 ? (
           <div className="absolute top-1.5 left-1.5 z-10 flex items-center gap-1 pointer-events-none">
             <span className="px-1.5 py-0.5 rounded-md bg-red-600/95 text-white font-bold text-[8px] sm:text-[9px] leading-none shadow-sm">
@@ -97,7 +94,6 @@ export default function MediaMarqueeSection({ items }: MediaMarqueeSectionProps)
           </div>
         ) : null}
 
-        {/* Bottom Title Overlay with Backdrop Blur */}
         <div className="absolute bottom-0 left-0 right-0 p-1.5 sm:p-2 z-10 pointer-events-none bg-gradient-to-t from-black/90 via-black/70 to-transparent backdrop-blur-md">
           <h4 className="text-white text-xs sm:text-[13px] font-medium truncate leading-tight group-hover:text-primary transition-colors">
             {item.title}
@@ -107,9 +103,43 @@ export default function MediaMarqueeSection({ items }: MediaMarqueeSectionProps)
     );
   };
 
+  const renderHalfTrack = (halfId: string) => (
+    <div key={halfId} className="flex items-stretch gap-2.5 sm:gap-3 pr-2.5 sm:pr-3 shrink-0">
+      {groups.map((grp, gIdx) => {
+        if (grp.kind === "col") {
+          return (
+            <div key={`${halfId}-col-${gIdx}`} className="flex flex-col gap-2.5 sm:gap-3 shrink-0">
+              {grp.items.map((it, i) => renderTile(it, `${halfId}-c-${gIdx}-${i}-${it.id}`, false))}
+            </div>
+          );
+        }
+        const isTopLarge = grp.kind === "top-large";
+        return (
+          <div
+            key={`${halfId}-bento-${gIdx}`}
+            className="grid grid-cols-2 grid-rows-3 [grid-template-rows:repeat(3,7rem)] sm:[grid-template-rows:repeat(3,8rem)] md:[grid-template-rows:repeat(3,9rem)] gap-2.5 sm:gap-3 shrink-0"
+          >
+            {isTopLarge ? (
+              <>
+                {renderTile(grp.items[0], `${halfId}-tl-${gIdx}-0-${grp.items[0].id}`, true)}
+                {renderTile(grp.items[1], `${halfId}-tl-${gIdx}-1-${grp.items[1].id}`, false)}
+                {renderTile(grp.items[2], `${halfId}-tl-${gIdx}-2-${grp.items[2].id}`, false)}
+              </>
+            ) : (
+              <>
+                {renderTile(grp.items[0], `${halfId}-bl-${gIdx}-0-${grp.items[0].id}`, false)}
+                {renderTile(grp.items[1], `${halfId}-bl-${gIdx}-1-${grp.items[1].id}`, false)}
+                {renderTile(grp.items[2], `${halfId}-bl-${gIdx}-2-${grp.items[2].id}`, true)}
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <section className="max-w-container-max mx-auto px-gutter my-12 sm:my-16 overflow-hidden relative z-20 cv-auto">
-      {/* Header: "Kinolar va seriallar" (without "mozaikasi") */}
       <div className="mb-4 flex items-center justify-between">
         <h2 className="font-headline-md text-lg sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold">
           <span className="w-1 h-6 bg-primary rounded-full block" />
@@ -117,7 +147,7 @@ export default function MediaMarqueeSection({ items }: MediaMarqueeSectionProps)
         </h2>
         <Link
           href="/catalog"
-          className="text-text-secondary hover:text-white text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1 group"
+          className="text-text-secondary hover:text-primary text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1 group"
         >
           <span>Katalogni ochish</span>
           <span className="material-symbols-outlined text-[16px] group-hover:translate-x-0.5 transition-transform">
@@ -126,25 +156,13 @@ export default function MediaMarqueeSection({ items }: MediaMarqueeSectionProps)
         </Link>
       </div>
 
-      {/* Marquee Wrapper with 3 Distinct Smooth Scrolling Rows (3x Slower Pace) */}
-      <div className="relative w-full overflow-hidden marquee-pause py-2 flex flex-col gap-2.5 sm:gap-3 rounded-2xl">
-        {/* Left & Right Edge Soft Blurring Vignette Masks */}
+      <div className="relative w-full overflow-hidden marquee-pause py-2 rounded-2xl">
         <div className="absolute left-0 top-0 bottom-0 w-12 sm:w-24 md:w-36 bg-gradient-to-r from-background-obsidian to-transparent z-10 pointer-events-none" />
         <div className="absolute right-0 top-0 bottom-0 w-12 sm:w-24 md:w-36 bg-gradient-to-l from-background-obsidian to-transparent z-10 pointer-events-none" />
 
-        {/* Row 1: Leftward Infinite Flow */}
-        <div className="animate-marquee-left flex gap-2.5 sm:gap-3">
-          {row1.map((item, idx) => renderCard(item, idx, "r1"))}
-        </div>
-
-        {/* Row 2: Rightward Infinite Flow */}
-        <div className="animate-marquee-right flex gap-2.5 sm:gap-3">
-          {row2.map((item, idx) => renderCard(item, idx, "r2"))}
-        </div>
-
-        {/* Row 3: Leftward Infinite Flow */}
-        <div className="animate-marquee-left-fast flex gap-2.5 sm:gap-3">
-          {row3.map((item, idx) => renderCard(item, idx, "r3"))}
+        <div className="animate-marquee-left">
+          {renderHalfTrack("h1")}
+          {renderHalfTrack("h2")}
         </div>
       </div>
     </section>

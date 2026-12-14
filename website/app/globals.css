@@ -360,10 +360,7 @@ main > .universal-breadcrumb + div[class*="pt-16"] {
   padding-top: 0.75rem !important;
 }
 
-/* Pure Minimal Surface Polish + Marquee Suppression (matches mockup_homepage_v2.html) */
-body.pure-minimal section:has(.animate-marquee-left) {
-  display: none !important;
-}
+/* Pure Minimal Surface Polish */
 body.pure-minimal:not(.light-theme) main [class*="rounded-"][class*="bg-[#0"]:not(.hero-stage):not(.preserve-white):not(.preserve-white *):not(button):not(select):not(input):not(.aspect-\[2\/3\]),
 body.pure-minimal:not(.light-theme) main [class*="rounded-"][class*="bg-[#1"]:not(.hero-stage):not(.preserve-white):not(.preserve-white *):not(button):not(select):not(input):not(.aspect-\[2\/3\]) {
   background-color: rgba(16, 19, 28, 0.88);
