@@ -379,6 +379,7 @@ def build_scene_uz_ass(
     clip_dur: float,
     out_ass: str,
     cover_offset: float = 0.12,
+    pts_scale: float = 1.0,
 ) -> str:
     """Write ASS overlay with clean top story context (no red box) and Uzbek spoken dialogue captions."""
     header = (
@@ -401,8 +402,8 @@ def build_scene_uz_ass(
         txt = re.sub(r"\s+", " ", (raw_txt or "").strip()).strip("—–- ")
         if not txt:
             continue
-        st = max(cover_offset, float(sp_st) - 0.05)
-        en = min(clip_dur, max(st + 0.35, float(sp_en)))
+        st = max(cover_offset, float(sp_st) * pts_scale - 0.05)
+        en = min(clip_dur * pts_scale, max(st + 0.35, float(sp_en) * pts_scale))
         if st >= clip_dur:
             continue
         wrapped_sub = r"\N".join(textwrap.wrap(txt.upper(), width=28)[:2])

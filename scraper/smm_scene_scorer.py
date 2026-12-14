@@ -220,8 +220,8 @@ def parse_scene_vision_response(raw_text: str) -> Dict[str, Any]:
         reason_str = str(data.get("reason", ""))
         boxes = _sanitize_blur_boxes(data.get("blur_boxes")) or _infer_corner_watermark_boxes(reason_str)
         unsafe_scene = has_ad or is_nsfw or is_credits
-        # A corner source logo/watermark can be blurred out dynamically via blur_boxes without rejecting the scene
-        is_clean = True if (not unsafe_scene and boxes) else bool(data.get("is_clean", not unsafe_scene))
+        # A corner source logo/watermark can be blurred safely, NEVER a gambling/betting banner
+        is_clean = False if unsafe_scene else (True if boxes else bool(data.get("is_clean", True)))
         ig_rec = bool(data.get("ig_recommendable", True)) and not is_nsfw and not has_ad
         return {
             "is_clean": is_clean,
@@ -297,7 +297,7 @@ def _sample_window_visuals(video_path: str, start_sec: float, duration_sec: floa
                     cut_count += 1
             prev_gray = gray
             prev_hist = hist
-            if idx in (1, 6) and len(frames_b64) < 2:
+            if idx in (0, 2, 4, 6, 8) and len(frames_b64) < 5:
                 small = cv2.resize(frame, (640, int(frame.shape[0] * (640 / max(1, frame.shape[1])))))
                 ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
                 if ok:
@@ -362,12 +362,12 @@ async def check_frames_for_ads_or_nsfw(
         "1) Carefully check ALL FOUR CORNERS (top-left, top-right, bottom-left, bottom-right) — even dark or semi-transparent areas — for overlaid website/channel watermarks/logos "
         "(e.g. Kinochilar, ASILMEDIA.NET, UZMOVI, ASLANBE STUDIO, @channel) or betting ad banners (Mostbet, 1xBet, Melbet, Pin-Up, Linebet). "
         "2) CONSISTENCY RULE: Whenever ANY watermark/logo/ad is visible in ANY corner (even small or faint), you MUST include its normalized [0.0-1.0] box in blur_boxes with generous padding; NEVER mention a watermark/logo in reason while returning blur_boxes: []. Return [] ONLY if all four corners are genuinely clean. "
-        "3) Set is_clean=true ONLY if there is no NSFW/gore, no end credits, and no gambling ad banner (corner site watermarks can be blurred safely). Even in ANIME or animation, visible blood splatters, severed limbs, gore, brutal torture, or explicit nudity MUST set is_nsfw_or_gore=true and is_clean=false. Ignore dialogue subtitles and normal movie props.\n"
+        "3) Set is_clean=true ONLY if there is no NSFW/gore, no end credits, and NO gambling/betting banner anywhere in the frame (top, bottom, or middle — Mostbet/1xBet/Melbet/Pin-Up/Linebet/promocode MUST set has_ad_banner=true and is_clean=false even if blurred corner logos also exist). Even in ANIME or animation, visible blood splatters, severed limbs, gore, brutal torture, or explicit nudity MUST set is_nsfw_or_gore=true and is_clean=false. Ignore dialogue subtitles and normal movie props.\n"
         "4) For Instagram Recommendations, set ig_recommendable=false if frames depict suicide/self-harm/depression, fistfights/shootings/heavy violence, sexually provocative/revealing/sheer clothing, or alcohol/tobacco/vape/drugs/weapons.\n"
         "5) Score excitement_score STRICTLY: 8-10 ONLY for active fighting, battle clashes, explosions, superpower bursts, intense confrontation, or shocking twist reveal; 1-3 for calm talking, standing, sitting, or walking!\n"
         'Return STRICT JSON ONLY: {"is_clean": bool, "has_ad_banner": bool, "is_nsfw_or_gore": bool, "is_credits": bool, "ig_recommendable": bool, "excitement_score": 1-10, "cue_match": 1-10, "blur_boxes": [{"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.1, "kind": "watermark"}], "reason": "short"}'
     )
-    parts: List[Dict[str, Any]] = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": b}} for b in frames_b64[:2]]
+    parts: List[Dict[str, Any]] = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": b}} for b in frames_b64[:4]]
     now_mono = time.monotonic()
     vision_models = (
         "gemini-3.1-flash-lite",
@@ -404,9 +404,9 @@ async def check_frames_for_ads_or_nsfw(
                 logger.warning("Gemini Vision %s error: %s", model, type(exc).__name__)
                 continue
     return {
-        "is_clean": True, "has_ad_banner": False, "is_nsfw_or_gore": False,
-        "is_credits": False, "excitement_score": 5, "blur_boxes": [],
-        "vision_used": False, "reason": "Vision API fallback",
+        "is_clean": False, "has_ad_banner": True, "is_nsfw_or_gore": False,
+        "is_credits": False, "excitement_score": 1, "blur_boxes": [],
+        "vision_used": False, "vision_failed": True, "reason": "Vision API failed (fail-closed)",
     }
 
 
@@ -422,13 +422,16 @@ async def select_best_scene_start(
 ) -> Dict[str, Any]:
     """Score candidate windows by visual quality, motion, audio RMS, and Gemini Vision ad filter."""
     ffmpeg = resolve_ffmpeg_bin()
+    import gc
+
     total_dur = 0.0
     if cv2 is not None:
         cap = cv2.VideoCapture(video_path)
-        fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
-        total_dur = (cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps) if fps > 0 else 0.0
-        import gc
-    cap.release()
+        try:
+            fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
+            total_dur = (cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps) if fps > 0 else 0.0
+        finally:
+            cap.release()
     gc.collect()
 
     end_limit = min(total_dur, scan_end_sec) if scan_end_sec else total_dur
@@ -510,8 +513,10 @@ async def select_best_scene_start(
     top = candidates[0] if candidates else {"start_sec": round(scan_start_sec, 2), "score": 0.0, "mean_volume_db": -90.0}
     top_v = top_v_res or {}
     is_nsfw = bool(top_v.get("is_nsfw_or_gore", False) or any_nsfw)
-    has_unblurred_ad = bool(top_v.get("has_ad_banner", False) and not top_v.get("blur_boxes"))
-    scene_rejected = bool(check_vision and top_v.get("vision_used") and (is_nsfw or has_unblurred_ad))
+    has_unblurred_ad = bool(top_v.get("has_ad_banner", False))
+    scene_rejected = bool(
+        check_vision and (top_v.get("vision_failed") or (top_v.get("vision_used") and (is_nsfw or has_unblurred_ad)))
+    )
     return {
         "start_sec": top["start_sec"],
         "score": top["score"],

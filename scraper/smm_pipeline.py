@@ -373,7 +373,8 @@ async def create_smart_smm_clip(
             except asyncio.TimeoutError:
                 score_meta = {
                     "start_sec": round(min(max(0.0, scan_start + 5.0), max(0.0, effective_dur - duration_sec)), 2),
-                    "has_ad_banner": False,
+                    "has_ad_banner": bool(check_vision),
+                    "scene_rejected": bool(check_vision),
                     "blur_boxes": [],
                     "score": 0.0,
                     "reason": "Scorer timeout fallback",
@@ -396,7 +397,14 @@ async def create_smart_smm_clip(
                         timeout=60.0,
                     )
                 except asyncio.TimeoutError:
-                    score_meta = {"start_sec": round(mid_start + 5.0, 2), "has_ad_banner": False, "blur_boxes": [], "score": 0.0, "reason": "Midpoint credits fallback"}
+                    score_meta = {
+                        "start_sec": round(mid_start + 5.0, 2),
+                        "has_ad_banner": bool(check_vision),
+                        "scene_rejected": bool(check_vision),
+                        "blur_boxes": [],
+                        "score": 0.0,
+                        "reason": "Midpoint credits fallback",
+                    }
             if score_meta.get("scene_rejected"):
                 raise RuntimeError(f"SMM Policy Gate: xavfsiz sahna topilmadi ({score_meta.get('reason') or 'NSFW/reklama'})")
             chosen_start, clip_dur = compute_clip_window(effective_dur, duration_sec=duration_sec, start_sec=score_meta["start_sec"])
@@ -421,8 +429,8 @@ async def create_smart_smm_clip(
 
         async def _build_and_render(st_sec: float, c_dur: float, s_meta: Dict[str, Any]) -> Tuple[List[Tuple[float, float, str]], str]:
             nonlocal ass_path, hud_path
-            phrases: List[Tuple[float, float, str]] = []
-            if (scene_hint or {}).get("srt_blocks") and (scene_hint or {}).get("srt_end_sec"):
+            phrases = await transcribe_clip_uz_subtitles(raw_path, st_sec, c_dur)
+            if not phrases and (scene_hint or {}).get("srt_blocks") and (scene_hint or {}).get("srt_end_sec"):
                 phrases = await translate_srt_window_to_uz(
                     blocks=scene_hint["srt_blocks"],
                     chosen_start=st_sec,
@@ -430,8 +438,6 @@ async def create_smart_smm_clip(
                     srt_end_sec=float(scene_hint["srt_end_sec"]),
                     effective_dur=effective_dur,
                 )
-            if not phrases:
-                phrases = await transcribe_clip_uz_subtitles(raw_path, st_sec, c_dur)
             eff_hook = (
                 sanitize_hook_text(hook_text or "", movie_title=original_title or "")
                 or (scene_hint or {}).get("hook_uz")
@@ -475,6 +481,7 @@ async def create_smart_smm_clip(
                 clip_dur=c_dur,
                 out_ass=tmp_ass,
                 cover_offset=cover_duration_sec,
+                pts_scale=(0.98 if copyright_shield else 1.0),
             )
             await asyncio.to_thread(
                 render_vertical_clip,
