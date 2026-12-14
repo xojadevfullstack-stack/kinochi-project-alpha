@@ -451,3 +451,8 @@
 ## SMM Unposted Catalog Backfill (`smm_worker.py` + `smm.py`)
 - Concept: **Idempotent Bulk Queue Backfill (`enqueue_unposted_catalog_jobs`) Decoupled from `daily_limit` Buffer** — `run_smm_worker_tick` dagi `auto_pick_catalog_movie` faqat `buffered < daily_limit` (`3`) gacha ishlaydi, shuning uchun `6` ta `scheduled` klip turganda qolgan `43` kino va `121` serial navbatga kirmay qoladi; alohida backfill funksiyasi mavjud `movie_code`/`media_id` larni chetlab chiqmagan barcha nashr qilingan media va `paused` ishlarni `status='generating'` qilib navbatga qo'yadi.
 - Analogy: Do'kon kuniga faqat 3 ta buyurtma yetkazib bersa ham, omborda tayyor turgan barcha 164 ta mahsulotni "yetkazish ro'yxatiga" yozib qo'yib qadoqlayverish (kutib o'tirmaslik) ga o'xshaydi.
+
+
+## Unbound Helper Scope in Inline Fallback & Pre-Topic Vision Gate (`telethon_moderator_pipeline.py`)
+- Concept: **Pre-Topic Fail-Closed Vision Verification & Unconditional Reply Predicate Scope** — Predicate (`has_uzmovie_reply`) `if clean_code.isdigit():` ichida aniqlansa nom/inline fallback `UnboundLocalError` bilan qulaydi; `run_anitoob_anime` da Vision Gate ni Topic ochib video yuklagandan keyin emas, balki `AUTO_TOPIC_CHAT_ID` dan oldin ishlatish noto'g'ri kontent (`Saitama` vs `JJK 0`) guruhni ifloslashining oldini oladi.
+- Analogy: Xatni konvertga solib, marka yopishtirib, pochta qutisiga tashlagandan keyin "ichida boshqa hujjat ekan" deb tekshirish o'rniga pochtaga tashlamasdan oldin konvert og'zida tekshirib ko'rishga o'xshaydi.

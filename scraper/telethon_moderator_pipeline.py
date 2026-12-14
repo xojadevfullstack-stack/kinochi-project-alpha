@@ -3423,26 +3423,6 @@ class TelethonModeratorPipeline:
                     "duration": extract_message_duration(storage_msg) or extract_message_duration(current_video_msg)
                 }
                 f_ok, f_defects = final_check("movie", fin_payload, fin_payload)
-                if f_ok:
-                    v_ok, v_err = await verify_autopilot_media_vision(
-                        client=self.client,
-                        verifier=self.verifier,
-                        storage_msg=storage_msg,
-                        title=title,
-                        kind="movie",
-                        num_frames=3,
-                        chunk_size_mb=22,
-                    )
-                    if not v_ok:
-                        f_ok = False
-                        f_defects = [{"code": "vision_content_mismatch", "message": v_err}]
-                        if self.notify_user:
-                            await self._notify(
-                                f"🛑 <b>Vision Gate Film Chalkashligini Fosh Qildi!</b>\n"
-                                f"🎬 <b>Film:</b> {title}\n"
-                                f"⚠️ <b>Sabab:</b> {v_err}\n"
-                                f"🚫 Film bazaga kiritilmadi va rad etildi."
-                            )
 
                 if f_ok:
                     m_db_obj = await session.get(MovieModel, movie_id)
@@ -4234,6 +4214,18 @@ class TelethonModeratorPipeline:
         # ==========================================
         if is_single_movie:
             print(f"🎬 [ANITOOB] '{title}' film sifatida yuklanmoqda...", flush=True)
+            v_ok_pre, v_err_pre = await verify_autopilot_media_vision(
+                client=self.client,
+                verifier=self.verifier,
+                storage_msg=current_video_msg,
+                title=title,
+                kind="movie",
+                num_frames=3,
+                chunk_size_mb=22,
+            )
+            if not v_ok_pre:
+                QueueManager().update_status(item.id, "needs_review", error_message=f"vision_content_mismatch: {v_err_pre}")
+                return False
 
             thread_id = None
             if AUTO_TOPIC_CHAT_ID:
@@ -4342,26 +4334,6 @@ class TelethonModeratorPipeline:
                     "duration": extract_message_duration(storage_msg) or extract_message_duration(current_video_msg)
                 }
                 f_ok, f_defects = final_check("movie", fin_payload, fin_payload)
-                if f_ok:
-                    v_ok, v_err = await verify_autopilot_media_vision(
-                        client=self.client,
-                        verifier=self.verifier,
-                        storage_msg=storage_msg,
-                        title=title,
-                        kind="movie",
-                        num_frames=3,
-                        chunk_size_mb=22,
-                    )
-                    if not v_ok:
-                        f_ok = False
-                        f_defects = [{"code": "vision_content_mismatch", "message": v_err}]
-                        if self.notify_user:
-                            await self._notify(
-                                f"🛑 <b>Vision Gate Film Chalkashligini Fosh Qildi!</b>\n"
-                                f"🎬 <b>Film:</b> {title}\n"
-                                f"⚠️ <b>Sabab:</b> {v_err}\n"
-                                f"🚫 Film bazaga kiritilmadi va rad etildi."
-                            )
 
                 if f_ok:
                     m_db_obj = await session.get(MovieModel, movie_id)
@@ -5960,11 +5932,13 @@ class TelethonModeratorPipeline:
 
         recent: list[Any] = []
         self._last_donor_reply = ""
+
+        def has_uzmovie_reply(msgs):
+            return any(m.file or m.buttons or "topilmadi" in (m.text or "").lower() for m in msgs)
+
         if clean_code.isdigit():
             logger.info(f"[@{bot}] botiga aniq kod yuborilmoqda: '{clean_code}'...")
             sent = await self.client.send_message(bot, clean_code)
-            def has_uzmovie_reply(msgs):
-                return any(m.file or m.buttons or "topilmadi" in (m.text or "").lower() for m in msgs)
             recent = await poll_new_messages(self.client, bot, sent.id, timeout=6.0, condition=has_uzmovie_reply)
             self._last_donor_reply = " / ".join((m.text or "")[:80] for m in recent) or "javob kelmadi"
         for m in recent:
@@ -6032,7 +6006,14 @@ class TelethonModeratorPipeline:
                     if _is_forwardable_video_msg(clicked):
                         logger.info(f"✅ [@{bot}] Inline qidiruv orqali video topildi ('{item_title}')!")
                         return clicked
-                    code_src = f"{getattr(best_res, 'title', '')} {getattr(best_res, 'description', '')} {getattr(clicked, 'text', '') or ''}"
+                    cand_msgs = [clicked] if clicked is not None else []
+                    if not getattr(clicked, "buttons", None) and "kodi" not in (getattr(clicked, "text", "") or "").lower():
+                        after_click_id = getattr(clicked, "id", 0) or 0
+                        cand_msgs.extend(await poll_new_messages(self.client, bot, after_click_id, timeout=4.0, condition=has_uzmovie_reply))
+                    code_src = " ".join(
+                        [getattr(best_res, "title", "") or "", getattr(best_res, "description", "") or ""]
+                        + [getattr(cm, "text", "") or "" for cm in cand_msgs]
+                    )
                     m_code = re.search(r"kodi?\s*:\s*(\d+)", code_src, re.IGNORECASE)
                     if m_code:
                         sent2 = await self.client.send_message(bot, m_code.group(1))
@@ -6044,6 +6025,23 @@ class TelethonModeratorPipeline:
                                 unlocked2 = await self.handle_sponsor_lock(bot, m2)
                                 if _is_forwardable_video_msg(unlocked2):
                                     return unlocked2
+                                card2 = unlocked2 if unlocked2 is not None else m2
+                                for r_i, r_row in enumerate(getattr(card2, "buttons", None) or []):
+                                    for c_i, b in enumerate(r_row):
+                                        b_txt = (getattr(b, "text", "") or "").lower()
+                                        b_data = (getattr(b, "data", b"") or b"").lower()
+                                        if "ko'rish" in b_txt or (b_data and b"episodes" in b_data):
+                                            await card2.click(r_i, c_i)
+                                            await asyncio.sleep(1.5)
+                                            post2 = await poll_new_messages(self.client, bot, card2.id, timeout=6.0, condition=has_uzmovie_reply)
+                                            for pm2 in post2:
+                                                if _is_forwardable_video_msg(pm2):
+                                                    return pm2
+                                                if getattr(pm2, "buttons", None):
+                                                    self._last_card_msg = pm2
+                                                    return None
+                                            self._last_card_msg = card2
+                                            return None
                     self._last_donor_reply = f"{self._last_donor_reply} | inline: video emas"
                 elif not results:
                     self._last_donor_reply = f"{self._last_donor_reply} | inline: Hech narsa topilmadi"

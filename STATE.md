@@ -4,8 +4,8 @@
 Vebsayt (`TelegramWatchButton`, TMA swipe qulfi, ixcham mobil media sahifa, OS qurilma Light/Dark mavzusi, jonli `/auth/public-config` + `stream_enabled` VPS darvozasi), Bot (kanal obunasi normallashtirish va WebApp auto-login) hamda Admin Panel tuzatishlari tayyorlanib tekshirilmoqda; VPS/domen olinmaguncha web stream tugmalari `STREAM_SERVICE_URL` bo'shligi sababli yopib qo'yildi.
 
 ## In progress (slice, branch)
-- Slice: `SMM Unposted Catalog Backfill (enqueue_unposted_catalog_jobs + POST /smm/enqueue-unposted)` (Slice 1 committed as `ab46892`, Slice 2 ready locally for commit/push).
-- Branch: `feat/smm-autopilot` (`ab46892` ahead of `origin/feat/smm-autopilot`).
+- Slice: `Uzmovie has_uzmovie_reply / [Ko'rish] Inline Fix & AniToob Pre-Topic Vision Gate` (Slice 3 ready locally; Slice 1 `ab46892` & Slice 2 `064e1f2` pushed on `main`).
+- Branch: `feat/smm-autopilot` (1 local slice ahead of `main`).
 
 ## Blocked
 - `@asilmediabot` ustida 30 ta kunlik limit tugagan (`~11 soat 59 daqiqa` kutish); yangi `720p -> 480p -> 360p` va DB cooldown kodi push/deploy qilingandan keyin `1 kino = 1 fayl` rejimida ishlaydi.
