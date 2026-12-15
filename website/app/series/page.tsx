@@ -37,7 +37,6 @@ export default async function SeriesListPage({
   let seriesList: CatalogItem[] = [];
   let total = 0;
   let categories: Category[] = [];
-  let pages: any[] = [];
   const pageSize = 36;
   
   try {
@@ -53,7 +52,7 @@ export default async function SeriesListPage({
       excludeAnime: true,
     });
 
-    const [seriesData, categoriesData, pagesData] = await Promise.all([
+    const [seriesData, categoriesData] = await Promise.all([
       fetchApi(query).catch((e) => {
         console.error("fetch series failed:", e);
         return { items: [], total: 0 };
@@ -62,17 +61,12 @@ export default async function SeriesListPage({
         console.error("fetch categories failed:", e);
         return [];
       }),
-      fetchApi("/pages").catch((e) => {
-        console.error("fetch pages failed:", e);
-        return { items: [], total: 0 };
-      })
     ]);
     seriesList = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
     total = seriesData?.total ?? seriesList.length;
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
-    pages = pagesData?.items || pagesData || [];
   } catch (error) {
-    console.error("Failed to fetch series, categories or pages:", error);
+    console.error("Failed to fetch series or categories:", error);
   }
 
   const selectedYear = searchParams.year;

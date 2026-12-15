@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from app.api.deps import get_category_service, get_current_admin
 from app.application.categories.service import CategoryService
+from app.core.cache import delete_cache_pattern, get_cache, set_cache
 from app.domain.categories.entities import Category
 
 router = APIRouter(prefix="/categories", tags=["categories"])
@@ -38,11 +39,13 @@ async def create_category(
     admin: dict = Depends(get_current_admin)
 ):
     """Create a new category (Admin only)."""
-    return await service.create_category(
+    created = await service.create_category(
         name=category_in.name, 
         slug=category_in.slug, 
         is_active=category_in.is_active
     )
+    await delete_cache_pattern("cache:categories:*")
+    return created
 
 
 @router.get("", response_model=list[CategoryResponse])
@@ -52,7 +55,18 @@ async def list_categories(
     service: CategoryService = Depends(get_category_service)
 ):
     """List all categories (Public)."""
-    return await service.list_categories(skip=skip, limit=limit)
+    cache_key = f"cache:categories:list:{skip}:{limit}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
+    items = await service.list_categories(skip=skip, limit=limit)
+    payload = [
+        CategoryResponse.model_validate(item).model_dump(mode="json")
+        for item in items
+    ]
+    await set_cache(cache_key, payload, 300)
+    return items
 
 
 @router.get("/{category_id}", response_model=CategoryResponse)
@@ -83,6 +97,7 @@ async def update_category(
     )
     if not category:
         raise HTTPException(status_code=404, detail="Category not found")
+    await delete_cache_pattern("cache:categories:*")
     return category
 
 
@@ -96,3 +111,4 @@ async def delete_category(
     success = await service.delete_category(category_id)
     if not success:
         raise HTTPException(status_code=404, detail="Category not found")
+    await delete_cache_pattern("cache:categories:*")

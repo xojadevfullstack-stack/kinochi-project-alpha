@@ -9,7 +9,7 @@ import Breadcrumb from "@/components/Breadcrumb";
 import { BreadcrumbProvider } from "@/components/BreadcrumbContext";
 import Footer from "@/components/Footer";
 import TelegramInit from "@/components/TelegramInit";
-import { fetchApi, getPublicConfig, DEFAULT_SOCIAL_LINKS, PublicConfig } from "@/lib/api";
+import { getPublicConfig, DEFAULT_SOCIAL_LINKS, PublicConfig } from "@/lib/api";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
 import TopRouteLoader from "@/components/TopRouteLoader";
 import Script from "next/script";
@@ -45,7 +45,6 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  let pages: any[] = [];
   let publicConfig: PublicConfig = {
     bot_username: process.env.NEXT_PUBLIC_BOT_USERNAME || "MediaPlusOfficialBot",
     website_url: "https://kinochi-project-alpha.vercel.app",
@@ -53,14 +52,9 @@ export default async function RootLayout({
     social_links: DEFAULT_SOCIAL_LINKS,
   };
   try {
-    const [data, cfg] = await Promise.all([
-      fetchApi("/pages").catch(() => ({ items: [] })),
-      getPublicConfig(),
-    ]);
-    pages = data.items || data || [];
-    publicConfig = cfg;
+    publicConfig = await getPublicConfig();
   } catch (e) {
-    console.error("Failed to fetch pages for layout:", e);
+    console.error("Failed to fetch public config for layout:", e);
   }
 
   return (
@@ -84,7 +78,7 @@ export default async function RootLayout({
           <BreadcrumbProvider>
             <TopRouteLoader />
             <TelegramInit />
-            <Navbar pages={pages} socialLinks={publicConfig.social_links} />
+            <Navbar pages={[]} socialLinks={publicConfig.social_links} />
 
             <main className="min-h-screen pb-20 xl:pb-0">
               <SubheaderTabs />

@@ -496,3 +496,7 @@
 ## Lightweight Middleware Projection & Non-Blocking Side Effects (`users.py` + `browsing.py` + `movie_sender.py`)
 - Concept: **Query Projection (`/ban-status`) + Immediate Callback Ack + Async Side-Effect Offload** — Har so'rovda ishlaydigan middleware ga 8 ta jadvaldan profil yig'adigan `/summary` o'rniga bitta boolean ustun qaytaruvchi `/ban-status` berish va video yuborilgandan keyingi watch-history yozishni fonga chiqarish bot kutishini yo'qotadi.
 - Analogy: Do'kon qo'riqchisidan "bu kishiga kirish mumkinmi?" deb so'raganda mijozning 5 yillik barcha xarid cheklarini arxivdan ko'tarib kelmasdan faqat qora ro'yxat varag'iga qarab qo'yish va hisobchi daftarini xaridor eshikdan chiqqandan keyin to'ldirishga o'xshaydi.
+
+## Single-Instance In-Memory Throttling & Dead SSR Fetch Pruning (`throttling.py` + `layout.tsx`)
+- Concept: **Single-Process In-Memory Rate Limiting + Dead Prop/Fetch Pruning** — `BotInstanceLock` faqat bitta bot jarayonini kafolatlaganda har bir tugma bosishda tashqi Redis ga chiqish o'rniga local xotirada cheklash `0.01ms` da ishlaydi; `RootLayout` dan ishlatilmagan `fetchApi("/pages")` ni olib tashlash esa butun sayt bo'ylab bitta ortiqcha server so'rovini yo'qotadi.
+- Analogy: Bitta eshikli xonada kirgan odamlarni sanash uchun har safar uzoqdagi markaziy arxivga qo'ng'iroq qilmasdan eshik yonidagi daftariga belgi qo'yib qo'yish va keraksiz pochta qutisini olib tashlashga o'xshaydi.

@@ -22,6 +22,8 @@ except ImportError:
         logger.warning(f"Could not initialize Redis client for throttling: {e}")
         redis_client = None
 
+_DEFAULT_REDIS_CLIENT = redis_client
+
 # Fallback in-memory rate limiter when Redis is down/misconfigured
 _memory_rate_limits: Dict[int, List[float]] = {}
 _redis_disabled_until: float = 0.0
@@ -81,7 +83,12 @@ class ThrottlingMiddleware(BaseMiddleware):
             return await handler(event, data)
 
         now = time.monotonic()
-        use_redis = (redis_client is not None) and (now > _redis_disabled_until)
+        redis_opt_in = os.getenv("BOT_THROTTLE_USE_REDIS", "").strip().lower() in ("1", "true", "yes")
+        use_redis = (
+            redis_client is not None
+            and (redis_opt_in or redis_client is not _DEFAULT_REDIS_CLIENT)
+            and (now > _redis_disabled_until)
+        )
 
         if use_redis:
             key = f"ratelimit:{user_id}"

@@ -37,7 +37,6 @@ export default async function MoviesListPage({
   let movies: CatalogItem[] = [];
   let total = 0;
   let categories: Category[] = [];
-  let pages: any[] = [];
   const pageSize = 36;
   
   try {
@@ -53,7 +52,7 @@ export default async function MoviesListPage({
       excludeAnime: true,
     });
 
-    const [moviesData, categoriesData, pagesData] = await Promise.all([
+    const [moviesData, categoriesData] = await Promise.all([
       fetchApi(query).catch((e) => {
         console.error("fetch movies failed:", e);
         return { items: [], total: 0 };
@@ -62,17 +61,12 @@ export default async function MoviesListPage({
         console.error("fetch categories failed:", e);
         return [];
       }),
-      fetchApi("/pages").catch((e) => {
-        console.error("fetch pages failed:", e);
-        return { items: [], total: 0 };
-      })
     ]);
     movies = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
     total = moviesData?.total ?? movies.length;
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
-    pages = pagesData?.items || pagesData || [];
   } catch (error) {
-    console.error("Failed to fetch movies, categories or pages:", error);
+    console.error("Failed to fetch movies or categories:", error);
   }
 
   const selectedYear = searchParams.year;
