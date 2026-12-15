@@ -146,3 +146,35 @@ async def test_pick_rubric_media_blocks_low_imdb_trash_even_in_yangiliklar(db_se
     await db_session.execute(delete(MovieModel))
     await db_session.commit()
 
+
+@pytest.mark.asyncio
+async def test_pick_rubric_media_falls_back_to_scene_only_movie_without_rubric(db_session):
+    from sqlalchemy import delete
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.smm import SmmClipJobModel
+    from app.infrastructure.db.models.translation import MovieTranslationModel
+    from scraper.smm_rubric_planner import pick_rubric_media
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+
+    movie = MovieModel(title="Scene Only Hit", code="SCN1", short_code="9810", release_year=2025, imdb_rating=8.4, tmdb_id=55501, publish_status="published")
+    db_session.add(movie)
+    await db_session.flush()
+    db_session.add(MovieTranslationModel(movie_id=movie.id, language="O'zbekcha", storage_channel_message_id=201))
+    db_session.add(SmmClipJobModel(movie_code="9810", title="Scene Only Hit", media_id=movie.id, media_type="movie", clip_mode="scene", status="completed"))
+    await db_session.commit()
+
+    picked = await pick_rubric_media(db_session, "bilasizmi")
+    assert picked is not None and picked["movie_code"] == "9810"
+
+    db_session.add(SmmClipJobModel(movie_code="9810", title="Scene Only Hit", media_id=movie.id, media_type="movie", clip_mode="bilasizmi", status="completed"))
+    await db_session.commit()
+    assert await pick_rubric_media(db_session, "bilasizmi") is None
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+    await db_session.commit()
+

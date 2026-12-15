@@ -481,6 +481,10 @@
 - Concept: **Prime-Slot Priority Preemption Within Daily Budget** — `buffered >= daily_limit` (107 ta eski `scene`) va `generating` dagi katalog `scene` navbati `if not gen_job` sharti bilan kunlik ovozli rubrikalar (`tavsiya`, `bilasizmi`, `yangiliklar`, `kadr_ortida`) ni och qoldirib, faqat rubrika qabul qiladigan Instagram kanalini to'xtatib qo'yadi.
 - Analogy: Oshxonada kechagi `107` ta oddiy non qotib turgani va pechda yana `4` ta oddiy non navbatda turgani uchun bugungi buyurtma qilingan maxsus issiq somsa (`rubrika`) ni umuman pishirmay qo'yishga o'xshaydi.
 
+## Rubric Candidate Pool Two-Tier Exclusion (`smm_rubric_planner.py`)
+- Concept: **Mode-Scoped History Exclusion (`clip_mode != 'scene'`) vs Global Exclusion** — Katalogdagi barcha SFW filmlar avval `scene` rolikiga navbatga qo'yilganda, `pick_rubric_media` umuman `smm_clip_jobs` ga kirmagan filmlarni qidirsa `0` ta nomzod qoladi va ovozli rubrika chiqishi abadiy to'xtaydi; Tier 2 da faqat avval rubrika qilinmagan (`clip_mode != 'scene'`) va hozir faol navbatda turmagan filmlarni ochish barcha xavfsiz yuqori reytingli filmlarni rubrika uchun qayta ochadi.
+- Analogy: Gazeta uchun maxsus tahliliy maqola yozadigan muallifga "avval qisqa treyleri chiqqan hech bir film haqida maqola yozma" deyilsa, barcha yangi filmlarning treyleri chiqib bo'lgani uchun gazeta bo'sh qolishiga o'xshaydi.
+
 ## Selective GZip, Concurrent Bot Checks & Cached Home Bundle (`main.py` + `subscription_check.py` + `pages.py`)
 - Concept: **BFF Home Bundle + Selective Compression + Async Fan-Out Parallelization** — Sahifa SSR dagi `20–30` ta alohida API chaqiruvini bitta keshlangan `/pages/home-bundle` ga birlashtirish, JSON ni `GZip` bilan siqib (`jpeg/mp4` binary marshrutlarini chetlab) uzatish hamda botda majburiy kanallarni `asyncio.gather` bilan parallel tekshirish tarmoq kutish vaqtini ko'p karra qisqartiradi.
 - Analogy: Do'konga `25` marta bittadan non olib kelishga qatnash o'rniga hammasini bitta qutiga solib siqib olib kelish va uchta eshik qulfini ketma-ket emas, bir vaqtda tekshirishga o'xshaydi.

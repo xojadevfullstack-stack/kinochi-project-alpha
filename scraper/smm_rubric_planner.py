@@ -210,7 +210,7 @@ async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str,
             MovieTranslationModel.storage_channel_message_id.isnot(None),
         )
     )
-    filters = [
+    base_filters = [
         MovieModel.publish_status == "published",
         or_(MovieModel.is_18_plus.is_(False), MovieModel.is_18_plus.is_(None)),
         or_(
@@ -218,12 +218,9 @@ async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str,
             (MovieModel.imdb_rating.is_(None) & or_(MovieModel.release_year.is_(None), MovieModel.release_year >= 2024)),
         ),
         has_storage,
-        MovieModel.id.notin_(used_ids),
-        func.coalesce(MovieModel.short_code, MovieModel.code).notin_(used_codes),
-        MovieModel.code.notin_(used_codes),
     ]
     if norm in ("bilasizmi", "kadr_ortida"):
-        filters.append(MovieModel.tmdb_id.isnot(None))
+        base_filters.append(MovieModel.tmdb_id.isnot(None))
 
     if norm == "yangiliklar":
         order = (
@@ -241,7 +238,34 @@ async def pick_rubric_media(db: AsyncSession, rubric: str) -> Optional[dict[str,
             MovieModel.id.desc(),
         )
 
-    candidates = list((await db.execute(select(MovieModel).where(*filters).order_by(*order).limit(6))).scalars().all())
+    strict_filters = base_filters + [
+        MovieModel.id.notin_(used_ids),
+        func.coalesce(MovieModel.short_code, MovieModel.code).notin_(used_codes),
+        MovieModel.code.notin_(used_codes),
+    ]
+    candidates = list((await db.execute(select(MovieModel).where(*strict_filters).order_by(*order).limit(6))).scalars().all())
+    if not candidates:
+        # Tier 2: allow high-rated movies that only had 'scene' jobs (completed/failed) and no active queue or prior rubric
+        rubric_used_ids = select(SmmClipJobModel.media_id).where(
+            SmmClipJobModel.media_type == "movie",
+            SmmClipJobModel.media_id.isnot(None),
+            SmmClipJobModel.clip_mode != "scene",
+        )
+        active_ids = select(SmmClipJobModel.media_id).where(
+            SmmClipJobModel.media_type == "movie",
+            SmmClipJobModel.media_id.isnot(None),
+            SmmClipJobModel.status.in_(("generating", "waiting_approval", "scheduled", "publishing")),
+        )
+        active_codes = select(SmmClipJobModel.movie_code).where(
+            SmmClipJobModel.status.in_(("generating", "waiting_approval", "scheduled", "publishing")),
+        )
+        tier2_filters = base_filters + [
+            MovieModel.id.notin_(rubric_used_ids),
+            MovieModel.id.notin_(active_ids),
+            func.coalesce(MovieModel.short_code, MovieModel.code).notin_(active_codes),
+            MovieModel.code.notin_(active_codes),
+        ]
+        candidates = list((await db.execute(select(MovieModel).where(*tier2_filters).order_by(*order).limit(6))).scalars().all())
     if not candidates:
         return None
     last_title = (
