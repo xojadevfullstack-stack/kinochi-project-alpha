@@ -129,12 +129,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as db_err:
         logging.error(f"DB test xatosi: {db_err}")
     
+    async def _prewarm_home_bundles_bg():
+        try:
+            await pages.prewarm_home_bundles()
+        except Exception as exc:
+            logging.debug("Startup home-bundle prewarm skipped: %s", exc)
+
     logging.info("CHECKPOINT 9: FastAPI lifespan yield qildi (server tayyor)")
+    prewarm_task = asyncio.create_task(_prewarm_home_bundles_bg())
     yield
     logging.info("CHECKPOINT 9z: FastAPI lifespan shutdown boshlandi")
     task.cancel()
     redis_task.cancel()
     db_warm_task.cancel()
+    prewarm_task.cancel()
 
 
 # ── App factory ──────────────────────────────────────────────────

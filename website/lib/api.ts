@@ -100,20 +100,20 @@ async function resolveAdultPreference(): Promise<boolean> {
   }
 }
 
-function appendIncludeAdultParam(endpoint: string, includeAdult: boolean): string {
+function shouldAppendIncludeAdult(endpoint: string): boolean {
   if (!/^\/(movies|series|search\/live|pages\/home-bundle)(\/search|\?|$)/.test(endpoint)) {
-    return endpoint;
+    return false;
   }
-  if (endpoint.includes("include_adult=")) {
-    return endpoint;
-  }
-  const sep = endpoint.includes("?") ? "&" : "?";
-  return `${endpoint}${sep}include_adult=${includeAdult ? "true" : "false"}`;
+  return !endpoint.includes("include_adult=");
 }
 
 export async function fetchApi(endpoint: string, options: RequestInit = {}) {
-  const includeAdult = await resolveAdultPreference();
-  const resolvedEndpoint = appendIncludeAdultParam(endpoint, includeAdult);
+  let resolvedEndpoint = endpoint;
+  if (shouldAppendIncludeAdult(endpoint)) {
+    const includeAdult = await resolveAdultPreference();
+    const sep = endpoint.includes("?") ? "&" : "?";
+    resolvedEndpoint = `${endpoint}${sep}include_adult=${includeAdult ? "true" : "false"}`;
+  }
   const url = `${API_URL}${resolvedEndpoint}`;
   
   // Get token and add to headers if exists

@@ -14,6 +14,59 @@ import { dedupeCatalogItems, resolveDynamicPageHref, sortCombinedCatalogItems } 
 
 export const dynamic = "force-dynamic";
 
+function toSlimCardItem(item: any) {
+  return {
+    id: item.id,
+    title: item.title,
+    poster_url: item.poster_url ?? null,
+    code: item.code,
+    short_code: item.short_code,
+    is_series: !!item.is_series,
+    imdb_rating: item.imdb_rating ?? null,
+    tmdb_rating: item.tmdb_rating ?? null,
+    release_year: item.release_year ?? null,
+    genres: item.genres ?? null,
+    is_18_plus: !!item.is_18_plus,
+    trailer_url: item.trailer_url ?? null,
+    source_type: item.source_type,
+    custom_source_name: item.custom_source_name ?? null,
+    custom_source_logo: item.custom_source_logo ?? null,
+    categories: item.categories,
+    pages: item.pages,
+    page_title: item.page_title,
+    page_slug: item.page_slug,
+  };
+}
+
+function toTop10Item(item: any) {
+  return {
+    id: item.id,
+    title: item.title,
+    poster_url: item.poster_url ?? null,
+    code: item.code,
+    is_series: !!item.is_series,
+    imdb_rating: item.imdb_rating ?? null,
+    tmdb_rating: item.tmdb_rating ?? null,
+    views_count: item.views_count ?? null,
+    is_18_plus: !!item.is_18_plus,
+    genres: item.genres ?? null,
+    page_slug: item.page_slug,
+    categories: item.categories,
+    pages: item.pages,
+  };
+}
+
+function toMarqueeItem(item: any) {
+  return {
+    id: item.id,
+    title: item.title,
+    poster_url: item.poster_url ?? null,
+    code: item.code,
+    is_series: !!item.is_series,
+    is_18_plus: !!item.is_18_plus,
+  };
+}
+
 type Movie = {
   id: number;
   title: string;
@@ -69,10 +122,10 @@ const MovieRow = ({
     <HomeCarouselRow title={title} rightHref={viewAllHref}>
       {items.map((item, idx) => {
         const itemIsSeries = isDynamicPage ? !!item.is_series : isSeries;
-        const normalizedItem = {
+        const normalizedItem = toSlimCardItem({
           ...item,
           is_series: itemIsSeries,
-        };
+        });
         return (
           <div
             key={itemIsSeries ? `s-${item.id}` : `m-${item.code || item.id}`}
@@ -187,12 +240,13 @@ export default async function Home() {
   // Deduplicate items across multiple categories/pages (e.g. Anime + Multfilm)
   const allRecentItems: any[] = dedupeCatalogItems(rawRecentItems);
   const sortedRecentItems = sortCombinedCatalogItems(allRecentItems);
-  const top10Items: any[] = sortCombinedCatalogItems(dedupeCatalogItems(top10RawItems), "latest");
+  const top10Items: any[] = sortCombinedCatalogItems(dedupeCatalogItems(top10RawItems), "latest").map(toTop10Item);
 
   const heroSlides = sortedRecentItems.slice(0, 6);
 
   // Yagona birlashtirilgan "Eng so'nggi premyeralar va yangiliklar" ro'yxati (Hero ostidagi ixcham slayder)
-  const unifiedRecentItems = sortedRecentItems.slice(1, 25);
+  const unifiedRecentItems = sortedRecentItems.slice(1, 25).map(toSlimCardItem);
+  const marqueeItems = sortedRecentItems.slice(0, 36).map(toMarqueeItem);
 
   return (
     <>
@@ -270,7 +324,7 @@ export default async function Home() {
       </div>
 
       {/* iTV Style 3-Row Bento Animated Marquee Section (Before Footer) */}
-      <MediaMarqueeSection items={allRecentItems} />
+      <MediaMarqueeSection items={marqueeItems} />
 
       {/* Interactive First-Time Spotlight Onboarding */}
       <OnboardingSpotlight />

@@ -488,3 +488,7 @@
 ## Single-Flight Stale-While-Revalidate & Negative Lookup Caching (`pages.py` + `collections.py` + `movies.py`)
 - Concept: **Single-Flight Coalescing + Stale-While-Revalidate (SWR) + Negative Caching** — Kesh muddati tugaganda foydalanuvchini `23s` kutdirmaslik uchun eski nusxani darhol qaytarib fonda 1 ta `asyncio.Lock` bilan yangilash (cache stampede himoyasi) hamda topilmagan franshiza (`404`) javoblarini ham qisqa TTL bilan keshlash DB yukini keskin kamaytiradi.
 - Analogy: Gazeta do'konida yangi son chop etilayotganda xaridorni eshikda 20 daqiqa kutdirmasdan kechagi sonni berib yuborib orqa xonada bitta nusxani yangilab qo'yishga va "bu jurnal yo'q" degan javobni eslab qolib har safar omborga yugurmaslikka o'xshaydi.
+
+## Startup Cache Pre-Warm & Client Prop Projection (`main.py` + `pages.py` + `page.tsx`)
+- Concept: **Background Lifespan Pre-Warming + RSC Prop Projection** — Konteyner uyg'onganida fonda `home-bundle` ni oldindan isitib qo'yish va Next.js Server Component dan Client Component larga faqat o'sha komponent o'qiydigan minimal maydonlarni uzatish birinchi foydalanuvchi kutishini va RSC HTML hajmini keskin qisqartiradi.
+- Analogy: Restoran eshik ochilishidan oldin oshxonada asosiy sho'rvani pishirib tayyorlab qo'yish va har bir mehmon stoliga butun omborni emas, faqat buyurtma qilingan taomni olib chiqishga o'xshaydi.

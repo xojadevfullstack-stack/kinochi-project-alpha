@@ -25,6 +25,8 @@ from app.api.deps import (
 from app.api.limiter import limiter
 from app.application.movies.service import MovieService
 from app.application.series.series_service import SeriesService
+from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
+from app.infrastructure.db.repositories.series_repository import SeriesRepository
 from app.infrastructure.db.models.page import PageModel, page_movie_table, page_series_table
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import SeriesModel
@@ -213,6 +215,103 @@ def _serialize_items(items: list) -> list[dict]:
     return [_slim_home_item(item) if isinstance(item, dict) else item for item in serialized]
 
 
+async def _build_home_bundle_payload_parallel(
+    publish_status: str | None,
+    include_adult: bool,
+    concurrency: int = 4,
+) -> dict:
+    """Assemble home-bundle concurrently using bounded per-query DB sessions."""
+    from app.api.v1.collections import fetch_active_collections
+    from app.infrastructure.db import session as db_session_module
+
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def _run_movie(**kwargs):
+        async with sem:
+            async with db_session_module.async_session_factory() as s:
+                items, _ = await MovieService(MovieRepositoryImpl(s)).list_movies(**kwargs)
+                return _serialize_items(items)
+
+    async def _run_series(**kwargs):
+        async with sem:
+            async with db_session_module.async_session_factory() as s:
+                items, _ = await SeriesService(SeriesRepository(s)).get_all_series(**kwargs)
+                return _serialize_items(items)
+
+    async def _run_pages():
+        async with sem:
+            async with db_session_module.async_session_factory() as s:
+                return await list_pages(skip=0, limit=100, search=None, is_active=None, session=s)
+
+    async def _run_collections():
+        async with sem:
+            async with db_session_module.async_session_factory() as s:
+                return await fetch_active_collections(s)
+
+    (
+        movies_items,
+        series_items,
+        global_movies,
+        global_series,
+        top10_movies,
+        top10_series,
+        top10_global_movies,
+        top10_global_series,
+        pages_payload,
+        collections,
+    ) = await asyncio.gather(
+        _run_movie(skip=0, limit=20, exclude_paged=True, exclude_anime=True, publish_status=publish_status, include_adult=include_adult),
+        _run_series(skip=0, limit=20, exclude_paged=True, exclude_anime=True, publish_status=publish_status, include_adult=include_adult),
+        _run_movie(skip=0, limit=10, publish_status=publish_status, include_adult=include_adult),
+        _run_series(skip=0, limit=10, publish_status=publish_status, include_adult=include_adult),
+        _run_movie(skip=0, limit=20, exclude_paged=True, exclude_anime=True, sort="latest", publish_status=publish_status, include_adult=include_adult),
+        _run_series(skip=0, limit=20, exclude_paged=True, exclude_anime=True, sort="latest", publish_status=publish_status, include_adult=include_adult),
+        _run_movie(skip=0, limit=10, sort="latest", publish_status=publish_status, include_adult=include_adult),
+        _run_series(skip=0, limit=10, sort="latest", publish_status=publish_status, include_adult=include_adult),
+        _run_pages(),
+        _run_collections(),
+    )
+
+    all_pages = pages_payload.get("items") or []
+    excluded_slugs = {"seriallar", "kinolar", "series", "movies"}
+    target_pages = [
+        p for p in all_pages
+        if str(p.get("slug") or "").lower().strip() not in excluded_slugs
+        and str(p.get("title") or "").lower().strip() not in {"seriallar", "kinolar"}
+    ]
+
+    async def _fetch_dynamic_page(page: dict) -> dict:
+        p_id = page["id"]
+        p_movies, p_series, p_top_movies, p_top_series = await asyncio.gather(
+            _run_movie(skip=0, limit=15, page_id=p_id, publish_status=publish_status, include_adult=include_adult),
+            _run_series(skip=0, limit=15, page_id=p_id, publish_status=publish_status, include_adult=include_adult),
+            _run_movie(skip=0, limit=15, page_id=p_id, sort="latest", publish_status=publish_status, include_adult=include_adult),
+            _run_series(skip=0, limit=15, page_id=p_id, sort="latest", publish_status=publish_status, include_adult=include_adult),
+        )
+        return {
+            "page": page,
+            "movies": p_movies,
+            "series": p_series,
+            "top_movies": p_top_movies,
+            "top_series": p_top_series,
+        }
+
+    dynamic_pages = list(await asyncio.gather(*[_fetch_dynamic_page(p) for p in target_pages]))
+    return {
+        "movies": movies_items,
+        "series": series_items,
+        "global_movies": global_movies,
+        "global_series": global_series,
+        "top10_movies": top10_movies,
+        "top10_series": top10_series,
+        "top10_global_movies": top10_global_movies,
+        "top10_global_series": top10_global_series,
+        "pages": all_pages,
+        "collections": collections,
+        "dynamic_pages": dynamic_pages,
+    }
+
+
 async def _build_home_bundle_payload(
     session: AsyncSession,
     movie_service: MovieService,
@@ -221,6 +320,12 @@ async def _build_home_bundle_payload(
     include_adult: bool,
 ) -> dict:
     """Assemble all homepage catalog slices, pages, and collections into one payload."""
+    if isinstance(movie_service, MovieService) and isinstance(series_service, SeriesService):
+        return await _build_home_bundle_payload_parallel(
+            publish_status=publish_status,
+            include_adult=include_adult,
+        )
+
     from app.api.v1.collections import fetch_active_collections
 
     movies_items, _ = await movie_service.list_movies(
@@ -336,6 +441,13 @@ def _schedule_home_bundle_refresh(cache_key: str, publish_status: str | None, in
     task = asyncio.create_task(_refresh_home_bundle_bg(cache_key, publish_status, include_adult))
     _home_bundle_bg_tasks.add(task)
     task.add_done_callback(_home_bundle_bg_tasks.discard)
+
+
+async def prewarm_home_bundles() -> None:
+    """Warm default homepage bundle caches in background at startup so first visitors skip cold DB waits."""
+    for include_adult in (False, True):
+        key = f"cache:pages:home-bundle:{include_adult}:published"
+        await _refresh_home_bundle_bg(key, "published", include_adult)
 
 
 @router.get("/home-bundle")
