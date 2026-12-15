@@ -720,6 +720,9 @@ def score_tmdb_candidate(
         else:
             # Agar anime manbasi yoki anime qidiruvi bo'lsa va TMDb nomzodi animatsiya (16) bo'lmasa, uni darhol rad etamiz
             return -200.0
+    elif media_type == "dorama" and 16 in cand_genre_ids:
+        # Doramalar hech qachon Animation (16) anime/multfilmiga ulanmasligi shart
+        return -200.0
 
     # 5. Keraksiz / Fan-edit / Konsert / Nostandart nusxalarni rad etish
     cand_name = (candidate.get("title") or candidate.get("name") or "").lower()
@@ -1215,8 +1218,14 @@ async def enrich_movie_smart(
                         except Exception as t_err:
                             logger.debug(f"Title translation error: {t_err}")
 
-                # Janrlar
-                tmdb_uz_genres = map_tmdb_genres(details.get("genres_raw", []))
+                # Janrlar va TMDb asl til/janr ID lari
+                raw_genres = details.get("genres_raw", [])
+                metadata["tmdb_genre_ids"] = [
+                    g.get("id") for g in raw_genres if isinstance(g, dict) and g.get("id") is not None
+                ]
+                if details.get("original_language"):
+                    metadata["original_language"] = str(details["original_language"]).strip().lower()
+                tmdb_uz_genres = map_tmdb_genres(raw_genres)
                 if tmdb_uz_genres:
                     metadata["genres"] = ", ".join(tmdb_uz_genres)
                     matched_cat_names = set(g.strip().lower() for g in tmdb_uz_genres)
@@ -1372,35 +1381,66 @@ async def enrich_movie_smart(
         if gname in cat_map:
             final_cat_ids.append(cat_map[gname])
 
-    # Media type ga qarab qo'shimcha kategoriyalarni qo'shish
+    # Media type va TMDb janr/tiliga qarab qat'iy toifa izolyatsiyasi
     raw_lower = (raw_title or "").lower()
     meta_genres_lower = (metadata.get("genres") or "").lower()
-    is_anime_enrich = media_type == "anime" or "anime" in raw_lower or "anime" in meta_genres_lower
+    tmdb_gids = metadata.get("tmdb_genre_ids") or []
+    tmdb_lang = (metadata.get("original_language") or "").strip().lower()
+    has_tmdb_anim = 16 in tmdb_gids
+    is_asian_anim = has_tmdb_anim and tmdb_lang in ("ja", "zh", "ko")
+    is_western_anim = has_tmdb_anim and bool(tmdb_lang) and tmdb_lang not in ("ja", "zh", "ko")
+
+    anime_cat_id = cat_map.get("anime") or 2
+    anim_cat_id = cat_map.get("animatsiya") or cat_map.get("animation") or 22
+
+    is_anime_enrich = (
+        media_type != "dorama"
+        and not (is_western_anim and not matched_anime_dict and "anime" not in raw_lower)
+        and (
+            media_type == "anime"
+            or "anime" in raw_lower
+            or "anime" in meta_genres_lower
+            or is_asian_anim
+            or (source in ("anitoob", "animeelar") and not is_western_anim)
+        )
+    )
+    is_cartoon_enrich = (
+        not is_anime_enrich
+        and media_type != "dorama"
+        and (
+            media_type == "multfilm"
+            or is_western_anim
+            or any(w in raw_lower or w in meta_genres_lower for w in ["animatsiya", "multfilm", "animation"])
+        )
+    )
+
     if is_anime_enrich:
-        anime_cat_id = cat_map.get("anime") or 2
         final_cat_ids.append(anime_cat_id)
-        # Anime hech qachon Multfilm (22) kategoriyasiga kirmasligi shart
-        anim_cat_id = cat_map.get("animatsiya") or cat_map.get("animation") or 22
-        if anim_cat_id in final_cat_ids:
+        while anim_cat_id in final_cat_ids:
             final_cat_ids.remove(anim_cat_id)
-    elif media_type == "multfilm" or any(w in raw_lower or w in meta_genres_lower for w in ["animatsiya", "multfilm", "animation"]):
-        anim_cat_id = cat_map.get("animatsiya") or cat_map.get("animation") or 22
+    elif is_cartoon_enrich:
         final_cat_ids.append(anim_cat_id)
-        # Multfilm hech qachon Anime (2) kategoriyasiga kirmasligi shart
-        anime_cat_id = cat_map.get("anime") or 2
-        if anime_cat_id in final_cat_ids:
+        while anime_cat_id in final_cat_ids:
             final_cat_ids.remove(anime_cat_id)
 
-    # Doramalar (Koreys va Osiyo serial/filmlari)
-    is_dorama = media_type == "dorama" or "dorama" in raw_lower or "dorama" in meta_genres_lower or any(w in raw_lower for w in ["korey", "xitoy"])
+    # Doramalar (Koreys va Osiyo jonli serial/filmlari)
+    is_dorama = (
+        media_type == "dorama"
+        or "dorama" in raw_lower
+        or "dorama" in meta_genres_lower
+        or any(w in raw_lower for w in ["korey", "xitoy"])
+        or (tmdb_lang == "ko" and not has_tmdb_anim and detected_type == "series")
+    )
     if is_dorama:
         dorama_cat_id = cat_map.get("doramalar") or cat_map.get("dorama") or 40
         final_cat_ids.append(dorama_cat_id)
+        if not has_tmdb_anim:
+            final_cat_ids = [cid for cid in final_cat_ids if cid not in (anime_cat_id, anim_cat_id)]
 
     # Turk seriallari / Turk kinolari
-    is_turk = any(w in raw_lower or w in meta_genres_lower for w in ["turk", "turkiya", "turkish"])
+    is_turk = tmdb_lang == "tr" or any(w in raw_lower or w in meta_genres_lower for w in ["turk", "turkiya", "turkish"])
     if is_turk:
-        if media_type == "series" or "serial" in raw_lower:
+        if detected_type == "series" or media_type == "series" or "serial" in raw_lower:
             turk_cat_id = cat_map.get("turk seriallari") or cat_map.get("turk-seriallari") or 39
             final_cat_ids.append(turk_cat_id)
         else:
@@ -1408,7 +1448,7 @@ async def enrich_movie_smart(
             final_cat_ids.append(turk_cat_id)
 
     # Hind kinolari
-    is_hind = any(w in raw_lower or w in meta_genres_lower for w in ["hind", "hindiston", "bollywood", "indian"])
+    is_hind = tmdb_lang == "hi" or any(w in raw_lower or w in meta_genres_lower for w in ["hind", "hindiston", "bollywood", "indian"])
     if is_hind:
         hind_cat_id = cat_map.get("hind kinolari") or cat_map.get("hind-kinolari") or 37
         final_cat_ids.append(hind_cat_id)

@@ -504,3 +504,16 @@
 ## Single-Instance In-Memory Throttling & Dead SSR Fetch Pruning (`throttling.py` + `layout.tsx`)
 - Concept: **Single-Process In-Memory Rate Limiting + Dead Prop/Fetch Pruning** — `BotInstanceLock` faqat bitta bot jarayonini kafolatlaganda har bir tugma bosishda tashqi Redis ga chiqish o'rniga local xotirada cheklash `0.01ms` da ishlaydi; `RootLayout` dan ishlatilmagan `fetchApi("/pages")` ni olib tashlash esa butun sayt bo'ylab bitta ortiqcha server so'rovini yo'qotadi.
 - Analogy: Bitta eshikli xonada kirgan odamlarni sanash uchun har safar uzoqdagi markaziy arxivga qo'ng'iroq qilmasdan eshik yonidagi daftariga belgi qo'yib qo'yish va keraksiz pochta qutisini olib tashlashga o'xshaydi.
+
+## Hybrid Catalog Cleanup, Cross-Source Unblocking & Bot API 48h Ceiling
+- Concept: **Cascade Purge (`DB + Topic + SMM + Cache`) + `cross_source_conflict` Re-Queueing & Telegram Bot 48h `deleteMessage` Limit** — Eski `uzmovi` stublarini bazadan va `deleteForumTopic` orqali Telegramdan ildizi bilan o'chirmasdan yangi `anitoob`/`asilmedia` elementlarini qayta navbatga qo'yish `cross_source_conflict` qulfini yechmaydi; shuningdek Bot API `deleteForumTopic` barcha yoshdagi topikni o'chira olsa-da, `deleteMessage` 48 soatdan eski Storage xabarlarida `HTTP 400` qaytaradi (ular uchun alohida Userbot oynasi kerak).
+- Analogy: Eski buzilgan do'kon javonini (`topic`) butunlay ko'chirib tashlab yangi ta'minotchiga (`anitoob`) eshik ochishga o'xshaydi — lekin arxiv omboridagi 2 kundan eski qutilarni qo'riqchi (`Bot API`) emas, faqat ombor egasi (`Userbot`) olib chiqa oladi.
+
+## Bidirectional Genre Guard (`dorama != Animation`) & `tmdb_genre_ids` Wiring
+- Concept: **Symmetric Media-Type Rejection (`dorama` vs `16:Animation`) + Language-Aware Cartoon/Anime Split** — `score_tmdb_candidate` faqat anime uchun live-action ni rad etib, dorama uchun `Animation (16)` ni bloklamasa *Orol* (`asilmedia`) kabi koreys doramasi yapon *ISLAND* animesiga bog'lanib qoladi; shuningdek `smart_enricher.py` dan `tmdb_genre_ids` va `original_language` ni uzatish `Anime (2)` bilan `Animatsiya (22)` ning qayta aralashishini to'sadi.
+- Analogy: Dorixonada bolalar siropini kattalar dorisidan ajratishda faqat bir tarafga qulf qo'ymay, ikkala javonni ham ikki tomonlama kalit bilan ajratib qo'yishga o'xshaydi.
+
+
+## Deterministic SSR-Safe CSS Atmosphere & Hardware-Gated Motion
+- Faslona/bayramona effektlarda `Math.random()` o'rniga deterministik konfiguratsiya va faqat GPU `transform`/`opacity` animatsiyalaridan foydalanib, `html.low-end-device` va `prefers-reduced-motion` da ularni o'chirish SSR hydration xatosi hamda kuchsiz telefonlardagi qotishni oldini oladi.
+- Analogy: Yangi yil chiroqlarini uy devorini buzmasdan rozetkaga ulash va elektr quvvati pasayganda avtomatik o'chadigan saqlagich qo'yish — chiroyli ko'rinadi, lekin uy tizimini hech qachon ishdan chiqarmaydi.

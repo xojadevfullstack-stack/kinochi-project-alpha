@@ -787,8 +787,17 @@ def resolve_page_ids(item: Any, meta: Dict[str, Any]) -> List[int]:
 
     # Page 1: Anime
     tmdb_gids = meta.get("tmdb_genre_ids") or []
+    tmdb_lang = str(meta.get("original_language") or "").strip().lower()
     is_live_action_override = (meta.get("is_animation") is False) or (bool(tmdb_gids) and 16 not in tmdb_gids and "anime" not in t_low)
-    if not is_live_action_override and (m_type == "anime" or "anime" in genres or "anime" in t_low or (2 in cat_ids and ("anime" in genres or "anime" in t_low))) and 1 not in page_ids:
+    is_western_anim = (16 in tmdb_gids) and bool(tmdb_lang) and tmdb_lang not in ("ja", "zh", "ko") and (2 not in cat_ids) and ("anime" not in t_low)
+    if (
+        not is_live_action_override
+        and not is_western_anim
+        and m_type != "dorama"
+        and 40 not in cat_ids
+        and (m_type == "anime" or 2 in cat_ids or "anime" in genres or "anime" in t_low)
+        and 1 not in page_ids
+    ):
         page_ids.append(1)
     # Page 5: Doramalar
     if (m_type == "dorama" or "dorama" in genres or "dorama" in t_low or 40 in cat_ids or any(k in t_low for k in ["korey", "xitoy", "dorama"])) and 5 not in page_ids:
