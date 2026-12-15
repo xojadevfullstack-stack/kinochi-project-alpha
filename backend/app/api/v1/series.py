@@ -317,9 +317,17 @@ async def get_series_by_code(
     service: SeriesService = Depends(get_series_service)
 ):
     """Get series by code or ID (e.g. s_30, s30, 30) (Public: published)."""
+    clean_code = str(code).strip()
+    cache_key = f"cache:series:code:{clean_code}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
     series = await service.get_series_by_code(code, publish_status="published")
     if not series:
         raise HTTPException(status_code=404, detail="Series not found")
+    payload = series.model_dump(mode="json") if hasattr(series, "model_dump") else series
+    await set_cache(cache_key, payload, 180)
     return series
 
 @router.get("/{series_id_or_code}/credits")

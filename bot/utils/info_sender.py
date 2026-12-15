@@ -1,3 +1,4 @@
+import asyncio
 from aiogram import Bot
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo, InputMediaPhoto
 from aiogram.exceptions import TelegramBadRequest
@@ -216,21 +217,25 @@ async def send_series_info(bot: Bot, chat_id: int, series: dict, edit_message_id
     if current_row:
         rows.append(current_row)
 
-    # Check series watch progress and add "Ko'rib bo'ldim" button
-    try:
-        from app.core.watch_history import get_series_watch_status
-        status_info = await get_series_watch_status(chat_id, series_id)
-        if status_info.get("is_fully_completed"):
-            rows.append([InlineKeyboardButton(text="✅ To'liq ko'rilgan", callback_data="ignore_history")])
-        else:
-            rows.append([InlineKeyboardButton(text="✅ Ko'rib bo'ldim", callback_data=f"history_complete_series_{series_id}")])
-    except Exception as e:
+    async def _fetch_watch_status() -> dict:
+        try:
+            from app.core.watch_history import get_series_watch_status
+            return await get_series_watch_status(chat_id, series_id)
+        except Exception:
+            return {}
+
+    async def _fetch_sub_status() -> bool:
+        try:
+            return await api_client.check_series_subscription(series_id, chat_id)
+        except Exception:
+            return False
+
+    status_info, is_sub = await asyncio.gather(_fetch_watch_status(), _fetch_sub_status())
+    if isinstance(status_info, dict) and status_info.get("is_fully_completed"):
+        rows.append([InlineKeyboardButton(text="✅ To'liq ko'rilgan", callback_data="ignore_history")])
+    else:
         rows.append([InlineKeyboardButton(text="✅ Ko'rib bo'ldim", callback_data=f"history_complete_series_{series_id}")])
-        
-    try:
-        is_sub = await api_client.check_series_subscription(series_id, chat_id)
-    except Exception:
-        is_sub = False
+
     sub_text = "🔕 Obunani bekor qilish" if is_sub else "🔔 Yangi qismlarga obuna bo'lish"
     rows.append([InlineKeyboardButton(text=sub_text, callback_data=f"sub_series_{series_id}")])
 

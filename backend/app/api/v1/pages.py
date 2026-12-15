@@ -1,8 +1,14 @@
+import asyncio
+import logging
+import re
+import time
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_
-import re
+
+logger = logging.getLogger(__name__)
+
 
 def slugify(text: str) -> str:
     text = text.lower()
@@ -164,8 +170,47 @@ async def list_pages(
     return payload
 
 
+_HOME_BUNDLE_FRESH_TTL = 180
+_HOME_BUNDLE_STALE_TTL = 1800
+_home_bundle_locks: dict[str, asyncio.Lock] = {}
+_home_bundle_refreshing: set[str] = set()
+_home_bundle_bg_tasks: set[asyncio.Task] = set()
+
+_HOME_SLIM_FIELDS = (
+    "id",
+    "title",
+    "poster_url",
+    "code",
+    "short_code",
+    "release_year",
+    "imdb_rating",
+    "tmdb_rating",
+    "genres",
+    "is_18_plus",
+    "trailer_url",
+    "source_type",
+    "custom_source_name",
+    "custom_source_logo",
+    "categories",
+    "pages",
+    "created_at",
+    "publish_status",
+    "views_count",
+    "description",
+)
+
+
+def _slim_home_item(raw: dict) -> dict:
+    slim = {k: raw[k] for k in _HOME_SLIM_FIELDS if k in raw}
+    desc = slim.get("description")
+    if isinstance(desc, str) and len(desc) > 220:
+        slim["description"] = desc[:217].rstrip() + "..."
+    return slim
+
+
 def _serialize_items(items: list) -> list[dict]:
-    return [m.model_dump(mode="json") if hasattr(m, "model_dump") else m for m in items]
+    serialized = [m.model_dump(mode="json") if hasattr(m, "model_dump") else m for m in items]
+    return [_slim_home_item(item) if isinstance(item, dict) else item for item in serialized]
 
 
 async def _build_home_bundle_payload(
@@ -253,6 +298,46 @@ async def _build_home_bundle_payload(
     }
 
 
+async def _refresh_home_bundle_bg(cache_key: str, publish_status: str | None, include_adult: bool) -> None:
+    if cache_key in _home_bundle_refreshing:
+        return
+    _home_bundle_refreshing.add(cache_key)
+    try:
+        lock = _home_bundle_locks.setdefault(cache_key, asyncio.Lock())
+        async with lock:
+            from app.infrastructure.db.session import async_session_factory
+            from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
+            from app.infrastructure.db.repositories.series_repository import SeriesRepository
+
+            async with async_session_factory() as bg_session:
+                movie_svc = MovieService(MovieRepositoryImpl(bg_session))
+                series_svc = SeriesService(SeriesRepository(bg_session))
+                payload = await _build_home_bundle_payload(
+                    session=bg_session,
+                    movie_service=movie_svc,
+                    series_service=series_svc,
+                    publish_status=publish_status,
+                    include_adult=include_adult,
+                )
+                await set_cache(
+                    cache_key,
+                    {"payload": payload, "fresh_until": time.time() + _HOME_BUNDLE_FRESH_TTL},
+                    _HOME_BUNDLE_STALE_TTL,
+                )
+    except Exception as exc:
+        logger.warning("Background home-bundle refresh failed (%s): %s", cache_key, exc)
+    finally:
+        _home_bundle_refreshing.discard(cache_key)
+
+
+def _schedule_home_bundle_refresh(cache_key: str, publish_status: str | None, include_adult: bool) -> None:
+    if cache_key in _home_bundle_refreshing:
+        return
+    task = asyncio.create_task(_refresh_home_bundle_bg(cache_key, publish_status, include_adult))
+    _home_bundle_bg_tasks.add(task)
+    task.add_done_callback(_home_bundle_bg_tasks.discard)
+
+
 @router.get("/home-bundle")
 @limiter.limit("120/minute")
 async def get_home_bundle(
@@ -263,21 +348,37 @@ async def get_home_bundle(
     movie_service: MovieService = Depends(get_movie_service),
     series_service: SeriesService = Depends(get_series_service),
 ):
-    """Single cached payload for website Home SSR to eliminate 20+ fan-out HTTP calls."""
+    """Single cached payload (single-flight + SWR) for website Home SSR."""
     cache_key = f"cache:pages:home-bundle:{include_adult}:{publish_status}"
     cached = await get_cache(cache_key)
     if cached is not None:
+        if isinstance(cached, dict) and "payload" in cached and "fresh_until" in cached:
+            if time.time() >= float(cached["fresh_until"]):
+                _schedule_home_bundle_refresh(cache_key, publish_status, include_adult)
+            return cached["payload"]
         return cached
 
-    payload = await _build_home_bundle_payload(
-        session=session,
-        movie_service=movie_service,
-        series_service=series_service,
-        publish_status=publish_status,
-        include_adult=include_adult,
-    )
-    await set_cache(cache_key, payload, 120)
-    return payload
+    lock = _home_bundle_locks.setdefault(cache_key, asyncio.Lock())
+    async with lock:
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            if isinstance(cached, dict) and "payload" in cached and "fresh_until" in cached:
+                return cached["payload"]
+            return cached
+
+        payload = await _build_home_bundle_payload(
+            session=session,
+            movie_service=movie_service,
+            series_service=series_service,
+            publish_status=publish_status,
+            include_adult=include_adult,
+        )
+        await set_cache(
+            cache_key,
+            {"payload": payload, "fresh_until": time.time() + _HOME_BUNDLE_FRESH_TTL},
+            _HOME_BUNDLE_STALE_TTL,
+        )
+        return payload
 
 
 @router.get("/{page_id_or_slug}/content")

@@ -484,3 +484,7 @@
 ## Selective GZip, Concurrent Bot Checks & Cached Home Bundle (`main.py` + `subscription_check.py` + `pages.py`)
 - Concept: **BFF Home Bundle + Selective Compression + Async Fan-Out Parallelization** — Sahifa SSR dagi `20–30` ta alohida API chaqiruvini bitta keshlangan `/pages/home-bundle` ga birlashtirish, JSON ni `GZip` bilan siqib (`jpeg/mp4` binary marshrutlarini chetlab) uzatish hamda botda majburiy kanallarni `asyncio.gather` bilan parallel tekshirish tarmoq kutish vaqtini ko'p karra qisqartiradi.
 - Analogy: Do'konga `25` marta bittadan non olib kelishga qatnash o'rniga hammasini bitta qutiga solib siqib olib kelish va uchta eshik qulfini ketma-ket emas, bir vaqtda tekshirishga o'xshaydi.
+
+## Single-Flight Stale-While-Revalidate & Negative Lookup Caching (`pages.py` + `collections.py` + `movies.py`)
+- Concept: **Single-Flight Coalescing + Stale-While-Revalidate (SWR) + Negative Caching** — Kesh muddati tugaganda foydalanuvchini `23s` kutdirmaslik uchun eski nusxani darhol qaytarib fonda 1 ta `asyncio.Lock` bilan yangilash (cache stampede himoyasi) hamda topilmagan franshiza (`404`) javoblarini ham qisqa TTL bilan keshlash DB yukini keskin kamaytiradi.
+- Analogy: Gazeta do'konida yangi son chop etilayotganda xaridorni eshikda 20 daqiqa kutdirmasdan kechagi sonni berib yuborib orqa xonada bitta nusxani yangilab qo'yishga va "bu jurnal yo'q" degan javobni eslab qolib har safar omborga yugurmaslikka o'xshaydi.

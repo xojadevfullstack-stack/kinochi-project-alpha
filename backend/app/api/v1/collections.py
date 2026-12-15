@@ -384,13 +384,16 @@ async def get_movie_franchise_context(
     """
     cache_key = f"cache:collections:movie_context:{movie_code}"
     cached = await get_cache(cache_key)
-    if cached:
+    if cached is not None:
+        if cached.get("_not_found"):
+            raise HTTPException(status_code=404, detail=cached.get("detail") or "Franshiza topilmadi")
         return cached
 
     # Find the movie
     movie_res = await db.execute(select(MovieModel).where(MovieModel.code == movie_code))
     movie = movie_res.scalar_one_or_none()
     if not movie:
+        await set_cache(cache_key, {"_not_found": True, "detail": "Kino topilmadi"}, 180)
         raise HTTPException(status_code=404, detail="Kino topilmadi")
 
     # Find if it belongs to any collection
@@ -399,11 +402,13 @@ async def get_movie_franchise_context(
     )
     current_item = item_res.scalar_one_or_none()
     if not current_item:
+        await set_cache(cache_key, {"_not_found": True, "detail": "Ushbu film hech qanday to'plamga kiritilmagan"}, 180)
         raise HTTPException(status_code=404, detail="Ushbu film hech qanday to'plamga kiritilmagan")
 
     # Get the collection
     col = await db.get(CollectionModel, current_item.collection_id)
     if not col or not col.is_active:
+        await set_cache(cache_key, {"_not_found": True, "detail": "To'plam topilmadi yoki faol emas"}, 180)
         raise HTTPException(status_code=404, detail="To'plam topilmadi yoki faol emas")
 
     # Fetch all items in chronological order

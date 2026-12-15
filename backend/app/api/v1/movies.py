@@ -391,9 +391,17 @@ async def get_movie_by_code(
     service: MovieService = Depends(get_movie_service)
 ):
     """Get movie by unique code (Public / used by bot deep link: published only)."""
+    clean_code = str(movie_code).strip()
+    cache_key = f"cache:movies:code:{clean_code}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
     movie = await service.get_movie_by_code(movie_code, publish_status="published")
     if not movie:
         raise HTTPException(status_code=404, detail="Movie not found")
+    payload = MovieResponse.model_validate(movie).model_dump(mode="json")
+    await set_cache(cache_key, payload, 180)
     return movie
 
 
@@ -518,9 +526,16 @@ async def get_movie(
     service: MovieService = Depends(get_movie_service),
 ):
     """Get movie by ID (Public: published, Admin: all/pending/hidden)."""
+    cache_key = f"cache:movies:detail:{movie_id}:{publish_status or 'pub'}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
     movie = await service.get_movie(movie_id, publish_status=publish_status)
     if not movie:
         raise HTTPException(status_code=404, detail="Movie not found")
+    payload = MovieResponse.model_validate(movie).model_dump(mode="json")
+    await set_cache(cache_key, payload, 180)
     return movie
 
 

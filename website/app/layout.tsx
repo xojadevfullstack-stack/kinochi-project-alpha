@@ -71,10 +71,10 @@ export default async function RootLayout({
             __html: `(function(){try{var d=document.documentElement,n=navigator,c=n.connection||n.mozConnection||n.webkitConnection,m=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;if((c&&c.saveData)||(typeof n.deviceMemory==='number'&&n.deviceMemory<=2)||(typeof n.hardwareConcurrency==='number'&&n.hardwareConcurrency<=2)||m){d.classList.add('low-end-device');}var t=localStorage.getItem('kinochi_theme');var prefersDark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var isLight=(t==='light')||(t!=='dark'&&!prefersDark);if(isLight){d.classList.remove('dark');d.classList.add('light');}else{d.classList.add('dark');d.classList.remove('light');}}catch(e){}})();`,
           }}
         />
-        <Script src="https://telegram.org/js/telegram-web-app.js" strategy="beforeInteractive" />
         <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
       </head>
       <body className={`${inter.variable} ${outfit.variable} ${spaceGrotesk.variable} ${jetbrainsMono.variable} pure-minimal bg-background-obsidian text-text-primary font-body-md text-body-md antialiased overflow-x-clip`} suppressHydrationWarning>
+        <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" />
         <script
           dangerouslySetInnerHTML={{
             __html: `(function(){try{if(document.documentElement.classList.contains('light')){document.body.classList.add('light-theme');}}catch(e){}})();`,
