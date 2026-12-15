@@ -339,6 +339,11 @@ async def get_series_credits(
 ):
     """Get cast & crew credits for a series (from TMDb, cached)."""
     clean_identifier = str(series_id_or_code).strip()
+    cache_key = f"cache:series:credits:{clean_identifier}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
     series = None
     if clean_identifier.isdigit():
         series = await service.get_series_by_id(int(clean_identifier), publish_status="published")
@@ -346,10 +351,13 @@ async def get_series_credits(
         series = await service.get_series_by_code(clean_identifier, publish_status="published")
 
     if not series or not series.tmdb_id:
-        return {"items": [], "details": None}
+        empty_res = {"items": [], "details": None}
+        await set_cache(cache_key, empty_res, 300)
+        return empty_res
 
     from app.infrastructure.external.tmdb_client import tmdb_client
     res = await tmdb_client.get_credits_and_details(series.tmdb_id, kind="tv")
+    await set_cache(cache_key, res, 600)
     return res
 
 

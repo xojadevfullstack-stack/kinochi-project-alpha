@@ -503,6 +503,11 @@ async def get_movie_credits(
 ):
     """Get cast & crew credits for a movie (from TMDb, cached)."""
     clean_identifier = str(movie_id_or_code).strip()
+    cache_key = f"cache:movies:credits:{clean_identifier}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
     movie = None
     if clean_identifier.isdigit():
         movie = await movie_service.get_movie_by_id(int(clean_identifier), publish_status="published")
@@ -510,10 +515,13 @@ async def get_movie_credits(
         movie = await movie_service.get_movie_by_code(clean_identifier, publish_status="published")
 
     if not movie or not movie.tmdb_id:
-        return {"items": [], "details": None}
+        empty_res = {"items": [], "details": None}
+        await set_cache(cache_key, empty_res, 300)
+        return empty_res
 
     from app.infrastructure.external.tmdb_client import tmdb_client
     res = await tmdb_client.get_credits_and_details(movie.tmdb_id, kind="movie")
+    await set_cache(cache_key, res, 600)
     return res
 
 

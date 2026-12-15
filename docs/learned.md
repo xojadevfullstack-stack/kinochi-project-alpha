@@ -492,3 +492,7 @@
 ## Startup Cache Pre-Warm & Client Prop Projection (`main.py` + `pages.py` + `page.tsx`)
 - Concept: **Background Lifespan Pre-Warming + RSC Prop Projection** — Konteyner uyg'onganida fonda `home-bundle` ni oldindan isitib qo'yish va Next.js Server Component dan Client Component larga faqat o'sha komponent o'qiydigan minimal maydonlarni uzatish birinchi foydalanuvchi kutishini va RSC HTML hajmini keskin qisqartiradi.
 - Analogy: Restoran eshik ochilishidan oldin oshxonada asosiy sho'rvani pishirib tayyorlab qo'yish va har bir mehmon stoliga butun omborni emas, faqat buyurtma qilingan taomni olib chiqishga o'xshaydi.
+
+## Lightweight Middleware Projection & Non-Blocking Side Effects (`users.py` + `browsing.py` + `movie_sender.py`)
+- Concept: **Query Projection (`/ban-status`) + Immediate Callback Ack + Async Side-Effect Offload** — Har so'rovda ishlaydigan middleware ga 8 ta jadvaldan profil yig'adigan `/summary` o'rniga bitta boolean ustun qaytaruvchi `/ban-status` berish va video yuborilgandan keyingi watch-history yozishni fonga chiqarish bot kutishini yo'qotadi.
+- Analogy: Do'kon qo'riqchisidan "bu kishiga kirish mumkinmi?" deb so'raganda mijozning 5 yillik barcha xarid cheklarini arxivdan ko'tarib kelmasdan faqat qora ro'yxat varag'iga qarab qo'yish va hisobchi daftarini xaridor eshikdan chiqqandan keyin to'ldirishga o'xshaydi.

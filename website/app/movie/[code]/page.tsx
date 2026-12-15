@@ -58,30 +58,37 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function MovieDetailsPage({ params }: Props) {
-  let movie;
-  let franchiseContext = null;
-  try {
-    movie = await fetchApi(`/movies/code/${params.code}`);
-  } catch {
+  const fetchMovieData = async () => {
     try {
-      movie = await fetchApi(`/movies/${params.code}`);
+      return await fetchApi(`/movies/code/${params.code}`);
     } catch {
-      notFound();
+      try {
+        return await fetchApi(`/movies/${params.code}`);
+      } catch {
+        return null;
+      }
     }
+  };
+
+  const [movie, franchiseContext, publicConfig, prefetchedCredits] = await Promise.all([
+    fetchMovieData(),
+    fetchApi(`/collections/movie-context/${params.code}`).catch(() => null),
+    getPublicConfig(),
+    fetchApi(`/movies/${params.code}/credits`).catch(() => null),
+  ]);
+
+  if (!movie) {
+    notFound();
   }
 
-  try {
-    franchiseContext = await fetchApi(`/collections/movie-context/${params.code}`);
-  } catch (e) {
-    // Optional
+  let creditsData: any = prefetchedCredits;
+  if (!creditsData) {
+    try {
+      creditsData = await fetchApi(`/movies/${movie.code || movie.id}/credits`);
+    } catch {}
   }
 
-  let creditsData: any = null;
-  try {
-    creditsData = await fetchApi(`/movies/${movie.code || movie.id}/credits`);
-  } catch {}
-
-  const { bot_username: botUsername, stream_enabled: streamEnabled } = await getPublicConfig();
+  const { bot_username: botUsername, stream_enabled: streamEnabled } = publicConfig;
   const telegramDeepLink = `https://t.me/${botUsername}?start=${movie.code}`;
   const is18Plus = isAdultContent(movie);
   const streamableTranslations = getStreamableTranslations(movie.translations);

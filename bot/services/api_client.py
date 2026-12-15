@@ -475,7 +475,7 @@ class APIClient:
             return None
 
     async def check_user_banned(self, telegram_id: int) -> bool:
-        """Checks if user is banned with 60-second TTL cache and hybrid stale-while-error policy."""
+        """Checks if user is banned with 300-second TTL cache via lightweight /ban-status."""
         import time
         now = time.monotonic()
         stale_is_banned = None
@@ -486,11 +486,17 @@ class APIClient:
             stale_is_banned = is_banned
 
         try:
-            summary = await self.get_user_summary(telegram_id)
-            if summary and "user" in summary:
-                is_banned = bool(summary["user"].get("is_banned", False))
-                self._ban_cache[telegram_id] = (is_banned, now + 60.0)
+            resp = await self.client.get(f"/users/by-telegram/{telegram_id}/ban-status")
+            if resp.status_code == 200:
+                is_banned = bool(resp.json().get("is_banned", False))
+                self._ban_cache[telegram_id] = (is_banned, now + 300.0)
                 return is_banned
+            if resp.status_code == 404:
+                summary = await self.get_user_summary(telegram_id)
+                if summary and "user" in summary:
+                    is_banned = bool(summary["user"].get("is_banned", False))
+                    self._ban_cache[telegram_id] = (is_banned, now + 300.0)
+                    return is_banned
         except Exception as e:
             logger.warning(f"Backend error during ban check for {telegram_id}: {e}")
 

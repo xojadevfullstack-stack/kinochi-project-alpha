@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
@@ -70,6 +71,21 @@ async def send_movie_to_user(bot: Bot, chat_id: int, movie: dict) -> bool:
             logging.warning(f"Failed to send keyboard for movie {item_code} to {chat_id}: {e}")
             return False
 
+_history_bg_tasks: set[asyncio.Task] = set()
+
+
+async def _record_watch_history_bg(bot: Bot, chat_id: int, item_id: int, item_type: str) -> None:
+    try:
+        if item_type == 'M':
+            await mark_movie_started(chat_id, item_id)
+        elif item_type == 'E':
+            unlocked = await mark_episode_progress(chat_id, item_id)
+            if unlocked:
+                await notify_achievements(bot, chat_id, unlocked)
+    except Exception as exc:
+        logging.debug("Background watch history logging failed: %s", exc)
+
+
 async def send_video_translation(bot: Bot, chat_id: int, translation: dict, caption: str, reply_markup=None, item_id: int = None, item_type: str = None) -> bool:
     file_id = translation.get("telegram_file_id")
     storage_msg_id = translation.get("storage_channel_message_id")
@@ -111,13 +127,10 @@ async def send_video_translation(bot: Bot, chat_id: int, translation: dict, capt
         except (TelegramBadRequest, TelegramForbiddenError) as e:
             logging.warning(f"Failed to copy message {storage_msg_id} from storage to {chat_id}: {e}")
 
-    # Log watch history if successfully sent
-    if success and item_id:
-        if item_type == 'M':
-            await mark_movie_started(chat_id, item_id)
-        elif item_type == 'E':
-            unlocked = await mark_episode_progress(chat_id, item_id)
-            if unlocked:
-                await notify_achievements(bot, chat_id, unlocked)
-            
+    # Log watch history in background so video delivery is never delayed by DB RTT
+    if success and item_id and item_type in ('M', 'E'):
+        task = asyncio.create_task(_record_watch_history_bg(bot, chat_id, item_id, item_type))
+        _history_bg_tasks.add(task)
+        task.add_done_callback(_history_bg_tasks.discard)
+
     return success

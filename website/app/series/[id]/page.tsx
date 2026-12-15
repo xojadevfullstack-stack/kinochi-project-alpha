@@ -104,23 +104,36 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function SeriesDetailsPage({ params }: Props) {
-  let series;
-  try {
-    series = await fetchApi(`/series/${params.id}`);
-  } catch (error) {
+  const fetchSeriesData = async () => {
     try {
-      series = await fetchApi(`/series/code/${params.id}`);
+      return await fetchApi(`/series/${params.id}`);
     } catch {
-      notFound();
+      try {
+        return await fetchApi(`/series/code/${params.id}`);
+      } catch {
+        return null;
+      }
     }
+  };
+
+  const [series, publicConfig, prefetchedCredits] = await Promise.all([
+    fetchSeriesData(),
+    getPublicConfig(),
+    fetchApi(`/series/${params.id}/credits`).catch(() => null),
+  ]);
+
+  if (!series) {
+    notFound();
   }
 
-  let creditsData: any = null;
-  try {
-    creditsData = await fetchApi(`/series/${series.id}/credits`);
-  } catch {}
+  let creditsData: any = prefetchedCredits;
+  if (!creditsData) {
+    try {
+      creditsData = await fetchApi(`/series/${series.id}/credits`);
+    } catch {}
+  }
 
-  const { bot_username: botUsername, stream_enabled: streamEnabled } = await getPublicConfig();
+  const { bot_username: botUsername, stream_enabled: streamEnabled } = publicConfig;
   // Fallback direct link to bot
   const telegramDeepLink = `https://t.me/${botUsername}?start=s_${series.id}`;
   const is18Plus = isAdultContent(series);

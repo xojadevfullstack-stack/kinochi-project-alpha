@@ -17,6 +17,8 @@ from app.infrastructure.db.models.collection_subscription import CollectionSubsc
 from app.infrastructure.db.models.collection import CollectionModel
 from app.core.recommendations import get_user_recommendations
 from app.core.achievements import ACHIEVEMENTS
+from app.core.cache import get_cache, set_cache, delete_cache_pattern
+from app.infrastructure.db.models.user import UserModel
 from sqlalchemy.orm import selectinload
 from sqlalchemy import select, desc, func, delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -336,6 +338,7 @@ async def ban_user(
     success = await service.ban(telegram_id)
     if not success:
         raise HTTPException(status_code=404, detail="User not found")
+    await delete_cache_pattern(f"cache:users:ban:{telegram_id}")
 
 @router.post("/{telegram_id}/unban", status_code=status.HTTP_204_NO_CONTENT)
 async def unban_user(
@@ -347,6 +350,26 @@ async def unban_user(
     success = await service.unban(telegram_id)
     if not success:
         raise HTTPException(status_code=404, detail="User not found")
+    await delete_cache_pattern(f"cache:users:ban:{telegram_id}")
+
+
+@router.get("/by-telegram/{telegram_id}/ban-status", dependencies=[Depends(verify_bot_secret)])
+async def get_user_ban_status_by_telegram(
+    telegram_id: int,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Lightweight ban status check for Telegram Bot middleware (1 scalar query, cached 300s)."""
+    cache_key = f"cache:users:ban:{telegram_id}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
+    val = await session.scalar(
+        select(UserModel.is_banned).where(UserModel.telegram_id == telegram_id)
+    )
+    payload = {"telegram_id": telegram_id, "is_banned": bool(val)}
+    await set_cache(cache_key, payload, 300)
+    return payload
 
 
 @router.get("/by-telegram/{telegram_id}/summary", dependencies=[Depends(verify_bot_secret)])

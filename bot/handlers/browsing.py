@@ -14,7 +14,13 @@ router = Router()
 
 @router.callback_query(F.data.startswith("watch_m_") | (F.data.startswith("m_") & ~F.data.startswith("menu_")))
 async def handle_watch_movie(callback: CallbackQuery):
+    answered = False
     try:
+        try:
+            await callback.answer()
+            answered = True
+        except Exception:
+            pass
         if callback.data.startswith("m_"):
             code = callback.data[2:].strip()
         else:
@@ -37,14 +43,21 @@ async def handle_watch_movie(callback: CallbackQuery):
         if not success:
             await callback.message.answer("⚠️ Videoni yuborishda xatolik yuz berdi. Iltimos, birozdan so'ng qayta urinib ko'ring.")
     finally:
-        try:
-            await callback.answer()
-        except Exception:
-            pass
+        if not answered:
+            try:
+                await callback.answer()
+            except Exception:
+                pass
 
 @router.callback_query(F.data.startswith("watch_e_") | F.data.startswith("ep_code_"))
 async def handle_watch_episode(callback: CallbackQuery):
+    answered = False
     try:
+        try:
+            await callback.answer()
+            answered = True
+        except Exception:
+            pass
         if callback.data.startswith("ep_code_"):
             code = callback.data[8:].strip()
         else:
@@ -70,10 +83,11 @@ async def handle_watch_episode(callback: CallbackQuery):
         if not success:
             await callback.message.answer("⚠️ Videoni yuborishda xatolik yuz berdi. Iltimos, birozdan so'ng qayta urinib ko'ring.")
     finally:
-        try:
-            await callback.answer()
-        except Exception:
-            pass
+        if not answered:
+            try:
+                await callback.answer()
+            except Exception:
+                pass
 
 @router.callback_query(F.data.startswith("show_season_"))
 async def handle_show_season(callback: CallbackQuery):
