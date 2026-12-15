@@ -202,6 +202,23 @@ def _snap_start_to_dialogue_sync(ffmpeg: str, video_path: str, base_start: float
         return base_start
 
 
+_AD_TERM_PAT = r"(?:mostbet|1xbet|melbet|pin-?up|linebet|betwinner|kazino|casino|bukmeker|gambling|betting|stavka|slot\s*machine|ad\s*banner|promokod|promo\s*-?\s*code)"
+_NEGATED_AD_RE = re.compile(
+    rf"\b(?:no|without|none|free of|clear of)\s+(?:any\s+|visible\s+)?{_AD_TERM_PAT}(?:\s*(?:or|and|/|,)\s*(?:any\s+|visible\s+)?{_AD_TERM_PAT})*",
+    re.IGNORECASE,
+)
+_GAMBLING_AD_REASON_RE = re.compile(
+    r"\b(?:mostbet|1xbet|melbet|pin-?up|linebet|betwinner|kazino|casino|bukmeker|gambling|betting|stavka|slot\s*machine|promokod|promo\s*-?\s*code)\b",
+    re.IGNORECASE,
+)
+
+
+def _reason_mentions_gambling_ad(reason: str) -> bool:
+    """Detect positive mentions of betting/casino ads or promo codes in Vision prose."""
+    cleaned = _NEGATED_AD_RE.sub("", reason or "")
+    return bool(_GAMBLING_AD_REASON_RE.search(cleaned))
+
+
 def parse_scene_vision_response(raw_text: str) -> Dict[str, Any]:
     """Parse Gemini Vision scene safety JSON with graceful clean fallback."""
     cleaned = (raw_text or "").strip()
@@ -209,31 +226,38 @@ def parse_scene_vision_response(raw_text: str) -> Dict[str, Any]:
     if m:
         cleaned = m.group(1).strip()
     try:
-        data = json.loads(cleaned)
-        if isinstance(data, list) and data and isinstance(data[0], dict):
-            data = data[0]
-        if not isinstance(data, dict):
+        parsed_raw = json.loads(cleaned)
+        items = [x for x in parsed_raw if isinstance(x, dict)] if isinstance(parsed_raw, list) else ([parsed_raw] if isinstance(parsed_raw, dict) else [])
+        if not items:
             raise ValueError("Expected JSON object")
-        has_ad = bool(data.get("has_ad_banner", False))
-        is_nsfw = bool(data.get("is_nsfw_or_gore", False))
-        is_credits = bool(data.get("is_credits", False))
-        reason_str = str(data.get("reason", ""))
-        boxes = _sanitize_blur_boxes(data.get("blur_boxes")) or _infer_corner_watermark_boxes(reason_str)
+        reasons = [str(it.get("reason", "")) for it in items if it.get("reason")]
+        reason_str = " | ".join(reasons)
+        has_ad = any(bool(it.get("has_ad_banner", False)) or _reason_mentions_gambling_ad(str(it.get("reason", ""))) for it in items)
+        is_nsfw = any(bool(it.get("is_nsfw_or_gore", False)) for it in items)
+        is_credits = any(bool(it.get("is_credits", False)) for it in items)
+        boxes: List[Dict[str, Any]] = []
+        for it in items:
+            for b in (_sanitize_blur_boxes(it.get("blur_boxes")) or _infer_corner_watermark_boxes(str(it.get("reason", "")))):
+                if not any(abs(b["x"] - ex["x"]) < 0.12 and abs(b["y"] - ex["y"]) < 0.12 for ex in boxes):
+                    boxes.append(b)
+        boxes = boxes[:4]
         unsafe_scene = has_ad or is_nsfw or is_credits
+        all_clean = all(bool(it.get("is_clean", True)) for it in items)
         # A corner source logo/watermark can be blurred safely, NEVER a gambling/betting banner
-        is_clean = False if unsafe_scene else (True if boxes else bool(data.get("is_clean", True)))
-        ig_rec = bool(data.get("ig_recommendable", True)) and not is_nsfw and not has_ad
+        is_clean = False if unsafe_scene else (True if (boxes and len(items) == 1) else all_clean)
+        ig_rec = all(bool(it.get("ig_recommendable", True)) for it in items) and not is_nsfw and not has_ad
+        first = items[0]
         return {
             "is_clean": is_clean,
             "has_ad_banner": has_ad,
             "is_nsfw_or_gore": is_nsfw,
             "is_credits": is_credits,
             "ig_recommendable": ig_rec,
-            "excitement_score": int(data.get("excitement_score", 5)),
-            "cue_match": int(data.get("cue_match", 5)),
+            "excitement_score": max(int(it.get("excitement_score", 5)) for it in items),
+            "cue_match": max(int(it.get("cue_match", 5)) for it in items),
             "blur_boxes": boxes,
             "vision_used": True,
-            "reason": str(data.get("reason", "")),
+            "reason": reason_str or str(first.get("reason", "")),
         }
     except Exception:
         return {
@@ -316,10 +340,16 @@ def _sample_window_visuals(video_path: str, start_sec: float, duration_sec: floa
     return visual_score, frames_b64
 
 
-def _extract_frames_ffmpeg_b64(ffmpeg: str, video_path: str, start_sec: float, duration_sec: float) -> List[str]:
-    """Extract up to 2 JPEG frames via ffmpeg when OpenCV sparse seeking returns no frames."""
+def _extract_frames_ffmpeg_b64(
+    ffmpeg: str,
+    video_path: str,
+    start_sec: float,
+    duration_sec: float,
+    ratios: Tuple[float, ...] = (0.15, 0.40, 0.65, 0.88),
+) -> List[str]:
+    """Extract evenly spaced JPEG frames via ffmpeg for safety critic or sparse fallback."""
     frames: List[str] = []
-    for offset_ratio in (0.25, 0.7):
+    for offset_ratio in ratios:
         ts = max(0.0, float(start_sec) + max(1.0, float(duration_sec)) * offset_ratio)
         cmd = [
             ffmpeg, "-y", "-ss", f"{ts:.2f}", "-i", video_path,
@@ -362,17 +392,17 @@ async def check_frames_for_ads_or_nsfw(
         "1) Carefully check ALL FOUR CORNERS (top-left, top-right, bottom-left, bottom-right) — even dark or semi-transparent areas — for overlaid website/channel watermarks/logos "
         "(e.g. Kinochilar, ASILMEDIA.NET, UZMOVI, ASLANBE STUDIO, @channel) or betting ad banners (Mostbet, 1xBet, Melbet, Pin-Up, Linebet). "
         "2) CONSISTENCY RULE: Whenever ANY watermark/logo/ad is visible in ANY corner (even small or faint), you MUST include its normalized [0.0-1.0] box in blur_boxes with generous padding; NEVER mention a watermark/logo in reason while returning blur_boxes: []. Return [] ONLY if all four corners are genuinely clean. "
-        "3) Set is_clean=true ONLY if there is no NSFW/gore, no end credits, and NO gambling/betting banner anywhere in the frame (top, bottom, or middle — Mostbet/1xBet/Melbet/Pin-Up/Linebet/promocode MUST set has_ad_banner=true and is_clean=false even if blurred corner logos also exist). Even in ANIME or animation, visible blood splatters, severed limbs, gore, brutal torture, or explicit nudity MUST set is_nsfw_or_gore=true and is_clean=false. Ignore dialogue subtitles and normal movie props.\n"
+        "3) Set is_clean=true ONLY if there is no NSFW/gore, no end credits, and NO gambling/betting banner OR full-screen betting/casino commercial anywhere in ANY frame (even in just 1 frame: Mostbet/1xBet/Melbet/Pin-Up/Linebet, slot machine wheels, sports odds tables, VISA/MasterCard betting deposit UI, or promocode text MUST set has_ad_banner=true and is_clean=false). Even in ANIME or animation, visible blood splatters, severed limbs, gore, brutal torture, or explicit nudity MUST set is_nsfw_or_gore=true and is_clean=false. Ignore dialogue subtitles and normal movie props.\n"
         "4) For Instagram Recommendations, set ig_recommendable=false if frames depict suicide/self-harm/depression, fistfights/shootings/heavy violence, sexually provocative/revealing/sheer clothing, or alcohol/tobacco/vape/drugs/weapons.\n"
         "5) Score excitement_score STRICTLY: 8-10 ONLY for active fighting, battle clashes, explosions, superpower bursts, intense confrontation, or shocking twist reveal; 1-3 for calm talking, standing, sitting, or walking!\n"
         'Return STRICT JSON ONLY: {"is_clean": bool, "has_ad_banner": bool, "is_nsfw_or_gore": bool, "is_credits": bool, "ig_recommendable": bool, "excitement_score": 1-10, "cue_match": 1-10, "blur_boxes": [{"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.1, "kind": "watermark"}], "reason": "short"}'
     )
-    parts: List[Dict[str, Any]] = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": b}} for b in frames_b64[:4]]
+    parts: List[Dict[str, Any]] = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": b}} for b in frames_b64[:5]]
     now_mono = time.monotonic()
     vision_models = (
-        "gemini-3.1-flash-lite",
         "gemini-flash-lite-latest",
         "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
         "gemini-3.5-flash-lite",
         "gemma-4-26b-a4b-it",
         "gemma-4-31b-it",
@@ -569,9 +599,11 @@ async def evaluate_rendered_clip_quality(
     vision_used = bool(v_res.get("vision_used", False))
     r_low = str(v_res.get("reason") or "").lower()
     is_calm_talk = exc <= 5 and any(k in r_low for k in ("calm dialogue", "quiet conversation", "sitting calmly"))
-    passed = bool(v_res.get("is_clean", True)) and (not vision_used or (exc >= 5 and not is_calm_talk))
+    unsafe = bool(v_res.get("has_ad_banner") or v_res.get("is_nsfw_or_gore") or not v_res.get("is_clean", True))
+    passed = (not unsafe) and (not vision_used or (exc >= 5 and not is_calm_talk))
     return {
         "passed": passed,
+        "unsafe": unsafe,
         "excitement_score": exc,
         "silent_ratio": sil_ratio,
         "reason": str(v_res.get("reason") or "Critic checked"),

@@ -517,6 +517,7 @@ async def create_smart_smm_clip(
                 visual_cue=(scene_hint or {}).get("visual_cue") or None,
             )
             if not critic.get("passed", True):
+                replaced = False
                 alt_ratio = float(scene_hint["backup_ratio"]) if (scene_hint and scene_hint.get("backup_ratio")) else (0.48 if abs(eff_ratio - 0.48) > 0.1 else 0.72)
                 logger.info("Self-Critic retry on alternate ratio %.2f (%s)", alt_ratio, critic.get("reason"))
                 _, alt_dur = await download_sparse_clip_source(client, storage_msg, raw_path, target_ratio=alt_ratio, chunk_mb=None)
@@ -534,8 +535,17 @@ async def create_smart_smm_clip(
                         blur_ad = bool(score_meta.get("has_ad_banner", False))
                         ai_boxes = list(score_meta.get("blur_boxes") or [])
                         dialog_phrases, effective_hook = await _build_and_render(chosen_start, clip_dur, score_meta)
+                        recheck = await evaluate_rendered_clip_quality(resolve_ffmpeg_bin(), output_path, check_vision=True)
+                        replaced = not bool(recheck.get("unsafe"))
                 except Exception as retry_exc:
                     logger.debug("Self-Critic retry skipped: %s", retry_exc)
+                if critic.get("unsafe") and not replaced:
+                    if os.path.exists(output_path):
+                        try:
+                            os.remove(output_path)
+                        except OSError:
+                            pass
+                    raise RuntimeError(f"SMM Policy Gate: tayyor klippda reklama/NSFW aniqlandi ({critic.get('reason') or 'unsafe'})")
         await _emit_progress(progress_cb, 95, "Telegram preview & bazaga saqlanmoqda...")
         return {
             "output_path": output_path,

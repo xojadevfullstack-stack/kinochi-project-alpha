@@ -48,7 +48,7 @@ async def test_check_frames_for_ads_fails_closed_on_vision_timeout_with_keys():
     assert res["is_clean"] is False
     assert res["has_ad_banner"] is True
     sent_parts = fake_client.post.call_args_list[0].kwargs["json"]["contents"][0]["parts"]
-    assert len([p for p in sent_parts if "inline_data" in p]) >= 4
+    assert len([p for p in sent_parts if "inline_data" in p]) == 5
 
 
 @pytest.mark.asyncio
@@ -216,3 +216,99 @@ async def test_create_smart_smm_clip_prefers_uzbek_audio_whisper_before_opensubt
     mock_srt_trans.assert_not_awaited()
     assert seen_ass_kwargs["dialog_phrases"] == [(5.0, 8.0, "Haqiqiy dublyaj ovozidan olingan")]
     assert seen_ass_kwargs["pts_scale"] == pytest.approx(0.98)
+
+
+def test_parse_scene_vision_response_flags_promo_code_or_gambling_in_reason():
+    from scraper.smm_scene_scorer import parse_scene_vision_response
+
+    raw_contradiction = json.dumps(
+        {
+            "is_clean": True,
+            "has_ad_banner": False,
+            "is_nsfw_or_gore": False,
+            "is_credits": False,
+            "blur_boxes": [{"x": 0.05, "y": 0.05, "w": 0.2, "h": 0.09, "kind": "watermark"}],
+            "reason": "Contains overlay text/watermarks and promo code.",
+        }
+    )
+    bad = parse_scene_vision_response(raw_contradiction)
+    assert bad["has_ad_banner"] is True
+    assert bad["is_clean"] is False
+
+    raw_negated = json.dumps(
+        {
+            "is_clean": True,
+            "has_ad_banner": False,
+            "is_nsfw_or_gore": False,
+            "is_credits": False,
+            "blur_boxes": [],
+            "reason": "Clean action frame with no promo code or betting banner.",
+        }
+    )
+    ok = parse_scene_vision_response(raw_negated)
+    assert ok["has_ad_banner"] is False
+    assert ok["is_clean"] is True
+
+    raw_list = json.dumps(
+        [
+            {"is_clean": True, "has_ad_banner": False, "is_nsfw_or_gore": False, "is_credits": False, "blur_boxes": [], "reason": "Frame 0 clean movie scene"},
+            {"is_clean": False, "has_ad_banner": True, "is_nsfw_or_gore": False, "is_credits": False, "blur_boxes": [], "reason": "Frame 1 Mostbet slot ad"},
+        ]
+    )
+    list_res = parse_scene_vision_response(raw_list)
+    assert list_res["has_ad_banner"] is True
+    assert list_res["is_clean"] is False
+
+
+@pytest.mark.asyncio
+async def test_create_smart_smm_clip_fails_closed_when_self_critic_catches_mostbet_and_retry_fails(tmp_path):
+    from scraper.smm_pipeline import create_smart_smm_clip
+
+    out_path = str(tmp_path / "mostbet_clip.mp4")
+
+    async def fake_download(client, msg, dest_path, target_ratio=0.35, chunk_mb=None):
+        with open(dest_path, "wb") as f:
+            f.write(b"raw")
+        return dest_path, 5100.0
+
+    def fake_render(**kwargs):
+        with open(kwargs["output_path"], "wb") as f:
+            f.write(b"rendered-mostbet")
+        return kwargs["output_path"]
+
+    vision_calls = 0
+
+    async def fake_select(*args, check_vision=True, **kwargs):
+        nonlocal vision_calls
+        if not check_vision:
+            return {"start_sec": 1796.5, "score": 80.0, "has_ad_banner": False, "blur_boxes": []}
+        vision_calls += 1
+        if vision_calls == 1:
+            return {"start_sec": 1796.5, "score": 90.0, "has_ad_banner": False, "blur_boxes": [], "vision_used": True}
+        return {"start_sec": 2550.0, "score": 10.0, "has_ad_banner": True, "scene_rejected": True, "blur_boxes": [], "vision_used": True, "reason": "Mostbet"}
+
+    with (
+        patch("scraper.smm_pipeline.find_viral_scene_target", new=AsyncMock(return_value={"target_ratio": 0.35, "srt_end_sec": 5100.0, "peak_sec": 1796.5})),
+        patch("scraper.smm_pipeline.download_sparse_clip_source", side_effect=fake_download),
+        patch("scraper.smm_pipeline.select_best_scene_start", side_effect=fake_select),
+        patch("scraper.smm_pipeline.transcribe_clip_uz_subtitles", new=AsyncMock(return_value=[])),
+        patch("scraper.smm_pipeline.generate_scene_hook_uz", new=AsyncMock(return_value="Xavfli to'qnashuv!")),
+        patch("scraper.smm_pipeline.render_vertical_clip", side_effect=fake_render),
+        patch(
+            "scraper.smm_pipeline.evaluate_rendered_clip_quality",
+            new=AsyncMock(return_value={"passed": False, "unsafe": True, "excitement_score": 1, "reason": "Mostbet gambling ad"}),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="SMM Policy Gate"):
+            await create_smart_smm_clip(
+                client=MagicMock(),
+                storage_msg=MagicMock(),
+                output_path=out_path,
+                movie_code="MMFUXD",
+                tmdb_id=1035259,
+                check_vision=True,
+            )
+
+    import os
+
+    assert not os.path.exists(out_path)

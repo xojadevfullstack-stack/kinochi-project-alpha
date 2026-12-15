@@ -472,3 +472,7 @@
 ## ITV Bento Marquee Restoration (`MediaMarqueeSection.tsx` + `globals.css`)
 - Concept: **Explicit Grid Track Bento Modules & CSS Suppression Hygiene** — `globals.css` dagi `body.pure-minimal section:has(.animate-marquee-left) { display: none !important; }` qoidasi komponentni DOM dan yashirib qo'ygan edi; `grid-rows-3` bilan qator balandliklarini aniq berish `row-span-2 col-span-2` bento kataklarining bo'yi `0` bo'lib qolishini oldini oladi.
 - Analogy: Do'kon vitrinasi tayyor bo'lsa ham oldiga qora parda (`display: none`) tortib qo'yilganiga o'xshaydi — pardani olib, javonlarni katta-kichik shisha tokchalarga aniq o'lcham bilan terish kerak.
+
+## Full-Screen Gambling Ad Self-Critic & Vision List Aggregation (`smm_scene_scorer.py` + `smm_pipeline.py`)
+- Concept: **Fail-Closed Post-Render Critic + Multi-Frame JSON Array Aggregation** — Vision modeli barcha kadrlar bo'yicha ro'yxat (`[f0, f1, ...]`) qaytarganda faqat `[0]` kadrni olish birinchi 5 soniyasi toza, qolgani Mostbet bo'lgan klipni o'tkazib yuboradi; Self-Critic (`evaluate_rendered_clip_quality`) `unsafe` qaytarganda qayta urinish muvaffaqiyatsiz bo'lsa ham eski MP4 ni o'chirmaslik esa xavfli videoni chiqarib yuboradi.
+- Analogy: Ovqat tayyor bo'lgandan keyin laboratoriya zahar topsa va boshqa qozondan toza porsiya chiqmasa, "mayli, birinchi zaharli ovqatni tarqataveramiz" deb yubormasdan o'sha zahotiyoq to'kib tashlashga o'xshaydi.
