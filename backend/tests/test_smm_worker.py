@@ -941,6 +941,79 @@ async def test_run_smm_worker_tick_generates_prime_rubric_even_when_scene_buffer
 
 
 @pytest.mark.asyncio
+async def test_run_smm_worker_tick_generates_prime_rubric_even_when_scene_generating_queued(db_session):
+    from datetime import timedelta
+    from sqlalchemy import delete
+    from scraper.smm_worker import run_smm_worker_tick as run_tick
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+
+    movie = MovieModel(
+        title="Prime Rubric Over Scene Queue",
+        code="PRM2",
+        short_code="9602",
+        release_year=2025,
+        imdb_rating=8.5,
+        tmdb_id=9900602,
+        genres="Triller",
+        publish_status="published",
+    )
+    db_session.add(movie)
+    await db_session.flush()
+    db_session.add(MovieTranslationModel(movie_id=movie.id, language="O'zbekcha", storage_channel_message_id=802))
+    await db_session.merge(
+        SmmSettingsModel(
+            id=1,
+            mode="FULL_AUTO",
+            daily_limit=3,
+            schedule_hours=["11:00", "16:00", "21:00"],
+            auto_pick_from_catalog=True,
+            enabled_platforms=["telegram", "instagram"],
+            telegram_channel_id="-100123",
+        )
+    )
+    tashkent = timezone(timedelta(hours=5))
+    mon_prime = datetime(2026, 11, 23, 21, 2, tzinfo=tashkent)
+    yesterday = mon_prime.astimezone(timezone.utc) - timedelta(days=1)
+    queued_scene = SmmClipJobModel(movie_code="9603", title="Queued Scene", clip_mode="scene", status="generating", created_at=yesterday)
+    buffered_scene = SmmClipJobModel(movie_code="9604", title="Buffered Scene 1", clip_mode="scene", status="scheduled", created_at=yesterday)
+    buffered_scene_2 = SmmClipJobModel(movie_code="9605", title="Buffered Scene 2", clip_mode="scene", status="scheduled", created_at=yesterday)
+    buffered_scene_3 = SmmClipJobModel(movie_code="9606", title="Buffered Scene 3", clip_mode="scene", status="scheduled", created_at=yesterday)
+    db_session.add_all([queued_scene, buffered_scene, buffered_scene_2, buffered_scene_3])
+    await db_session.commit()
+
+    gen_modes = []
+    pub_modes = []
+
+    async def _fake_gen(db, job, cfg, tg_client, storage_chat_id):
+        gen_modes.append(job.clip_mode)
+        job.status = "scheduled"
+        return job
+
+    async def _fake_pub(db, job, cfg, **kwargs):
+        pub_modes.append(job.clip_mode)
+        job.status = "completed"
+        return job
+
+    with (
+        patch("scraper.smm_worker.process_generating_job", side_effect=_fake_gen),
+        patch("scraper.smm_worker.process_publish_job", side_effect=_fake_pub),
+    ):
+        res = await run_tick(db_session, tg_client=MagicMock(), storage_chat_id=-100999, now_local=mon_prime)
+
+    assert gen_modes == ["tavsiya"]
+    assert pub_modes == ["tavsiya"]
+    assert res == {"generated": 1, "published": 1}
+
+    await db_session.execute(delete(SmmClipJobModel))
+    await db_session.execute(delete(MovieTranslationModel))
+    await db_session.execute(delete(MovieModel))
+    await db_session.commit()
+
+
+@pytest.mark.asyncio
 async def test_run_smm_worker_tick_stops_infinite_loop_when_buffer_or_daily_created_full(db_session):
     from datetime import timedelta
     from sqlalchemy import delete, func, select

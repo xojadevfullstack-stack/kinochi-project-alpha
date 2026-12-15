@@ -476,3 +476,7 @@
 ## Full-Screen Gambling Ad Self-Critic & Vision List Aggregation (`smm_scene_scorer.py` + `smm_pipeline.py`)
 - Concept: **Fail-Closed Post-Render Critic + Multi-Frame JSON Array Aggregation** — Vision modeli barcha kadrlar bo'yicha ro'yxat (`[f0, f1, ...]`) qaytarganda faqat `[0]` kadrni olish birinchi 5 soniyasi toza, qolgani Mostbet bo'lgan klipni o'tkazib yuboradi; Self-Critic (`evaluate_rendered_clip_quality`) `unsafe` qaytarganda qayta urinish muvaffaqiyatsiz bo'lsa ham eski MP4 ni o'chirmaslik esa xavfli videoni chiqarib yuboradi.
 - Analogy: Ovqat tayyor bo'lgandan keyin laboratoriya zahar topsa va boshqa qozondan toza porsiya chiqmasa, "mayli, birinchi zaharli ovqatni tarqataveramiz" deb yubormasdan o'sha zahotiyoq to'kib tashlashga o'xshaydi.
+
+## Rubric Priority Over Queued Scene Generation (`smm_worker.py`)
+- Concept: **Prime-Slot Priority Preemption Within Daily Budget** — `buffered >= daily_limit` (107 ta eski `scene`) va `generating` dagi katalog `scene` navbati `if not gen_job` sharti bilan kunlik ovozli rubrikalar (`tavsiya`, `bilasizmi`, `yangiliklar`, `kadr_ortida`) ni och qoldirib, faqat rubrika qabul qiladigan Instagram kanalini to'xtatib qo'yadi.
+- Analogy: Oshxonada kechagi `107` ta oddiy non qotib turgani va pechda yana `4` ta oddiy non navbatda turgani uchun bugungi buyurtma qilingan maxsus issiq somsa (`rubrika`) ni umuman pishirmay qo'yishga o'xshaydi.

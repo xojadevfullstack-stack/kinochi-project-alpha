@@ -571,14 +571,17 @@ async def evaluate_rendered_clip_quality(
     """Post-render Self-Critic check: verify audio liveliness and frame excitement."""
     total_dur = 20.0
     if cv2 is not None:
-        cap = cv2.VideoCapture(video_path)
-        fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
-        cnt = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
-        if fps > 0 and cnt > 0:
-            total_dur = cnt / fps
         import gc
-    cap.release()
-    gc.collect()
+
+        cap = cv2.VideoCapture(video_path)
+        try:
+            fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
+            cnt = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
+            if fps > 0 and cnt > 0:
+                total_dur = cnt / fps
+        finally:
+            cap.release()
+        gc.collect()
     probe_dur = max(1.5, min(20.0, total_dur - 0.3))
     prof = await asyncio.to_thread(_measure_audio_profile, ffmpeg, video_path, 0.0, probe_dur)
     sil_ratio = float(prof.get("silent_ratio", 0.0))

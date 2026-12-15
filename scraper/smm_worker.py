@@ -1208,7 +1208,7 @@ async def run_smm_worker_tick(
         )
     ).scalar_one_or_none()
     if (
-        not gen_job
+        (not gen_job or getattr(gen_job, "clip_mode", "scene") == "scene")
         and getattr(cfg, "auto_pick_from_catalog", False)
         and int(daily_cnt) < daily_limit
         and int(monthly_cnt) < monthly_limit
@@ -1232,9 +1232,9 @@ async def run_smm_worker_tick(
                 )
             )
         ).scalar() or 0
-        if int(buffered) < daily_limit and int(day_created_cnt) < daily_limit:
+        if int(day_created_cnt) < daily_limit:
             need_prime_rubric = False
-            if int(buffered) > 0 and (now_local.hour < 14 or now_local.hour >= 19):
+            if (int(buffered) > 0 or gen_job is not None) and (now_local.hour < 14 or now_local.hour >= 19):
                 existing_rubrics = list(
                     (
                         await db.execute(
@@ -1252,8 +1252,10 @@ async def run_smm_worker_tick(
                 )
                 if select_daily_slot_mode(now_local, completed_today=existing_rubrics) in RUBRIC_MODES:
                     need_prime_rubric = True
-            if int(buffered) == 0 or need_prime_rubric:
-                gen_job = await auto_pick_catalog_movie(db, now_local=now_local, rubric_only=(int(buffered) > 0 and need_prime_rubric))
+            if (not gen_job and int(buffered) == 0) or need_prime_rubric:
+                picked = await auto_pick_catalog_movie(db, now_local=now_local, rubric_only=(int(buffered) > 0 or gen_job is not None) and need_prime_rubric)
+                if picked is not None:
+                    gen_job = picked
     if gen_job and tg_client and storage_chat_id:
         from app.core.quota_budget import ensure_render_memory_headroom, get_render_media_lock, trim_process_memory
 
