@@ -2,6 +2,7 @@ import Link from "next/link";
 import { SocialLinks } from "@/lib/api";
 import { buildSocialItems } from "@/lib/socialLinks.mjs";
 import { SocialIcon } from "@/components/SocialIcon";
+import { SnowflakeGlyph } from "@/components/WinterAtmosphere";
 
 export default function Footer({
   botUsername: propBotUsername,
@@ -16,18 +17,25 @@ export default function Footer({
   const socialItems = buildSocialItems(botUsername, socialLinks);
 
   return (
-    <footer className="cv-auto w-full bg-white dark:bg-[#08090C] border-t border-slate-200 dark:border-white/10 pt-10 pb-28 xl:pb-10 mt-12">
+    <footer className="winter-footer-frost cv-auto relative w-full bg-white dark:bg-[#08090C] border-t border-slate-200 dark:border-white/10 pt-10 pb-28 xl:pb-10 mt-12">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-sky-400/45 to-transparent dark:via-sky-200/35"
+      />
       <div className="max-w-container-max mx-auto px-gutter">
         <div className="grid grid-cols-2 md:grid-cols-5 gap-8 mb-8">
           {/* Brand Column */}
           <div className="col-span-2">
             <Link href="/" className="inline-flex items-center gap-2 mb-3 group">
-              <img
-                src="/logo-mediaplus-icon.png"
-                alt="MediaPlus"
-                decoding="async"
-                className="w-8 h-8 rounded-xl shrink-0 object-cover shadow-md shadow-brand-red/30"
-              />
+              <span className="relative shrink-0">
+                <img
+                  src="/logo-mediaplus-icon.png"
+                  alt="MediaPlus"
+                  decoding="async"
+                  className="w-8 h-8 rounded-xl shrink-0 object-cover shadow-md shadow-brand-red/30"
+                />
+                <SnowflakeGlyph className="pointer-events-none absolute -top-1.5 -right-1.5 w-3.5 h-3.5 text-sky-500 dark:text-sky-200 drop-shadow-[0_1px_4px_rgba(56,189,248,0.65)]" />
+              </span>
               <span className="font-heading font-extrabold text-xl text-slate-900 dark:text-white tracking-tight">
                 MEDIA<span className="text-[#D20A13] dark:text-[#E50914]">PLUS</span>
               </span>

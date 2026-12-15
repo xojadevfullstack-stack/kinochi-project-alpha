@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef } from "react";
+import { SnowflakeGlyph } from "./WinterAtmosphere";
 
 const QUICK_TABS = [
   { label: "Kinolar", href: "/movies", icon: "movie" },
@@ -25,8 +26,15 @@ export default function SubheaderTabs() {
   };
 
   return (
-    <div className="master-subheader-bar w-full bg-transparent pt-[72px] sm:pt-[82px] pb-1.5">
+    <div className="master-subheader-bar winter-subtabs-frost w-full bg-transparent pt-[72px] sm:pt-[82px] pb-1.5 relative">
       <div className="max-w-container-max mx-auto px-gutter flex items-center justify-between gap-2">
+        <span
+          aria-hidden="true"
+          className="hidden sm:inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-500/10 dark:bg-sky-200/10 border border-sky-400/25 dark:border-sky-200/20 text-sky-500 dark:text-sky-200 shrink-0"
+          title="Qishki mavsum"
+        >
+          <SnowflakeGlyph className="w-3.5 h-3.5" />
+        </span>
         <div
           ref={scrollRef}
           className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar scroll-smooth flex-1 py-0.5"

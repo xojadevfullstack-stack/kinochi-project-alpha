@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import AdultHeroBackground from "@/components/AdultHeroBackground";
+import { WinterHeroFrost } from "@/components/WinterAtmosphere";
 import { isLowEndDevice } from "@/lib/lowEnd";
 
 interface HeroTrailerBackdropProps {
@@ -184,6 +185,8 @@ export default function HeroTrailerBackdrop({
           }`}
         />
       </div>
+
+      <WinterHeroFrost className="winter-hero-frost" snowClassName="winter-snow-layer" />
 
       {/* Foreground Content: stays present in 2nd priority when dimmed, instantly restores on hover, tap or scroll */}
       <div

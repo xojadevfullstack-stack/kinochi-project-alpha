@@ -558,7 +558,78 @@ html.low-end-device .animate-marquee-left-fast {
   max-width: 100%;
 }
 
+/* Minimal Winter Frost & Red Atmosphere */
+@keyframes winter-fall {
+  0% {
+    transform: translate3d(0, -10px, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--winter-opacity, 0.55);
+  }
+  88% {
+    opacity: var(--winter-opacity, 0.55);
+  }
+  100% {
+    transform: translate3d(var(--winter-drift, 14px), 104vh, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes winter-twinkle {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes winter-sway {
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+.winter-snowflake {
+  animation: winter-fall var(--winter-dur, 13s) linear var(--winter-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.winter-garland-dot {
+  animation: winter-twinkle 3.2s ease-in-out infinite;
+}
+
+.winter-sway {
+  animation: winter-sway 4.2s ease-in-out infinite;
+}
+
+html.low-end-device .winter-snow-layer {
+  display: none !important;
+}
+
+html.low-end-device .winter-garland-dot,
+html.low-end-device .winter-sway {
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .winter-snow-layer {
+    display: none !important;
+  }
+
+  .winter-garland-dot,
+  .winter-sway {
+    animation: none !important;
+  }
+
   .animate-marquee-left,
   .animate-marquee-right,
   .animate-marquee-left-fast {

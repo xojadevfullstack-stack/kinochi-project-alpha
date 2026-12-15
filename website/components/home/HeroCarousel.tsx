@@ -5,6 +5,7 @@ import Link from "next/link";
 import AdultPoster from "@/components/AdultPoster";
 import AdultHeroBackground from "@/components/AdultHeroBackground";
 import ShareButton from "@/components/ShareButton";
+import { WinterHeroFrost } from "@/components/WinterAtmosphere";
 import { isAdultContent } from "@/lib/adult";
 import { isLowEndDevice } from "@/lib/lowEnd";
 
@@ -81,6 +82,8 @@ export default function HeroCarousel({ items, botUsername }: HeroCarouselProps) 
             <div className="absolute inset-0 bg-gradient-to-t from-[#0E0F13]/70 via-transparent to-transparent" />
             <div className="absolute inset-0 bg-gradient-to-r from-[#0E0F13]/80 via-[#0E0F13]/45 to-transparent" />
           </div>
+
+          <WinterHeroFrost className="winter-hero-frost" withSnow={false} />
 
           {/* Carousel Controls (Visible on both Mobile & Desktop + Touch Swipe) */}
           {slides.length > 1 && (

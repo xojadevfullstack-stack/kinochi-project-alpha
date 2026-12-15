@@ -10,6 +10,8 @@ import { fetchApi, SocialLinks } from "../lib/api";
 import { buildSocialItems } from "../lib/socialLinks.mjs";
 import { SocialIcon } from "./SocialIcon";
 import { useOverlayBackClose, suppressOverlayHistoryBack } from "@/lib/hooks/useOverlayBackClose";
+import { SnowflakeGlyph, WinterMicroGarland } from "./WinterAtmosphere";
+import NewYearShowcase from "./NewYearShowcase";
 
 export default function Navbar({ pages = [], socialLinks }: { pages: any[]; socialLinks?: SocialLinks }) {
   const pathname = usePathname();
@@ -282,12 +284,15 @@ export default function Navbar({ pages = [], socialLinks }: { pages: any[]; soci
           {/* Sidebar Top Header & Pin Action */}
           <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-white/10">
             <Link href="/" className="flex items-center gap-2 group">
-              <img
-                src="/logo-mediaplus-icon.png"
-                alt="MediaPlus"
-                decoding="async"
-                className="w-7 h-7 rounded-lg object-cover shrink-0 shadow-md shadow-brand-red/30"
-              />
+              <span className="relative shrink-0">
+                <img
+                  src="/logo-mediaplus-icon.png"
+                  alt="MediaPlus"
+                  decoding="async"
+                  className="w-7 h-7 rounded-lg object-cover shrink-0 shadow-md shadow-brand-red/30"
+                />
+                <SnowflakeGlyph className="pointer-events-none absolute -top-1.5 -right-1.5 w-3.5 h-3.5 text-sky-500 dark:text-sky-200 drop-shadow-[0_1px_4px_rgba(56,189,248,0.65)]" />
+              </span>
               <span className="font-heading font-black text-sm tracking-wider text-slate-900 dark:text-white">
                 MEDIA<span className="text-primary-container">PLUS</span>
               </span>
@@ -319,6 +324,9 @@ export default function Navbar({ pages = [], socialLinks }: { pages: any[]; soci
               </button>
             </div>
           </div>
+
+          {/* Seasonal New Year Countdown & Festive Card */}
+          <NewYearShowcase compact className="winter-sidebar-frost" />
 
           {/* User Profile Card (Minimalist Glass) */}
           <Link
@@ -550,12 +558,15 @@ export default function Navbar({ pages = [], socialLinks }: { pages: any[]; soci
               </span>
             </button>
             <Link href="/" className="flex items-center gap-1.5 sm:gap-2 group min-w-0">
-              <img
-                src="/logo-mediaplus-icon.png"
-                alt="MediaPlus"
-                decoding="async"
-                className="w-6 h-6 sm:w-9 sm:h-9 rounded-lg object-cover shrink-0 shadow-lg shadow-brand-red/30"
-              />
+              <span className="relative shrink-0">
+                <img
+                  src="/logo-mediaplus-icon.png"
+                  alt="MediaPlus"
+                  decoding="async"
+                  className="w-6 h-6 sm:w-9 sm:h-9 rounded-lg object-cover shrink-0 shadow-lg shadow-brand-red/30"
+                />
+                <SnowflakeGlyph className="pointer-events-none absolute -top-1.5 -right-1.5 w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-500 dark:text-sky-200 drop-shadow-[0_1px_4px_rgba(56,189,248,0.65)]" />
+              </span>
               <span className="font-display-hero text-base xs:text-lg sm:text-3xl font-black tracking-wide sm:tracking-wider text-slate-900 dark:text-white group-hover:opacity-95 transition-opacity truncate">
                 MEDIA<span className="text-primary-container">PLUS</span>
               </span>
@@ -687,6 +698,17 @@ export default function Navbar({ pages = [], socialLinks }: { pages: any[]; soci
             </div>
           </div>
         </div>
+
+        {/* Minimalist Cinematic Red + Ice micro-garland along top edge */}
+        <WinterMicroGarland
+          dots={14}
+          className="winter-garland-bar pointer-events-none absolute inset-x-0 top-[2px] flex items-center justify-around px-4 sm:px-12"
+          dotClassName="winter-garland-dot"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-sky-400/35 to-transparent dark:via-sky-200/30"
+        />
       </nav>
 
       {/* Mobile search backdrop overlay (Dismisses search when tapping outside) */}

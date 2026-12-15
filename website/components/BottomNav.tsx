@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { WinterMicroGarland } from "./WinterAtmosphere";
 
 export default function BottomNav() {
   const pathname = usePathname();
@@ -24,9 +25,18 @@ export default function BottomNav() {
 
   return (
     <nav
-      className="xl:hidden fixed bottom-[calc(12px+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[440px] z-40 rounded-[26px] bg-white/90 dark:bg-[#12141C]/85 backdrop-blur-2xl backdrop-saturate-[180%] border border-slate-900/10 dark:border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_12px_32px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_14px_38px_rgba(0,0,0,0.55)] px-2 py-1.5"
+      className="winter-bottomnav-frost xl:hidden fixed bottom-[calc(12px+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[440px] z-40 rounded-[26px] bg-white/90 dark:bg-[#12141C]/85 backdrop-blur-2xl backdrop-saturate-[180%] border border-sky-400/30 dark:border-sky-200/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_12px_32px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_1px_0_rgba(224,242,254,0.18),0_14px_38px_rgba(0,0,0,0.55)] px-2 py-1.5"
       aria-label="Mobil pastki navigatsiya"
     >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-sky-400/50 to-transparent dark:via-sky-200/45"
+      />
+      <WinterMicroGarland
+        dots={6}
+        className="pointer-events-none absolute inset-x-0 -top-[2px] flex items-center justify-around px-8"
+        dotClassName="winter-garland-dot"
+      />
       <div className="w-full flex items-center justify-between gap-1">
         {navItems.map((item) => {
           const isActive =

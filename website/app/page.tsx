@@ -9,6 +9,7 @@ import MovieCard from "@/components/catalog/MovieCard";
 import { isAdultContent } from "@/lib/adult";
 import OnboardingSpotlight from "@/components/OnboardingSpotlight";
 import HeroCarousel from "@/components/home/HeroCarousel";
+import NewYearShowcase from "@/components/NewYearShowcase";
 import HomeCarouselRow from "@/components/home/HomeCarouselRow";
 import { dedupeCatalogItems, resolveDynamicPageHref, sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
 
@@ -250,6 +251,9 @@ export default async function Home() {
 
   return (
     <>
+      {/* 0.5 NEW YEAR COUNTDOWN & FESTIVE SHOWCASE */}
+      <NewYearShowcase />
+
       {/* 1. HERO CAROUSEL (#heroSlide) */}
       <HeroCarousel items={heroSlides} botUsername={botUsername} />
 
