@@ -158,19 +158,15 @@ class NotifyNewCollectionItemRequest(BaseModel):
     custom_message: str | None = None
 
 
-# ── Public Endpoints ─────────────────────────────────────────────
-@router.get("", response_model=list[CollectionResponse])
-@limiter.limit("120/minute")
-async def list_collections(
-    request: Request,
+async def fetch_active_collections(
+    db: AsyncSession,
     franchise_only: bool = False,
     category_type: str | None = None,
-    db: AsyncSession = Depends(get_db_session),
-):
-    """List all active collections / cinematic franchises (Public)."""
+) -> list[dict]:
+    """Fetch and cache active collections with item counts and preview posters."""
     cache_key = f"cache:collections:list:{franchise_only}:{category_type}"
     cached = await get_cache(cache_key)
-    if cached:
+    if cached is not None:
         return cached
 
     query = select(CollectionModel).options(
@@ -279,7 +275,20 @@ async def list_collections(
 
     response_data = [item.model_dump(mode="json") for item in resp]
     await set_cache(cache_key, response_data, 300)
-    return resp
+    return response_data
+
+
+# ── Public Endpoints ─────────────────────────────────────────────
+@router.get("", response_model=list[CollectionResponse])
+@limiter.limit("120/minute")
+async def list_collections(
+    request: Request,
+    franchise_only: bool = False,
+    category_type: str | None = None,
+    db: AsyncSession = Depends(get_db_session),
+):
+    """List all active collections / cinematic franchises (Public)."""
+    return await fetch_active_collections(db, franchise_only=franchise_only, category_type=category_type)
 
 
 @router.get("/{slug_or_id}", response_model=CollectionDetailResponse)

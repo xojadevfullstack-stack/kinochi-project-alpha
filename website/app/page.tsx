@@ -113,104 +113,63 @@ export default async function Home() {
   let collectionsList: any[] = [];
 
   try {
-    const [
-      moviesRes,
-      seriesRes,
-      pagesRes,
-      globalMoviesRes,
-      globalSeriesRes,
-      top10MoviesRes,
-      top10SeriesRes,
-      top10GlobalMoviesRes,
-      top10GlobalSeriesRes,
-      collectionsRes,
-    ] = await Promise.all([
-      fetchApi("/movies?limit=20&exclude_paged=true&exclude_anime=true"),
-      fetchApi("/series?limit=20&exclude_paged=true&exclude_anime=true"),
-      fetchApi("/pages"),
-      fetchApi("/movies?limit=10"),
-      fetchApi("/series?limit=10"),
-      fetchApi("/movies?limit=20&exclude_paged=true&exclude_anime=true&sort=latest"),
-      fetchApi("/series?limit=20&exclude_paged=true&exclude_anime=true&sort=latest"),
-      fetchApi("/movies?limit=10&sort=latest"),
-      fetchApi("/series?limit=10&sort=latest"),
-      fetchApi("/collections").catch(() => [])
-    ]);
-    latestMovies = moviesRes?.items || [];
-    latestSeries = seriesRes?.items || [];
-    globalMovies = globalMoviesRes?.items || [];
-    globalSeries = globalSeriesRes?.items || [];
-    collectionsList = Array.isArray(collectionsRes) ? collectionsRes : (collectionsRes?.items || []);
-    const rawPages = pagesRes?.items || pagesRes || [];
-    const dynamicPages = rawPages.filter((page: any) => {
-      const slug = (page.slug || "").toLowerCase().trim();
-      const title = (page.title || "").toLowerCase().trim();
-      return (
-        slug !== "seriallar" &&
-        slug !== "kinolar" &&
-        slug !== "series" &&
-        slug !== "movies" &&
-        title !== "seriallar" &&
-        title !== "kinolar"
-      );
+    const bundle = await fetchApi("/pages/home-bundle");
+    latestMovies = bundle?.movies || [];
+    latestSeries = bundle?.series || [];
+    globalMovies = bundle?.global_movies || [];
+    globalSeries = bundle?.global_series || [];
+    const rawCollections = bundle?.collections;
+    collectionsList = Array.isArray(rawCollections) ? rawCollections : (rawCollections?.items || []);
+
+    const dynamicBundles = Array.isArray(bundle?.dynamic_pages) ? bundle.dynamic_pages : [];
+    const pageResults = dynamicBundles.map((entry: any) => {
+      const page = entry?.page || {};
+      const combined = [
+        ...(entry?.movies || []).map((m: any) => ({
+          ...m,
+          is_series: false,
+          page_title: page.title,
+          page_slug: page.slug
+        })),
+        ...(entry?.series || []).map((s: any) => ({
+          ...s,
+          is_series: true,
+          page_title: page.title,
+          page_slug: page.slug
+        }))
+      ];
+      const topPool = [
+        ...(entry?.top_movies || []).map((m: any) => ({
+          ...m,
+          is_series: false,
+          page_title: page.title,
+          page_slug: page.slug
+        })),
+        ...(entry?.top_series || []).map((s: any) => ({
+          ...s,
+          is_series: true,
+          page_title: page.title,
+          page_slug: page.slug
+        }))
+      ];
+
+      const sortedCombined = sortCombinedCatalogItems(combined);
+      return {
+        pageData: {
+          ...page,
+          items: sortedCombined.slice(0, 15)
+        },
+        topPool,
+      };
     });
 
-    const pageResults = await Promise.all(
-      dynamicPages.map(async (page: any) => {
-        const [pageMovies, pageSeries, pageTopMovies, pageTopSeries] = await Promise.all([
-          fetchApi(`/movies?limit=15&page_id=${page.id}`),
-          fetchApi(`/series?limit=15&page_id=${page.id}`),
-          fetchApi(`/movies?limit=15&page_id=${page.id}&sort=latest`),
-          fetchApi(`/series?limit=15&page_id=${page.id}&sort=latest`),
-        ]);
-
-        const combined = [
-          ...(pageMovies?.items || []).map((m: any) => ({
-            ...m,
-            is_series: false,
-            page_title: page.title,
-            page_slug: page.slug
-          })),
-          ...(pageSeries?.items || []).map((s: any) => ({
-            ...s,
-            is_series: true,
-            page_title: page.title,
-            page_slug: page.slug
-          }))
-        ];
-        const topPool = [
-          ...(pageTopMovies?.items || []).map((m: any) => ({
-            ...m,
-            is_series: false,
-            page_title: page.title,
-            page_slug: page.slug
-          })),
-          ...(pageTopSeries?.items || []).map((s: any) => ({
-            ...s,
-            is_series: true,
-            page_title: page.title,
-            page_slug: page.slug
-          }))
-        ];
-
-        const sortedCombined = sortCombinedCatalogItems(combined);
-
-        return {
-          pageData: {
-            ...page,
-            items: sortedCombined.slice(0, 15)
-          },
-          topPool,
-        };
-      })
-    );
-    pagesData = pageResults.map((r) => r.pageData);
+    pagesData = pageResults.map((r: any) => r.pageData);
     top10RawItems = [
-      ...(top10GlobalMoviesRes?.items || []).map((m: any) => ({ ...m, is_series: false })),
-      ...(top10GlobalSeriesRes?.items || []).map((s: any) => ({ ...s, is_series: true })),
-      ...(top10MoviesRes?.items || []).map((m: any) => ({ ...m, is_series: false })),
-      ...(top10SeriesRes?.items || []).map((s: any) => ({ ...s, is_series: true })),
-      ...pageResults.flatMap((r) => r.topPool || []),
+      ...(bundle?.top10_global_movies || []).map((m: any) => ({ ...m, is_series: false })),
+      ...(bundle?.top10_global_series || []).map((s: any) => ({ ...s, is_series: true })),
+      ...(bundle?.top10_movies || []).map((m: any) => ({ ...m, is_series: false })),
+      ...(bundle?.top10_series || []).map((s: any) => ({ ...s, is_series: true })),
+      ...pageResults.flatMap((r: any) => r.topPool || []),
     ];
   } catch (error) {
     console.error("Error fetching data for home page:", error);

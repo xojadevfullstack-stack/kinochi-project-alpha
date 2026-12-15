@@ -126,7 +126,10 @@ test("sortCombinedCatalogItems defaults to release_year descending while preserv
 test("home page keeps Top10PodiumSection on pre-year sort=latest pool while Hero uses year sort", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const homeSrc = fs.readFileSync(path.join(here, "..", "app", "page.tsx"), "utf8");
-  assert.match(homeSrc, /sort=latest/);
+  const pagesApiSrc = fs.readFileSync(path.join(here, "..", "..", "backend", "app", "api", "v1", "pages.py"), "utf8");
+  assert.match(homeSrc, /top10_global_movies/);
+  assert.match(homeSrc, /sortCombinedCatalogItems\(dedupeCatalogItems\(top10RawItems\),\s*"latest"\)/);
+  assert.match(pagesApiSrc, /sort="latest"/);
   assert.match(homeSrc, /<Top10PodiumSection items=\{top10Items\}/);
   assert.match(homeSrc, /<HeroCarousel items=\{heroSlides\}/);
 });

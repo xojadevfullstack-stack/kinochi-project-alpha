@@ -137,7 +137,10 @@ async def get_telegram_poster(request: Request, file_id: str) -> Response:
     return Response(
         content=content,
         media_type=mime_type,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "CDN-Cache-Control": "public, max-age=31536000",
+        },
     )
 
 

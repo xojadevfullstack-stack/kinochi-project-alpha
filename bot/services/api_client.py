@@ -16,7 +16,12 @@ class APIClient:
         headers = {}
         if settings.BOT_API_SECRET:
             headers["X-Bot-Secret"] = settings.BOT_API_SECRET
-        self.client = httpx.AsyncClient(base_url=self.base_url, timeout=25.0, headers=headers)
+        self.client = httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=25.0,
+            headers=headers,
+            limits=httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=30.0),
+        )
         self._ban_cache: dict[int, tuple[bool, float]] = {}
 
     async def close(self):

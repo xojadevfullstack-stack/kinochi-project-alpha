@@ -54,7 +54,7 @@ export default async function RootLayout({
   };
   try {
     const [data, cfg] = await Promise.all([
-      fetchApi("/pages/").catch(() => ({ items: [] })),
+      fetchApi("/pages").catch(() => ({ items: [] })),
       getPublicConfig(),
     ]);
     pages = data.items || data || [];

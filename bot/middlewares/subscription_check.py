@@ -1,4 +1,5 @@
 from typing import Any, Awaitable, Callable, Dict
+import asyncio
 import logging
 import re
 import time
@@ -27,6 +28,13 @@ _REGISTER_CACHE_TTL = 3600.0
 def invalidate_user_sub_cache(user_id: int):
     """Foydalanuvchi tekshirish tugmasini bosganda keshni yangilash uchun."""
     _user_sub_verified_cache.pop(user_id, None)
+
+
+def is_user_registered_cached(user_id: int | None) -> bool:
+    """Return True if user registration was recently synced within TTL."""
+    if not user_id:
+        return False
+    return time.monotonic() < _user_registered_cache.get(int(user_id), 0.0)
 
 
 async def _ensure_user_registered(from_user: Any) -> None:
@@ -107,6 +115,31 @@ async def _get_channels_cached() -> list:
     return _channels_cache
 
 
+async def _check_single_channel(bot: Any, user_id: int, ch: dict) -> tuple[bool, dict | None]:
+    """Check one mandatory channel across its candidate identifiers (fail-open on API/admin errors)."""
+    targets = _extract_chat_targets(ch)
+    if not targets:
+        logger.warning(f"Kanal identifikatorsiz topildi, o'tkazib yuborildi: {ch}")
+        return False, None
+
+    channel_id_ref = ch.get('channel_id') or ch.get('id') or targets[0]
+    for chat_identifier in targets:
+        if isinstance(chat_identifier, str) and chat_identifier.lower().endswith("bot"):
+            logger.warning(f"Kanal o'rniga bot username kiritilgan ({chat_identifier}); obuna tekshiruvi ishlamaydi.")
+        try:
+            member = await bot.get_chat_member(chat_id=chat_identifier, user_id=user_id)
+            status_val = getattr(member, "status", "")
+            if status_val in ("left", "kicked") or (
+                status_val == "restricted" and not getattr(member, "is_member", True)
+            ):
+                return True, ch
+            return True, None
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            # Fail-open: Bot admin emas yoki chat topilmadi => keyingi targetni sinaymiz, aks holda bloklanmaydi
+            logger.warning(f"Obuna tekshiruvi muvaffaqiyatsiz (channel_id={channel_id_ref}, chat={chat_identifier}): {e}. Fail-open: foydalanuvchi bloklanmadi.")
+    return False, None
+
+
 class SubscriptionMiddleware(BaseMiddleware):
     async def __call__(
         self,
@@ -118,9 +151,10 @@ class SubscriptionMiddleware(BaseMiddleware):
         if not user_id:
             return await handler(event, data)
 
-        await _ensure_user_registered(event.from_user)
-
-        channels = await _get_channels_cached()
+        _, channels = await asyncio.gather(
+            _ensure_user_registered(event.from_user),
+            _get_channels_cached(),
+        )
         if not channels:
             return await handler(event, data)
 
@@ -133,35 +167,11 @@ class SubscriptionMiddleware(BaseMiddleware):
             return await handler(event, data)
 
         bot = data['bot']
-        unsubscribed_channels = []
-        all_checked = True
-        for ch in channels:
-            targets = _extract_chat_targets(ch)
-            if not targets:
-                all_checked = False
-                logger.warning(f"Kanal identifikatorsiz topildi, o'tkazib yuborildi: {ch}")
-                continue
-
-            channel_id_ref = ch.get('channel_id') or ch.get('id') or targets[0]
-            checked = False
-            for chat_identifier in targets:
-                if isinstance(chat_identifier, str) and chat_identifier.lower().endswith("bot"):
-                    logger.warning(f"Kanal o'rniga bot username kiritilgan ({chat_identifier}); obuna tekshiruvi ishlamaydi.")
-                try:
-                    member = await bot.get_chat_member(chat_id=chat_identifier, user_id=user_id)
-                    checked = True
-                    status_val = getattr(member, "status", "")
-                    if status_val in ("left", "kicked") or (
-                        status_val == "restricted" and not getattr(member, "is_member", True)
-                    ):
-                        unsubscribed_channels.append(ch)
-                    break
-                except (TelegramBadRequest, TelegramForbiddenError) as e:
-                    # Fail-open: Bot admin emas yoki chat topilmadi => keyingi targetni sinaymiz, aks holda bloklanmaydi
-                    logger.warning(f"Obuna tekshiruvi muvaffaqiyatsiz (channel_id={channel_id_ref}, chat={chat_identifier}): {e}. Fail-open: foydalanuvchi bloklanmadi.")
-            if not checked:
-                all_checked = False
-                continue
+        results = await asyncio.gather(
+            *[_check_single_channel(bot, user_id, ch) for ch in channels]
+        )
+        unsubscribed_channels = [unsub_ch for _, unsub_ch in results if unsub_ch is not None]
+        all_checked = all(checked for checked, _ in results)
 
         if unsubscribed_channels:
             _user_sub_verified_cache.pop(user_id, None)

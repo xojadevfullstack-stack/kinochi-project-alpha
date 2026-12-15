@@ -8,6 +8,7 @@ from utils.info_sender import send_movie_info, send_series_info
 from aiogram.exceptions import TelegramBadRequest
 from config import settings
 from keyboards.inline import get_main_menu_inline
+from middlewares.subscription_check import is_user_registered_cached
 
 logger = logging.getLogger(__name__)
 
@@ -15,20 +16,21 @@ router = Router()
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, command: CommandObject):
-    # Register or update user
-    reg = await api_client.register_user(
-        telegram_id=message.from_user.id,
-        username=message.from_user.username,
-        first_name=message.from_user.first_name,
-        last_name=message.from_user.last_name
-    )
-    if reg and reg.get("is_banned"):
-        await message.answer(
-            "⛔️ <b>Sizning hisobingiz ma'muriyat tomonidan bloklangan.</b>\n\n"
-            "Agar bu xatolik deb hisoblasangiz, ma'muriyatga murojaat qiling.",
-            parse_mode="HTML"
+    # Skip redundant POST /users/register when SubscriptionMiddleware already synced this user recently
+    if not is_user_registered_cached(message.from_user.id):
+        reg = await api_client.register_user(
+            telegram_id=message.from_user.id,
+            username=message.from_user.username,
+            first_name=message.from_user.first_name,
+            last_name=message.from_user.last_name
         )
-        return
+        if reg and reg.get("is_banned"):
+            await message.answer(
+                "⛔️ <b>Sizning hisobingiz ma'muriyat tomonidan bloklangan.</b>\n\n"
+                "Agar bu xatolik deb hisoblasangiz, ma'muriyatga murojaat qiling.",
+                parse_mode="HTML"
+            )
+            return
 
     args = command.args
     if args and args.strip():

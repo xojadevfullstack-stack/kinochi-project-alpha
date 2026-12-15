@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_
@@ -9,7 +9,16 @@ def slugify(text: str) -> str:
     text = re.sub(r'[^a-z0-9]+', '-', text)
     return text.strip('-')
 
-from app.api.deps import get_db_session, get_current_admin, resolve_publish_status
+from app.api.deps import (
+    get_db_session,
+    get_current_admin,
+    resolve_publish_status,
+    get_movie_service,
+    get_series_service,
+)
+from app.api.limiter import limiter
+from app.application.movies.service import MovieService
+from app.application.series.series_service import SeriesService
 from app.infrastructure.db.models.page import PageModel, page_movie_table, page_series_table
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import SeriesModel
@@ -98,6 +107,11 @@ async def list_pages(
     session: AsyncSession = Depends(get_db_session)
 ):
     """List all pages with movies_count and series_count (Public / Admin)."""
+    cache_key = f"cache:pages:list:{skip}:{limit}:{search}:{is_active}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
     # Subqueries for counts
     movie_cnt = (
         select(func.count(page_movie_table.c.movie_id))
@@ -145,7 +159,125 @@ async def list_pages(
             )
         )
 
-    return {"items": items, "total": total}
+    payload = {"items": [item.model_dump(mode="json") for item in items], "total": total}
+    await set_cache(cache_key, payload, 300)
+    return payload
+
+
+def _serialize_items(items: list) -> list[dict]:
+    return [m.model_dump(mode="json") if hasattr(m, "model_dump") else m for m in items]
+
+
+async def _build_home_bundle_payload(
+    session: AsyncSession,
+    movie_service: MovieService,
+    series_service: SeriesService,
+    publish_status: str | None,
+    include_adult: bool,
+) -> dict:
+    """Assemble all homepage catalog slices, pages, and collections into one payload."""
+    from app.api.v1.collections import fetch_active_collections
+
+    movies_items, _ = await movie_service.list_movies(
+        skip=0, limit=20, exclude_paged=True, exclude_anime=True,
+        publish_status=publish_status, include_adult=include_adult,
+    )
+    series_items, _ = await series_service.get_all_series(
+        skip=0, limit=20, exclude_paged=True, exclude_anime=True,
+        publish_status=publish_status, include_adult=include_adult,
+    )
+    global_movies, _ = await movie_service.list_movies(
+        skip=0, limit=10, publish_status=publish_status, include_adult=include_adult,
+    )
+    global_series, _ = await series_service.get_all_series(
+        skip=0, limit=10, publish_status=publish_status, include_adult=include_adult,
+    )
+    top10_movies, _ = await movie_service.list_movies(
+        skip=0, limit=20, exclude_paged=True, exclude_anime=True,
+        sort="latest", publish_status=publish_status, include_adult=include_adult,
+    )
+    top10_series, _ = await series_service.get_all_series(
+        skip=0, limit=20, exclude_paged=True, exclude_anime=True,
+        sort="latest", publish_status=publish_status, include_adult=include_adult,
+    )
+    top10_global_movies, _ = await movie_service.list_movies(
+        skip=0, limit=10, sort="latest", publish_status=publish_status, include_adult=include_adult,
+    )
+    top10_global_series, _ = await series_service.get_all_series(
+        skip=0, limit=10, sort="latest", publish_status=publish_status, include_adult=include_adult,
+    )
+    pages_payload = await list_pages(skip=0, limit=100, search=None, is_active=None, session=session)
+    all_pages = pages_payload.get("items") or []
+    collections = await fetch_active_collections(session)
+
+    excluded_slugs = {"seriallar", "kinolar", "series", "movies"}
+    dynamic_pages = []
+    for page in all_pages:
+        slug = str(page.get("slug") or "").lower().strip()
+        title = str(page.get("title") or "").lower().strip()
+        if slug in excluded_slugs or title in {"seriallar", "kinolar"}:
+            continue
+        p_id = page["id"]
+        p_movies, _ = await movie_service.list_movies(
+            skip=0, limit=15, page_id=p_id, publish_status=publish_status, include_adult=include_adult,
+        )
+        p_series, _ = await series_service.get_all_series(
+            skip=0, limit=15, page_id=p_id, publish_status=publish_status, include_adult=include_adult,
+        )
+        p_top_movies, _ = await movie_service.list_movies(
+            skip=0, limit=15, page_id=p_id, sort="latest", publish_status=publish_status, include_adult=include_adult,
+        )
+        p_top_series, _ = await series_service.get_all_series(
+            skip=0, limit=15, page_id=p_id, sort="latest", publish_status=publish_status, include_adult=include_adult,
+        )
+        dynamic_pages.append({
+            "page": page,
+            "movies": _serialize_items(p_movies),
+            "series": _serialize_items(p_series),
+            "top_movies": _serialize_items(p_top_movies),
+            "top_series": _serialize_items(p_top_series),
+        })
+
+    return {
+        "movies": _serialize_items(movies_items),
+        "series": _serialize_items(series_items),
+        "global_movies": _serialize_items(global_movies),
+        "global_series": _serialize_items(global_series),
+        "top10_movies": _serialize_items(top10_movies),
+        "top10_series": _serialize_items(top10_series),
+        "top10_global_movies": _serialize_items(top10_global_movies),
+        "top10_global_series": _serialize_items(top10_global_series),
+        "pages": all_pages,
+        "collections": collections,
+        "dynamic_pages": dynamic_pages,
+    }
+
+
+@router.get("/home-bundle")
+@limiter.limit("120/minute")
+async def get_home_bundle(
+    request: Request,
+    include_adult: bool = Query(True, description="Include 18+ content"),
+    publish_status: str | None = Depends(resolve_publish_status),
+    session: AsyncSession = Depends(get_db_session),
+    movie_service: MovieService = Depends(get_movie_service),
+    series_service: SeriesService = Depends(get_series_service),
+):
+    """Single cached payload for website Home SSR to eliminate 20+ fan-out HTTP calls."""
+    cache_key = f"cache:pages:home-bundle:{include_adult}:{publish_status}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
+    payload = await _build_home_bundle_payload(
+        session=session,
+        movie_service=movie_service,
+        series_service=series_service,
+        publish_status=publish_status,
+        include_adult=include_adult,
+    )
+    await set_cache(cache_key, payload, 120)
+    return payload
 
 
 @router.get("/{page_id_or_slug}/content")

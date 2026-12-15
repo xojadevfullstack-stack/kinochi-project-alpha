@@ -101,7 +101,7 @@ async function resolveAdultPreference(): Promise<boolean> {
 }
 
 function appendIncludeAdultParam(endpoint: string, includeAdult: boolean): string {
-  if (!/^\/(movies|series|search\/live)(\/search|\?|$)/.test(endpoint)) {
+  if (!/^\/(movies|series|search\/live|pages\/home-bundle)(\/search|\?|$)/.test(endpoint)) {
     return endpoint;
   }
   if (endpoint.includes("include_adult=")) {

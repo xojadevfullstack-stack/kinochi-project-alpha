@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 from fastapi import FastAPI, Request, Depends, Response, status
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
@@ -344,7 +345,26 @@ app.include_router(posters.router, prefix="/api/v1")
 os.makedirs("uploads/reports", exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
-# ── CORS ─────────────────────────────────────────────────────────
+# ── CORS & Selective GZip ────────────────────────────────────────
+class _SelectiveGZipMiddleware:
+    """Compress JSON/text responses while skipping already-compressed binary media routes."""
+
+    _SKIP_PREFIXES = ("/api/v1/posters/tg/", "/uploads/", "/api/v1/stream/")
+
+    def __init__(self, app, minimum_size: int = 500, compresslevel: int = 5):
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size, compresslevel=compresslevel)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            if path.startswith(self._SKIP_PREFIXES) or path.endswith("/video"):
+                await self.app(scope, receive, send)
+                return
+        await self.gzip(scope, receive, send)
+
+
+app.add_middleware(_SelectiveGZipMiddleware, minimum_size=500, compresslevel=5)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
