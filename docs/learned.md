@@ -1,3 +1,7 @@
+## Self-Reverting Smart Turbo Scheduling (Adaptive Workload Prioritization)
+- Cheklangan RAM (`512 MB`) da katalog yuklashni tezlashtirish uchun og'ir fon vazifalarini (`FFmpeg` klip kesish va `AI` poster lokalizatsiya) butunlay o'chirish o'rniga tayyor navbat holatiga bog'langan avtomatik rejim (`auto` — tayyor navbat bo'lganda `Turbo`, tugaganda yoki flood ga kirganda darhol normal SMM + backfill ga qaytish) inson esdan chiqarish xatarini yo'q qiladi va xotira to'qnashuvini oldini oladi.
+- Analogy: Yuk mashinasi shaharga kirayotganda vaqtincha barcha yon ko'chalar yopilib faqat asosiy yo'lga yashil chiroq yoqilishi kabi — yuk mashinasi o'tib ketishi bilan svetofor yana odatiy tartibga o'zi qaytadi.
+
 ## SQLite `create_all` vs Live Postgres Alembic Schema Drift
 - Testlarda SQLAlchemy `Base.metadata.create_all` barcha ORM ustunlarini avtomatik yaratib yuborgani uchun Alembic migratsiyasida yo'q ortiqcha ustun (`EpisodeTranslationModel.part_number`) faqat jonli Postgres da `ProgrammingError` berib yiqiladi.
 - Analogy: Uyning chizmasiga bitta qo'shimcha eshik chizib qo'yib, qog'oz maketda sinash kabi — haqiqiy qurilgan devorga borgandagina u yerda eshik teshigi yo'qligi ma'lum bo'ladi.

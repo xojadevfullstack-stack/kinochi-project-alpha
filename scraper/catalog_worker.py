@@ -27,6 +27,7 @@ DEFAULT_CATALOG_TARGET_SHARES: dict[str, float] = {
     "anime": 0.10,
 }
 DEFAULT_CATALOG_INTERVAL_SEC = 300
+DEFAULT_CATALOG_TURBO_INTERVAL_SEC = 60
 TASHKENT_TZ = timezone(timedelta(hours=5))
 _SOURCE_COOLDOWN_UNTIL: dict[str, float] = {}
 _SOURCE_FAIL_STREAK: dict[str, int] = {}
@@ -88,21 +89,79 @@ def _build_telethon_client() -> Any:
     )
 
 
-async def _count_today_forward_published(session_factory: Any = None) -> int:
+async def _count_today_forward_published(session_factory: Any = None, db: Any = None) -> int:
     """Count ingest_items published today (Tashkent UTC+5) from forwardable sources."""
     from app.infrastructure.db.models.ingest_item import IngestItemModel
 
+    day_start_utc = datetime.now(TASHKENT_TZ).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    stmt = select(func.count(IngestItemModel.id)).where(
+        IngestItemModel.status == "published",
+        IngestItemModel.source.in_(FORWARD_ONLY_SOURCES),
+        IngestItemModel.updated_at >= day_start_utc,
+    )
+    if db is not None:
+        return int((await db.execute(stmt)).scalar() or 0)
     if session_factory is None:
         from app.infrastructure.db.session import async_session_factory
         session_factory = async_session_factory
-    day_start_utc = datetime.now(TASHKENT_TZ).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-    async with session_factory() as db:
-        stmt = select(func.count(IngestItemModel.id)).where(
-            IngestItemModel.status == "published",
-            IngestItemModel.source.in_(FORWARD_ONLY_SOURCES),
-            IngestItemModel.updated_at >= day_start_utc,
-        )
-        return int((await db.execute(stmt)).scalar() or 0)
+    async with session_factory() as session:
+        return int((await session.execute(stmt)).scalar() or 0)
+
+
+def get_catalog_turbo_mode_setting() -> str:
+    """Return normalized turbo mode: 'on', 'off', or 'auto' (default)."""
+    raw = os.getenv("CATALOG_TURBO_MODE", "auto").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return "on"
+    if raw in {"0", "false", "no", "off"}:
+        return "off"
+    return "auto"
+
+
+async def is_catalog_turbo_active(session_factory: Any = None, db: Any = None) -> bool:
+    """Return True when smart catalog turbo should prioritize ingest over heavy SMM/poster AI."""
+    setting = get_catalog_turbo_mode_setting()
+    if setting == "off":
+        return False
+    if setting == "on":
+        return True
+    if not is_render_catalog_enabled():
+        return False
+
+    daily_limit = max(1, int(os.getenv("RENDER_CATALOG_DAILY_LIMIT", "50")))
+    try:
+        async def _eval(session: Any) -> bool:
+            from app.infrastructure.db.models.ingest_item import IngestItemModel
+
+            await _hydrate_source_cooldowns_from_db_session(session)
+            now_mono = time.monotonic()
+            ready_sources = [s for s in NON_ANIME_SOURCES if _SOURCE_COOLDOWN_UNTIL.get(s, 0.0) <= now_mono]
+            if not ready_sources:
+                return False
+            if await _count_today_forward_published(db=session) >= daily_limit:
+                return False
+            has_ready = (
+                await session.execute(
+                    select(IngestItemModel.id)
+                    .where(
+                        IngestItemModel.source.in_(ready_sources),
+                        IngestItemModel.status.in_(("queued", "in_progress")),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            return has_ready is not None
+
+        if db is not None:
+            return await _eval(db)
+        if session_factory is None:
+            from app.infrastructure.db.session import async_session_factory
+            session_factory = async_session_factory
+        async with session_factory() as session:
+            return await _eval(session)
+    except Exception as exc:
+        logger.debug("Catalog turbo auto-check skipped: %s", exc)
+        return False
 
 
 def compute_media_type_priority(
@@ -233,30 +292,22 @@ def _detect_inline_media_type(title: str, description: str) -> str:
     return "movie"
 
 
-async def _hydrate_source_cooldowns_from_db(session_factory: Any = None) -> None:
-    """Restore active donor bot flood cooldowns from recent queued DB items across restarts."""
+async def _hydrate_source_cooldowns_from_db_session(db: Any) -> None:
+    """Restore active donor bot flood cooldowns from an open async DB session."""
     from app.infrastructure.db.models.ingest_item import IngestItemModel
 
-    if session_factory is None:
-        from app.infrastructure.db.session import async_session_factory
-        session_factory = async_session_factory
-    try:
-        async with session_factory() as db:
-            rows = (
-                await db.execute(
-                    select(IngestItemModel)
-                    .where(
-                        IngestItemModel.source.in_(FORWARD_ONLY_SOURCES),
-                        IngestItemModel.status == "queued",
-                        IngestItemModel.reason.isnot(None),
-                    )
-                    .order_by(IngestItemModel.updated_at.desc())
-                    .limit(12)
-                )
-            ).scalars().all()
-    except Exception as exc:
-        logger.debug("Source cooldown hydration skipped: %s", exc)
-        return
+    rows = (
+        await db.execute(
+            select(IngestItemModel)
+            .where(
+                IngestItemModel.source.in_(FORWARD_ONLY_SOURCES),
+                IngestItemModel.status == "queued",
+                IngestItemModel.reason.isnot(None),
+            )
+            .order_by(IngestItemModel.updated_at.desc())
+            .limit(12)
+        )
+    ).scalars().all()
     now_utc = datetime.now(timezone.utc)
     now_mono = time.monotonic()
     for row in rows:
@@ -272,6 +323,19 @@ async def _hydrate_source_cooldowns_from_db(session_factory: Any = None) -> None
         remaining = flood_sec - (now_utc - upd_utc).total_seconds()
         if remaining > 0:
             _SOURCE_COOLDOWN_UNTIL[src] = max(_SOURCE_COOLDOWN_UNTIL.get(src, 0.0), now_mono + remaining)
+
+
+async def _hydrate_source_cooldowns_from_db(session_factory: Any = None) -> None:
+    """Restore active donor bot flood cooldowns from recent queued DB items across restarts."""
+    if session_factory is None:
+        from app.infrastructure.db.session import async_session_factory
+        session_factory = async_session_factory
+    try:
+        async with session_factory() as db:
+            await _hydrate_source_cooldowns_from_db_session(db)
+    except Exception as exc:
+        logger.debug("Source cooldown hydration skipped: %s", exc)
+        return
 
 
 async def _claim_forward_item(
@@ -322,6 +386,7 @@ def next_tick_sleep_seconds(
     interval: int = DEFAULT_CATALOG_INTERVAL_SEC,
     retry_delay: int = 60,
     consecutive_failures: int = 0,
+    turbo_interval: int = DEFAULT_CATALOG_TURBO_INTERVAL_SEC,
 ) -> int:
     """Cool down only the flood-limited donor source and switch immediately if another source is ready."""
     if res.get("flood_wait"):
@@ -340,6 +405,8 @@ def next_tick_sleep_seconds(
         if consecutive_failures >= 4:
             return min(interval, retry_delay * 10)
         return retry_delay
+    if res.get("turbo") and int(res.get("published") or 0) > 0:
+        return min(int(interval), max(30, int(turbo_interval)))
     return interval
 
 
@@ -461,7 +528,8 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
                 record_source_outcome(src_name, published=0)
             return outcome
         record_source_outcome(src_name, published=1)
-        return {"processed": 1, "published": 1, "source": src_name, "item_id": str(getattr(item, "id", ""))}
+        turbo_on = await is_catalog_turbo_active(session_factory=qm_factory)
+        return {"processed": 1, "published": 1, "source": src_name, "item_id": str(getattr(item, "id", "")), "turbo": turbo_on}
     except Exception as exc:
         logger.warning("Render catalog worker item failed (%s): %s", getattr(item, "id", "?"), exc)
         flood_res = await _handle_unpublished_outcome(qm, item, exc_text=str(exc))
@@ -552,6 +620,7 @@ async def _sync_inline_year_step(year: int | None = None, limit: int = 20) -> in
 async def supervised_run_catalog_worker() -> None:
     """Long-running background supervisor for Render forward-only catalog growth."""
     interval = max(120, int(os.getenv("CATALOG_WORKER_INTERVAL_SEC", str(DEFAULT_CATALOG_INTERVAL_SEC))))
+    turbo_interval = max(30, int(os.getenv("CATALOG_TURBO_INTERVAL_SEC", str(DEFAULT_CATALOG_TURBO_INTERVAL_SEC))))
     retry_delay = max(15, int(os.getenv("CATALOG_RETRY_DELAY_SEC", "60")))
     default_delay = "50" if (os.getenv("RENDER_EXTERNAL_URL") or os.getenv("RENDER")) else "0"
     startup_delay = max(0, int(os.getenv("CATALOG_STARTUP_DELAY_SEC", default_delay)))
@@ -596,6 +665,7 @@ async def supervised_run_catalog_worker() -> None:
                 interval=interval,
                 retry_delay=retry_delay,
                 consecutive_failures=consecutive_failures,
+                turbo_interval=turbo_interval,
             )
         except Exception as exc:
             _WORKER_STATE["last_tick_at"] = datetime.now(timezone.utc).isoformat()

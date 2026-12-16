@@ -110,6 +110,12 @@ async def localize_media_poster_safe(
 ) -> Optional[str]:
     """Run Uzbek poster localization after scraper DB commit without interrupting ingest on failure."""
     try:
+        from scraper.catalog_worker import is_catalog_turbo_active
+
+        if await is_catalog_turbo_active():
+            logger.info("⚡ Turbo mode: poster AI keyinga qoldirildi (%s #%s)", media_type, media_id)
+            return None
+
         from app.api.v1.posters import run_poster_localization_task, should_localize_poster
 
         if not media_id or not should_localize_poster(tmdb_id=tmdb_id, poster_url=poster_url):

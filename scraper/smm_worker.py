@@ -1199,76 +1199,80 @@ async def run_smm_worker_tick(
         monthly_cnt += 1
         last_pub = now_utc
 
-    gen_job = (
-        await db.execute(
-            select(SmmClipJobModel)
-            .where(SmmClipJobModel.status == "generating")
-            .order_by(case((SmmClipJobModel.clip_mode != "scene", 0), else_=1), SmmClipJobModel.id.asc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if (
-        (not gen_job or getattr(gen_job, "clip_mode", "scene") == "scene")
-        and getattr(cfg, "auto_pick_from_catalog", False)
-        and int(daily_cnt) < daily_limit
-        and int(monthly_cnt) < monthly_limit
-        and tg_client
-        and storage_chat_id
-    ):
-        buffered = (
+    from scraper.catalog_worker import is_catalog_turbo_active
+
+    turbo_active = await is_catalog_turbo_active(db=db)
+    if not turbo_active:
+        gen_job = (
             await db.execute(
-                select(func.count())
-                .select_from(SmmClipJobModel)
-                .where(SmmClipJobModel.status.in_(("waiting_approval", "scheduled", "publishing")))
+                select(SmmClipJobModel)
+                .where(SmmClipJobModel.status == "generating")
+                .order_by(case((SmmClipJobModel.clip_mode != "scene", 0), else_=1), SmmClipJobModel.id.asc())
+                .limit(1)
             )
-        ).scalar() or 0
-        day_created_cnt = (
-            await db.execute(
-                select(func.count())
-                .select_from(SmmClipJobModel)
-                .where(
-                    SmmClipJobModel.created_at >= day_start_utc,
-                    SmmClipJobModel.status != "failed",
+        ).scalar_one_or_none()
+        if (
+            (not gen_job or getattr(gen_job, "clip_mode", "scene") == "scene")
+            and getattr(cfg, "auto_pick_from_catalog", False)
+            and int(daily_cnt) < daily_limit
+            and int(monthly_cnt) < monthly_limit
+            and tg_client
+            and storage_chat_id
+        ):
+            buffered = (
+                await db.execute(
+                    select(func.count())
+                    .select_from(SmmClipJobModel)
+                    .where(SmmClipJobModel.status.in_(("waiting_approval", "scheduled", "publishing")))
                 )
-            )
-        ).scalar() or 0
-        if int(day_created_cnt) < daily_limit:
-            need_prime_rubric = False
-            if (int(buffered) > 0 or gen_job is not None) and (now_local.hour < 14 or now_local.hour >= 19):
-                existing_rubrics = list(
-                    (
-                        await db.execute(
-                            select(SmmClipJobModel.clip_mode).where(
-                                SmmClipJobModel.clip_mode.in_(RUBRIC_MODES),
-                                or_(
-                                    SmmClipJobModel.created_at >= day_start_utc,
-                                    SmmClipJobModel.status.in_(("generating", "waiting_approval", "scheduled", "publishing")),
-                                ),
+            ).scalar() or 0
+            day_created_cnt = (
+                await db.execute(
+                    select(func.count())
+                    .select_from(SmmClipJobModel)
+                    .where(
+                        SmmClipJobModel.created_at >= day_start_utc,
+                        SmmClipJobModel.status != "failed",
+                    )
+                )
+            ).scalar() or 0
+            if int(day_created_cnt) < daily_limit:
+                need_prime_rubric = False
+                if (int(buffered) > 0 or gen_job is not None) and (now_local.hour < 14 or now_local.hour >= 19):
+                    existing_rubrics = list(
+                        (
+                            await db.execute(
+                                select(SmmClipJobModel.clip_mode).where(
+                                    SmmClipJobModel.clip_mode.in_(RUBRIC_MODES),
+                                    or_(
+                                        SmmClipJobModel.created_at >= day_start_utc,
+                                        SmmClipJobModel.status.in_(("generating", "waiting_approval", "scheduled", "publishing")),
+                                    ),
+                                )
                             )
                         )
+                        .scalars()
+                        .all()
                     )
-                    .scalars()
-                    .all()
-                )
-                if select_daily_slot_mode(now_local, completed_today=existing_rubrics) in RUBRIC_MODES:
-                    need_prime_rubric = True
-            if (not gen_job and int(buffered) == 0) or need_prime_rubric:
-                picked = await auto_pick_catalog_movie(db, now_local=now_local, rubric_only=(int(buffered) > 0 or gen_job is not None) and need_prime_rubric)
-                if picked is not None:
-                    gen_job = picked
-    if gen_job and tg_client and storage_chat_id:
-        from app.core.quota_budget import ensure_render_memory_headroom, get_render_media_lock, trim_process_memory
+                    if select_daily_slot_mode(now_local, completed_today=existing_rubrics) in RUBRIC_MODES:
+                        need_prime_rubric = True
+                if (not gen_job and int(buffered) == 0) or need_prime_rubric:
+                    picked = await auto_pick_catalog_movie(db, now_local=now_local, rubric_only=(int(buffered) > 0 or gen_job is not None) and need_prime_rubric)
+                    if picked is not None:
+                        gen_job = picked
+        if gen_job and tg_client and storage_chat_id:
+            from app.core.quota_budget import ensure_render_memory_headroom, get_render_media_lock, trim_process_memory
 
-        async with get_render_media_lock():
-            mem_ok, free_mb = ensure_render_memory_headroom()
-            if not mem_ok:
-                logger.warning("SMM generation deferred (low RAM: %.1f MB free): job #%s", free_mb or 0.0, gen_job.id)
-                updated_gen = None
-            else:
-                updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
-        trim_process_memory()
-        if updated_gen is not None and updated_gen.status != "failed":
-            generated = 1
+            async with get_render_media_lock():
+                mem_ok, free_mb = ensure_render_memory_headroom()
+                if not mem_ok:
+                    logger.warning("SMM generation deferred (low RAM: %.1f MB free): job #%s", free_mb or 0.0, gen_job.id)
+                    updated_gen = None
+                else:
+                    updated_gen = await process_generating_job(db, gen_job, cfg, tg_client, storage_chat_id)
+            trim_process_memory()
+            if updated_gen is not None and updated_gen.status != "failed":
+                generated = 1
 
     if not pub_job and cfg.mode == "FULL_AUTO":
         if is_schedule_due(
@@ -1310,7 +1314,7 @@ async def run_smm_worker_tick(
             )
             published = 1
 
-    if generated == 0 and published == 0 and os.getenv("POSTER_BACKFILL_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}:
+    if not turbo_active and generated == 0 and published == 0 and os.getenv("POSTER_BACKFILL_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}:
         try:
             from app.api.v1.posters import backfill_one_unlocalized_poster
 
