@@ -144,3 +144,21 @@ async def test_fetch_single_part_anchors_poll_above_stale_menu_message():
     )
     assert seen_after_ids == [51]
     assert msg is vid1 and q == "720p"
+
+
+@pytest.mark.asyncio
+async def test_upload_video_to_chat_attempts_server_side_copy_for_3500mb_doc():
+    from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
+
+    mock_client = AsyncMock()
+    mock_client.get_input_entity = AsyncMock(return_value=-100123)
+    sent_doc = SimpleNamespace(id=777, media=object())
+    mock_client.send_file = AsyncMock(return_value=sent_doc)
+
+    pipeline = TelethonModeratorPipeline(client=mock_client, duplicate_checker=MagicMock(), copy_only=False)
+    pipeline.get_max_file_size_mb = AsyncMock(return_value=1980.0)
+    big_msg = SimpleNamespace(id=321370, file=SimpleNamespace(size=3535 * 1024 * 1024), media=SimpleNamespace(document=object()))
+
+    res = await pipeline._upload_video_to_chat(big_msg, -100123, reply_to=None, caption="Dyuna")
+    assert res is sent_doc
+    mock_client.send_file.assert_awaited_once()

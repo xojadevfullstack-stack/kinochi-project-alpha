@@ -110,7 +110,7 @@ async def _fetch_single_part(
 
     replies = await poll_fn(pipeline.client, target_bot, after_id, timeout=16.0, condition=_ready)
     for m in replies:
-        if is_video_fn(m) and _is_within_limit(m, 2050.0):
+        if is_video_fn(m) and _is_within_limit(m, 3980.0):
             return m, _extract_quality_label(m)
 
     # Check quality selection buttons either on new message or in-place edited card
@@ -118,7 +118,7 @@ async def _fetch_single_part(
     edited = None
     if cand_q is None and getattr(cur_card, "id", None):
         edited = await pipeline.client.get_messages(target_bot, ids=cur_card.id)
-        if edited and is_video_fn(edited) and _is_within_limit(edited, 2050.0):
+        if edited and is_video_fn(edited) and _is_within_limit(edited, 3980.0):
             return edited, _extract_quality_label(edited)
         if edited and getattr(edited, "buttons", None) and any(q in (getattr(b, "text", "") or "").lower() for r in edited.buttons for b in r for q in ("720", "1080", "480", "360")):
             cand_q = edited

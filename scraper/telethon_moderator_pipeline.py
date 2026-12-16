@@ -6439,12 +6439,11 @@ class TelethonModeratorPipeline:
         """
         file_path = None
         try:
-            # 0. Maksimal hajm chegarasi (Userbot Premium bo'lsa 3980 MB, aks holda 2000 MB)
-            max_upload_mb = await self.get_max_file_size_mb()
-            if hasattr(video_msg, "file") and video_msg.file and getattr(video_msg.file, "size", 0) > max_upload_mb * 1024 * 1024:
-                file_mb = round(video_msg.file.size / 1024 / 1024, 1)
-                logger.warning(f"⚠️ Fayl hajmi juda katta ({file_mb} MB > {max_upload_mb} MB). Limit tufayli o'tkazib yuborildi.")
-                print(f"⚠️ Fayl hajmi juda katta ({file_mb} MB > {max_upload_mb} MB). Limit tufayli o'tkazib yuborildi.", flush=True)
+            # 0. Server-side copy uchun 3980 MB gacha ruxsat (yuklab-yuklash esa max_upload_mb bilan cheklanadi)
+            file_bytes = getattr(getattr(video_msg, "file", None), "size", 0) or 0
+            if file_bytes > 3980 * 1024 * 1024:
+                file_mb = round(file_bytes / 1024 / 1024, 1)
+                logger.warning(f"⚠️ Fayl hajmi juda katta ({file_mb} MB > 3980 MB). O'tkazib yuborildi.")
                 return None
 
             peer = await self.client.get_input_entity(target_chat)
@@ -6478,6 +6477,13 @@ class TelethonModeratorPipeline:
 
             if self.copy_only:
                 logger.warning("⛔ copy_only rejimi faol: server-side nusxalash bajarilmadi, lokal yuklash bekor qilindi.")
+                return None
+
+            max_upload_mb = await self.get_max_file_size_mb()
+            if file_bytes > max_upload_mb * 1024 * 1024:
+                file_mb = round(file_bytes / 1024 / 1024, 1)
+                logger.warning(f"⚠️ Fayl hajmi juda katta ({file_mb} MB > {max_upload_mb} MB). Limit tufayli o'tkazib yuborildi.")
+                print(f"⚠️ Fayl hajmi juda katta ({file_mb} MB > {max_upload_mb} MB). Limit tufayli o'tkazib yuborildi.", flush=True)
                 return None
 
             # Yuklab yuklash (himoyalangan botlar uchun MTProto yo'li)
