@@ -68,6 +68,17 @@ async def _get_top_msg_id(client: Any, target_bot: str, fallback_id: int) -> int
     return top_id
 
 
+def _summarize_msgs(msgs: list[Any]) -> str:
+    parts = []
+    for m in msgs[:3]:
+        f = getattr(m, "file", None) or getattr(m, "video", None)
+        sz = round((getattr(f, "size", 0) or 0) / 1048576, 1) if f else 0
+        btns = [getattr(b, "text", "") for r in (getattr(m, "buttons", None) or []) for b in r][:4]
+        txt = (getattr(m, "text", None) or "")[:30].replace("\n", " ")
+        parts.append(f"id={getattr(m, 'id', None)},sz={sz}MB,btns={btns},t={txt!r}")
+    return "; ".join(parts) or "empty"
+
+
 async def _fetch_single_part(
     pipeline: Any,
     target_bot: str,
@@ -84,6 +95,7 @@ async def _fetch_single_part(
     after_id = await _get_top_msg_id(pipeline.client, target_bot, getattr(cur_card, "id", 0) or 0)
     _, flood = await pipeline.safe_click(cur_card, pos[0], pos[1])
     if flood > 0:
+        pipeline._last_multipart_diag = f"flood={flood}"
         return None, None
     await asyncio.sleep(2.0)
 
@@ -96,16 +108,19 @@ async def _fetch_single_part(
     def _ready(msgs: list[Any]) -> bool:
         return any(is_video_fn(m) or _is_actionable_btn_msg(m) for m in msgs)
 
-    replies = await poll_fn(pipeline.client, target_bot, after_id, timeout=12.0, condition=_ready)
+    replies = await poll_fn(pipeline.client, target_bot, after_id, timeout=16.0, condition=_ready)
     for m in replies:
         if is_video_fn(m) and _is_within_limit(m, 2050.0):
             return m, _extract_quality_label(m)
 
     # Check quality selection buttons either on new message or in-place edited card
     cand_q = next((m for m in replies if _is_actionable_btn_msg(m)), None)
+    edited = None
     if cand_q is None and getattr(cur_card, "id", None):
         edited = await pipeline.client.get_messages(target_bot, ids=cur_card.id)
-        if edited and getattr(edited, "buttons", None):
+        if edited and is_video_fn(edited) and _is_within_limit(edited, 2050.0):
+            return edited, _extract_quality_label(edited)
+        if edited and getattr(edited, "buttons", None) and any(q in (getattr(b, "text", "") or "").lower() for r in edited.buttons for b in r for q in ("720", "1080", "480", "360")):
             cand_q = edited
     if cand_q and inspect.iscoroutinefunction(getattr(pipeline, "handle_sponsor_lock", None)):
         unlocked_q = await pipeline.handle_sponsor_lock(target_bot, cand_q)
@@ -121,9 +136,10 @@ async def _fetch_single_part(
             )
             if not btn_rc:
                 continue
+            after_q_id = await _get_top_msg_id(pipeline.client, target_bot, getattr(cand_q, "id", 0) or 0)
             await cand_q.click(btn_rc[0], btn_rc[1])
             await asyncio.sleep(2.0)
-            q_replies = await poll_fn(pipeline.client, target_bot, getattr(cand_q, "id", 0) or 0, timeout=12.0, condition=lambda ms: any(is_video_fn(x) for x in ms))
+            q_replies = await poll_fn(pipeline.client, target_bot, after_q_id, timeout=16.0, condition=lambda ms: any(is_video_fn(x) for x in ms))
             for qm in q_replies:
                 if is_video_fn(qm) and _is_within_limit(qm, max_file_size_mb):
                     return qm, f"{q}p"
@@ -131,6 +147,7 @@ async def _fetch_single_part(
                 q_upd = await pipeline.client.get_messages(target_bot, ids=cand_q.id)
                 if is_video_fn(q_upd) and _is_within_limit(q_upd, max_file_size_mb):
                     return q_upd, f"{q}p"
+    pipeline._last_multipart_diag = f"card={getattr(cur_card,'id',None)},after={after_id},pos={pos},replies=[{_summarize_msgs(replies)}],ed={_summarize_msgs([edited] if edited else [])}"[:180]
     return None, None
 
 
@@ -161,7 +178,8 @@ async def run_multipart_movie_if_applicable(
     first_num, first_pos = ordered[0]
     first_msg, first_q = await _fetch_single_part(pipeline, target_bot, card_msg, first_num, first_pos, poll_fn, is_video_fn)
     if not first_msg:
-        err = f"multipart_part_fetch_failed:part={first_num}"
+        diag = getattr(pipeline, "_last_multipart_diag", "")
+        err = f"multipart_part_fetch_failed:part={first_num}" + (f":{diag}" if diag else "")
         item.status = "needs_review"
         item.error_message = err
         QueueManager().update_status(item.id, "needs_review", error_message=err)
@@ -173,7 +191,8 @@ async def run_multipart_movie_if_applicable(
         p_msg, p_q = await _fetch_single_part(pipeline, target_bot, card_msg, p_num, p_pos, poll_fn, is_video_fn)
         if not p_msg:
             logger.warning(f"⚠️ '{item.title}' {p_num}-qism olinmadi, multipart to'xtatildi.")
-            err = f"multipart_part_fetch_failed:part={p_num}"
+            diag = getattr(pipeline, "_last_multipart_diag", "")
+            err = f"multipart_part_fetch_failed:part={p_num}" + (f":{diag}" if diag else "")
             item.status = "needs_review"
             item.error_message = err
             QueueManager().update_status(item.id, "needs_review", error_message=err)
