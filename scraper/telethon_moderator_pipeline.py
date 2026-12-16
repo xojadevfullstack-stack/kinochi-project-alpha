@@ -240,6 +240,72 @@ def _is_forwardable_video_msg(msg: Any) -> bool:
     return True
 
 
+_UZ_APOS_RE = re.compile(r"['’ʻ‘`]+")
+_UZ_MD_RE = re.compile(r"[*_`~]+")
+
+
+def _uzmovie_word_tokens(text: Optional[str]) -> set[str]:
+    """Tokenize Uzbek titles while keeping apostrophe words (e.g. O’g’rining) intact."""
+    cleaned = _UZ_APOS_RE.sub("", (text or "").lower())
+    return {w for w in re.findall(r"[a-z0-9]+", cleaned) if len(w) >= 2}
+
+
+def _has_uzmovie_episode_buttons(msg: Any) -> bool:
+    """Return True when message carries real inline episode/season buttons."""
+    btns = getattr(msg, "buttons", None)
+    if not isinstance(btns, (list, tuple)):
+        return False
+    for row in btns:
+        if not isinstance(row, (list, tuple)):
+            continue
+        for b in row:
+            t = (getattr(b, "text", "") or "").strip().lower()
+            if t.isdigit() or any(tok in t for tok in ("qism", "fasl", "mavsum")):
+                return True
+    return False
+
+
+def _extract_uzmovie_bot_code(msgs: List[Any], res: Any = None) -> str:
+    """Extract numeric UzmovieTV_Bot code from Markdown/raw captions, inline descriptions, or ?start= URLs."""
+    chunks: List[str] = []
+    if res is not None:
+        chunks.extend([
+            str(getattr(res, "title", "") or ""),
+            str(getattr(res, "description", "") or ""),
+            str(getattr(res, "url", "") or ""),
+        ])
+    for m in msgs or []:
+        if m is None:
+            continue
+        raw_t = getattr(m, "raw_text", None)
+        txt = raw_t if isinstance(raw_t, str) and raw_t else str(getattr(m, "text", "") or "")
+        chunks.append(_UZ_MD_RE.sub("", txt))
+        btns = getattr(m, "buttons", None)
+        if isinstance(btns, (list, tuple)):
+            for row in btns:
+                if not isinstance(row, (list, tuple)):
+                    continue
+                for b in row:
+                    b_url = str(getattr(b, "url", "") or "")
+                    if "start=" in b_url:
+                        chunks.append(b_url)
+    joined = " ".join(chunks)
+    m_code = re.search(r"(?:film\s+)?kodi?\s*[:\-]\s*(\d+)", joined, re.IGNORECASE)
+    if m_code:
+        return m_code.group(1)
+    m_start = re.search(r"[?&]start=(\d+)\b", joined)
+    return m_start.group(1) if m_start else ""
+
+
+def _is_uzmovie_action_button(btn: Any) -> bool:
+    b_txt = (getattr(btn, "text", "") or "").lower()
+    b_data = (getattr(btn, "data", b"") or b"").lower()
+    return (
+        any(k in b_txt for k in ("ko'rish", "korish", "tomosha", "yuklab", "1080", "720", "480", "360"))
+        or (isinstance(b_data, (bytes, bytearray)) and any(k in b_data for k in (b"episodes", b"watch", b"quality")))
+    )
+
+
 def is_bot_flood_text(text: Optional[str]) -> bool:
     if not text:
         return False
@@ -5911,6 +5977,65 @@ class TelethonModeratorPipeline:
             return None
         return await self._fetch_asilmedia_video(query=exact_code, year=item.year if item else None)
 
+    async def _open_uzmovie_card(
+        self,
+        bot: str,
+        msg: Any,
+        has_reply_fn: Any,
+        bot_code: str = "",
+        item: Optional[QueueItem] = None,
+        timeout: float = 12.0,
+    ) -> Optional[Message]:
+        """Unlock sponsor locks, click watch/quality buttons, and catch new or in-place edited replies."""
+        unlocked = await self.handle_sponsor_lock(bot, msg)
+        if _is_forwardable_video_msg(unlocked):
+            return unlocked
+        card = unlocked if unlocked is not None else msg
+        if _has_uzmovie_episode_buttons(card):
+            if item is not None and bot_code:
+                item.payload = {**(getattr(item, "payload", None) or {}), "bot_code": bot_code}
+            self._last_card_msg = card
+            return None
+        btns = getattr(card, "buttons", None)
+        if not isinstance(btns, (list, tuple)):
+            return None
+        for r_i, r_row in enumerate(btns):
+            if not isinstance(r_row, (list, tuple)):
+                continue
+            for c_i, b in enumerate(r_row):
+                if not _is_uzmovie_action_button(b):
+                    continue
+                await card.click(r_i, c_i)
+                await asyncio.sleep(1.5)
+                if isinstance(getattr(card, "id", None), int):
+                    try:
+                        upd = await self.client.get_messages(bot, ids=card.id)
+                    except Exception:
+                        upd = None
+                    if isinstance(getattr(upd, "id", None), int) and upd is not card:
+                        if _is_forwardable_video_msg(upd):
+                            return upd
+                        if _has_uzmovie_episode_buttons(upd):
+                            if item is not None and bot_code:
+                                item.payload = {**(getattr(item, "payload", None) or {}), "bot_code": bot_code}
+                            self._last_card_msg = upd
+                            return None
+                post = await poll_new_messages(self.client, bot, getattr(card, "id", 0) or 0, timeout=timeout, condition=has_reply_fn)
+                for pm in post:
+                    if _is_forwardable_video_msg(pm):
+                        return pm
+                    if _has_uzmovie_episode_buttons(pm):
+                        if item is not None and bot_code:
+                            item.payload = {**(getattr(item, "payload", None) or {}), "bot_code": bot_code}
+                        self._last_card_msg = pm
+                        return None
+                    if isinstance(getattr(pm, "buttons", None), (list, tuple)):
+                        self._last_card_msg = pm
+                        return None
+                self._last_card_msg = card
+                return None
+        return None
+
     async def _fetch_uzmovie_video(
         self,
         query: str,
@@ -5988,10 +6113,10 @@ class TelethonModeratorPipeline:
         item_title = (getattr(item, "title", None) or "").strip() if item else ""
         if item_title and hasattr(self.client, "inline_query"):
             try:
-                q_words = {w for w in re.findall(r"[a-z0-9']+", item_title.lower()) if len(w) >= 2}
+                q_words = _uzmovie_word_tokens(item_title)
                 results = await self.client.inline_query(bot, item_title)
                 if not results:
-                    clean_words = [w for w in re.split(r"\s+", re.sub(r"[`'ʻ’.,:!?]", " ", item_title)) if len(w) >= 3]
+                    clean_words = [w for w in re.split(r"\s+", re.sub(r"[`'ʻ’‘.,:!?]", " ", item_title)) if len(w) >= 3]
                     short_q = " ".join(clean_words)[:32].strip()
                     if short_q and short_q.lower() != item_title.lower():
                         results = await self.client.inline_query(bot, short_q)
@@ -6004,53 +6129,64 @@ class TelethonModeratorPipeline:
                 best_res = None
                 best_overlap = 0.0
                 for res in results or []:
-                    r_text = f"{getattr(res, 'title', '') or ''} {getattr(res, 'description', '') or ''}".lower()
-                    r_words = set(re.findall(r"[a-z0-9']+", r_text))
+                    r_text = f"{getattr(res, 'title', '') or ''} {getattr(res, 'description', '') or ''}"
+                    r_words = _uzmovie_word_tokens(r_text)
                     overlap = len(q_words & r_words) / len(q_words) if q_words else 0.0
                     if overlap >= 0.5 and overlap > best_overlap:
                         best_overlap = overlap
                         best_res = res
                 if best_res is not None:
+                    pre_top_id = 0
+                    if hasattr(self.client, "iter_messages"):
+                        try:
+                            it = self.client.iter_messages(bot, limit=1)
+                            if hasattr(it, "__aiter__"):
+                                async for lm in it:
+                                    if isinstance(getattr(lm, "id", None), int):
+                                        pre_top_id = lm.id
+                            elif asyncio.iscoroutine(it):
+                                it.close()
+                        except Exception:
+                            pass
                     clicked = await best_res.click(bot)
                     if _is_forwardable_video_msg(clicked):
                         logger.info(f"✅ [@{bot}] Inline qidiruv orqali video topildi ('{item_title}')!")
                         return clicked
+                    if isinstance(getattr(clicked, "id", None), int):
+                        try:
+                            refetched = await self.client.get_messages(bot, ids=clicked.id)
+                            if isinstance(getattr(refetched, "id", None), int) and _is_forwardable_video_msg(refetched):
+                                logger.info(f"✅ [@{bot}] Inline xabardan video olindi ('{item_title}')!")
+                                return refetched
+                        except Exception:
+                            pass
                     cand_msgs = [clicked] if clicked is not None else []
-                    if not getattr(clicked, "buttons", None) and "kodi" not in (getattr(clicked, "text", "") or "").lower():
-                        after_click_id = getattr(clicked, "id", 0) or 0
+                    clicked_raw = str(getattr(clicked, "raw_text", None) or getattr(clicked, "text", "") or "").lower()
+                    if not getattr(clicked, "buttons", None) and "kodi" not in _UZ_MD_RE.sub("", clicked_raw):
+                        after_click_id = getattr(clicked, "id", None) or pre_top_id or 0
                         cand_msgs.extend(await poll_new_messages(self.client, bot, after_click_id, timeout=4.0, condition=has_uzmovie_reply))
-                    code_src = " ".join(
-                        [getattr(best_res, "title", "") or "", getattr(best_res, "description", "") or ""]
-                        + [getattr(cm, "text", "") or "" for cm in cand_msgs]
-                    )
-                    m_code = re.search(r"kodi?\s*:\s*(\d+)", code_src, re.IGNORECASE)
-                    if m_code:
-                        sent2 = await self.client.send_message(bot, m_code.group(1))
-                        msgs2 = await poll_new_messages(self.client, bot, sent2.id, timeout=6.0, condition=has_uzmovie_reply)
+                    for cm in cand_msgs:
+                        if _is_forwardable_video_msg(cm):
+                            logger.info(f"✅ [@{bot}] Inline javob xabaridan video olindi ('{item_title}')!")
+                            return cm
+                    m_code_str = _extract_uzmovie_bot_code(cand_msgs, best_res)
+                    if m_code_str:
+                        sent2 = await self.client.send_message(bot, m_code_str)
+                        msgs2 = await poll_new_messages(self.client, bot, sent2.id, timeout=12.0, condition=has_uzmovie_reply)
                         for m2 in msgs2:
                             if _is_forwardable_video_msg(m2):
                                 return m2
                             if getattr(m2, "buttons", None):
-                                unlocked2 = await self.handle_sponsor_lock(bot, m2)
-                                if _is_forwardable_video_msg(unlocked2):
-                                    return unlocked2
-                                card2 = unlocked2 if unlocked2 is not None else m2
-                                for r_i, r_row in enumerate(getattr(card2, "buttons", None) or []):
-                                    for c_i, b in enumerate(r_row):
-                                        b_txt = (getattr(b, "text", "") or "").lower()
-                                        b_data = (getattr(b, "data", b"") or b"").lower()
-                                        if "ko'rish" in b_txt or (b_data and b"episodes" in b_data):
-                                            await card2.click(r_i, c_i)
-                                            await asyncio.sleep(1.5)
-                                            post2 = await poll_new_messages(self.client, bot, card2.id, timeout=6.0, condition=has_uzmovie_reply)
-                                            for pm2 in post2:
-                                                if _is_forwardable_video_msg(pm2):
-                                                    return pm2
-                                                if getattr(pm2, "buttons", None):
-                                                    self._last_card_msg = pm2
-                                                    return None
-                                            self._last_card_msg = card2
-                                            return None
+                                vid2 = await self._open_uzmovie_card(bot, m2, has_uzmovie_reply, bot_code=m_code_str, item=item, timeout=10.0)
+                                if vid2 is not None or self._last_card_msg is not None:
+                                    return vid2
+                            elif (getattr(m2, "text", "") or "").strip():
+                                self._last_donor_reply = (getattr(m2, "text", "") or "")[:80]
+                    for cm in cand_msgs:
+                        if getattr(cm, "buttons", None):
+                            vid_c = await self._open_uzmovie_card(bot, cm, has_uzmovie_reply, bot_code=m_code_str, item=item, timeout=10.0)
+                            if vid_c is not None or self._last_card_msg is not None:
+                                return vid_c
                     self._last_donor_reply = f"{self._last_donor_reply} | inline: video emas"
                 elif not results:
                     self._last_donor_reply = f"{self._last_donor_reply} | inline: Hech narsa topilmadi"
@@ -6065,7 +6201,7 @@ class TelethonModeratorPipeline:
             try:
                 logger.info(f"[@{bot}] Kod topilmadi, nom bilan qidirilmoqda: '{item_title}'...")
                 sent_t = await self.client.send_message(bot, item_title)
-                msgs_t = await poll_new_messages(self.client, bot, sent_t.id, timeout=6.0, condition=has_uzmovie_reply)
+                msgs_t = await poll_new_messages(self.client, bot, sent_t.id, timeout=12.0, condition=has_uzmovie_reply)
                 for mt in msgs_t:
                     if _is_forwardable_video_msg(mt):
                         logger.info(f"✅ [@{bot}] Nom bilan qidiruvdan video topildi ('{item_title}')!")
@@ -6075,25 +6211,35 @@ class TelethonModeratorPipeline:
                         if _is_forwardable_video_msg(unlocked_t):
                             return unlocked_t
                         target_m = unlocked_t if unlocked_t is not None else mt
-                        q_words = {w for w in re.findall(r"[a-z0-9']+", item_title.lower()) if len(w) >= 2}
+                        mt_txt = str(getattr(target_m, "raw_text", None) or getattr(target_m, "text", "") or "")
+                        if "quyidagilardan birini tanlang" in mt_txt.lower():
+                            self._last_donor_reply = f"{mt_txt[:60]} {self._last_donor_reply}".strip()
+                            continue
+                        q_words = _uzmovie_word_tokens(item_title)
                         for r_i, r_row in enumerate(getattr(target_m, "buttons", None) or []):
                             for c_i, b in enumerate(r_row):
-                                b_words = set(re.findall(r"[a-z0-9']+", (getattr(b, "text", "") or "").lower()))
+                                b_words = _uzmovie_word_tokens(getattr(b, "text", "") or "")
                                 if q_words and (len(q_words & b_words) / len(q_words)) >= 0.5:
                                     await target_m.click(r_i, c_i)
                                     await asyncio.sleep(1.5)
-                                    post_click = await poll_new_messages(self.client, bot, target_m.id, timeout=5.0, condition=has_uzmovie_reply)
+                                    post_click = await poll_new_messages(self.client, bot, target_m.id, timeout=10.0, condition=has_uzmovie_reply)
                                     for pm in post_click:
                                         if _is_forwardable_video_msg(pm):
                                             return pm
                                         if getattr(pm, "buttons", None):
+                                            vid_p = await self._open_uzmovie_card(bot, pm, has_uzmovie_reply, item=item, timeout=10.0)
+                                            if vid_p is not None or self._last_card_msg is not None:
+                                                return vid_p
                                             self._last_card_msg = pm
                                             return None
                                     upd_t = await self.client.get_messages(bot, ids=target_m.id)
-                                    if upd_t and getattr(upd_t, "buttons", None):
+                                    if upd_t and isinstance(getattr(upd_t, "buttons", None), (list, tuple)):
                                         self._last_card_msg = upd_t
                                         return None
                                     break
+                        vid_t = await self._open_uzmovie_card(bot, target_m, has_uzmovie_reply, item=item, timeout=10.0)
+                        if vid_t is not None or self._last_card_msg is not None:
+                            return vid_t
                         self._last_card_msg = target_m
                         return None
             except Exception as txt_err:

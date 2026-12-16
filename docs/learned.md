@@ -517,3 +517,7 @@
 ## Deterministic SSR-Safe CSS Atmosphere & Hardware-Gated Motion
 - Faslona/bayramona effektlarda `Math.random()` o'rniga deterministik konfiguratsiya va faqat GPU `transform`/`opacity` animatsiyalaridan foydalanib, `html.low-end-device` va `prefers-reduced-motion` da ularni o'chirish SSR hydration xatosi hamda kuchsiz telefonlardagi qotishni oldini oladi.
 - Analogy: Yangi yil chiroqlarini uy devorini buzmasdan rozetkaga ulash va elektr quvvati pasayganda avtomatik o'chadigan saqlagich qo'yish — chiroyli ko'rinadi, lekin uy tizimini hech qachon ishdan chiqarmaydi.
+
+## Markdown-Safe Code Extraction & In-Place Card Resolution (`telethon_moderator_pipeline.py`)
+- Concept: **Raw-Text/Markdown Code Parsing & In-Place Edit Re-Fetch** — Telethon sukut bo'yicha `parse_mode=markdown` da `<code>460</code>` ni `` `460` `` qilib beradi va oddiy `kodi:\s*(\d+)` regexini sindiradi; shuningdek `[Ko'rish]` tugmasi bosilganda yangi xabar o'rniga eski xabar *in-place edit* (`get_messages(ids=card.id)`) bo'lgani uchun ham `poll_new_messages`, ham `get_messages` birgalikda tekshirilishi hamda topilgan `bot_code` serial handoffi uchun `item.payload` ga yozilishi shart.
+- Analogy: Kitob raqami qo'shtirnoqqa olingani uchun kuryer raqamni ko'rmay qolishi va do'kon peshtaxtasi yangi oyna ochmasdan o'zini o'zgartirganida faqat bo'sh joyga qarab turib mijozga "bu yerda hech narsa yo'q" deyishiga o'xshaydi.

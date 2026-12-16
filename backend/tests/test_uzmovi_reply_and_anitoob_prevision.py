@@ -148,3 +148,126 @@ async def test_anitoob_single_movie_runs_vision_before_creating_topic(monkeypatc
     pipeline._create_topic.assert_not_awaited()
     pipeline._upload_video_to_chat.assert_not_awaited()
     mock_qm.return_value.update_status.assert_called()
+
+
+def _make_uz_pipeline(monkeypatch):
+    from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
+
+    monkeypatch.setenv("UZMOVI_BOT_CODE_VERIFIED", "true")
+    p = object.__new__(TelethonModeratorPipeline)
+    p.client = AsyncMock()
+    p.handle_sponsor_lock = AsyncMock(return_value=None)
+    p._last_card_msg = None
+    return p
+
+
+def _uz_item(item_id: str, title: str, year: int = 2023):
+    from scraper.queue_manager import QueueItem
+
+    return QueueItem(
+        id=item_id, source_id=item_id, source="uzmovi", title=title, year=year,
+        media_type="movie", url=f"tg_inline://UzmovieTV_Bot/{item_id}",
+    )
+
+
+@pytest.mark.asyncio
+async def test_fetch_uzmovie_video_parses_markdown_backtick_code_and_apostrophe_title(monkeypatch):
+    """Ongosti kuchlar / Pok Sunni case: Markdown `460` in caption + Uzbek ’ apostrophe."""
+    pipeline = _make_uz_pipeline(monkeypatch)
+    inline_res = MagicMock(title="O’g’rining tavbasi", description="📅 2023 • ⭐ 5.4")
+    card_msg = MagicMock(
+        id=810, text="🎬 **O’g’rining tavbasi**\n▶️ **Film kodi:** `460`",
+        file=None, video=None, buttons=[[SimpleNamespace(text="🎛 Ma'lumot", data=b"info_460")]],
+    )
+    inline_res.click = AsyncMock(return_value=card_msg)
+    pipeline.client.inline_query = AsyncMock(return_value=[inline_res])
+    pipeline.client.send_message = AsyncMock(return_value=MagicMock(id=811))
+    vid_msg = MagicMock(id=812, file=MagicMock(name="tavba.mp4", size=900 * 1024 * 1024), video=MagicMock(), buttons=None)
+
+    with patch("scraper.telethon_moderator_pipeline.poll_new_messages", new=AsyncMock(return_value=[vid_msg])):
+        got = await pipeline._fetch_video(_uz_item("uzmovi_inline_2023_e0cae30c92", "O'g'rining tavbasi"), target_bot="UzmovieTV_Bot")
+
+    assert got is vid_msg
+    pipeline.client.send_message.assert_awaited_with("UzmovieTV_Bot", "460")
+
+
+@pytest.mark.asyncio
+async def test_fetch_uzmovie_video_detects_in_place_edited_episodes_and_saves_bot_code(monkeypatch):
+    """Xalqaro Chondam maktabi case: [Ko'rish] edits card in-place into [1-qism..10-qism] and stores bot_code."""
+    pipeline = _make_uz_pipeline(monkeypatch)
+    card_msg = MagicMock(
+        id=820, text="🎬 Xalqaro  Chondam maktabi\n▶️ Film kodi: `434`",
+        file=None, video=None, buttons=[[SimpleNamespace(text="🎬 Ko'rish", data=b"watch_434")]], click=AsyncMock(),
+    )
+    edited_ep_card = MagicMock(
+        id=820, text="🎬 Xalqaro  Chondam maktabi\nJami qismlar: 10 ta", file=None, video=None,
+        buttons=[[SimpleNamespace(text="1-qism", data=b"ep_1"), SimpleNamespace(text="2-qism", data=b"ep_2")]],
+    )
+    inline_res = MagicMock(title="Xalqaro Chondam maktabi", description="📅 2023 • Drama")
+    inline_res.click = AsyncMock(return_value=card_msg)
+    pipeline.client.inline_query = AsyncMock(return_value=[inline_res])
+    pipeline.client.send_message = AsyncMock(return_value=MagicMock(id=821))
+    pipeline.client.get_messages = AsyncMock(return_value=edited_ep_card)
+    item = _uz_item("uzmovi_inline_2023_2f46557f7e", "Xalqaro  Chondam maktabi")
+
+    async def _poll(client, bot, after_id, **kwargs):
+        return [card_msg] if after_id == 821 else []
+
+    with (
+        patch("scraper.telethon_moderator_pipeline.poll_new_messages", side_effect=_poll),
+        patch("scraper.telethon_moderator_pipeline.asyncio.sleep", new=AsyncMock()),
+    ):
+        got = await pipeline._fetch_video(item, target_bot="UzmovieTV_Bot")
+
+    assert got is None and pipeline._last_card_msg is edited_ep_card
+    assert (item.payload or {}).get("bot_code") == "434"
+
+
+@pytest.mark.asyncio
+async def test_fetch_uzmovie_video_recovers_video_from_cand_msgs_when_click_returns_none(monkeypatch):
+    """If inline click() returns None but poll_new_messages receives the inline video, return it directly."""
+    pipeline = _make_uz_pipeline(monkeypatch)
+    inline_res = MagicMock(title="Ongosti kuchlar", description="2023 • Triller")
+    inline_res.click = AsyncMock(return_value=None)
+    pipeline.client.inline_query = AsyncMock(return_value=[inline_res])
+    pipeline.client.send_message = AsyncMock(return_value=MagicMock(id=835))
+    vid_msg = MagicMock(id=830, text="🎬 Ongosti kuchlar\nFilm kodi: `460`", file=MagicMock(name="ongosti.mp4"), video=MagicMock())
+
+    async def _poll_inline_only(client, bot, after_id, **kwargs):
+        return [vid_msg] if after_id != 835 else []
+
+    with patch("scraper.telethon_moderator_pipeline.poll_new_messages", side_effect=_poll_inline_only):
+        got = await pipeline._fetch_video(_uz_item("uzmovi_inline_2023_897a19e634", "Ongosti kuchlar"), target_bot="UzmovieTV_Bot")
+
+    assert got is vid_msg
+    pipeline.client.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_fetch_uzmovie_video_clicks_inline_card_buttons_when_no_code_and_series_handoff_allows_bot_code(monkeypatch):
+    """If inline card has [Ko'rish] without code, click it; also extract ?start=434 URLs."""
+    from scraper.telethon_moderator_pipeline import _extract_uzmovie_bot_code
+
+    assert _extract_uzmovie_bot_code([SimpleNamespace(raw_text=None, text="🎬 Poster only", buttons=[[SimpleNamespace(url="https://t.me/UzmovieTV_Bot?start=434")]])]) == "434"
+    pipeline = _make_uz_pipeline(monkeypatch)
+    card_msg = MagicMock(
+        id=840, text="🎬 Kompanyon", file=None, video=None,
+        buttons=[[SimpleNamespace(text="🎬 Ko'rish", data=b"watch_movie")]], click=AsyncMock(),
+    )
+    vid_msg = MagicMock(id=842, file=MagicMock(name="kompanyon.mp4", size=700 * 1024 * 1024), video=MagicMock(), buttons=None)
+    inline_res = MagicMock(title="Kompanyon", description="2025 • Triller")
+    inline_res.click = AsyncMock(return_value=card_msg)
+    pipeline.client.inline_query = AsyncMock(return_value=[inline_res])
+    pipeline.client.send_message = AsyncMock(return_value=MagicMock(id=845))
+
+    async def _poll_btn_click(client, bot, after_id, **kwargs):
+        return [vid_msg] if after_id == 840 else []
+
+    with (
+        patch("scraper.telethon_moderator_pipeline.poll_new_messages", side_effect=_poll_btn_click),
+        patch("scraper.telethon_moderator_pipeline.asyncio.sleep", new=AsyncMock()),
+    ):
+        got = await pipeline._fetch_video(_uz_item("uzmovi_inline_2025_comp", "Kompanyon", year=2025), target_bot="UzmovieTV_Bot")
+
+    assert got is vid_msg
+    card_msg.click.assert_awaited_once_with(0, 0)
