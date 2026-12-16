@@ -525,3 +525,7 @@
 ## Non-Numeric Inline Routing & Alias Ordering (`franchise_canon.py`, `ingest_items`)
 - Concept: **Semantic Non-Digit ID (`uzmovi_inline_curated_<id>`) & Specific-First Alias Ordering** — Sayt ID'sini (`6122`) to'g'ridan-to'g'ri raqam sifatida Telegram botga yuborish botdagi boshqa film kodi bilan to'qnashishi mumkin; `tg_inline://` uchun harfsiz `source_id` ishlatilganda bot faqat nom bilan qidiradi. Shuningdek `find_canon_match` da substring tekshiruv sabab `Muzyurak 1` kabi qisqa aliaslar `"Muzyurak 2"` ni yutib yubormasligi shart.
 - Analogy: Omborda mahsulot kodi boshqa bo'lim raqami bilan adashmasligi uchun qog'ozga raqam emas, aniq nomli buyurtma yozib yuborishga va javonda "1-qism" yorlig'ini "2-qism" dan keyin tekshirishga o'xshaydi.
+
+## Zero-Lock Multi-Part Movie Translations (`movie_translations.part_number` + TMDb TV Guard)
+- Concept: **Nullable Part Extension & Donor-TMDb Cross-Check** — Bitta katta kinoning `1-qism / 2-qism` bo'laklarini alohida jadvalsiz mavjud `movie_translations` (`part_number INTEGER NULL`) ustuni orqali saqlash eski serverlar bilan 100% mos keladi; ammo `run_single_movie` tugmalar soni (`2..6`) dan keyin TMDb turini (`tv` vs `movie`) tekshirmasa, qisqa mini-seriallar ham noto'g'ri kino bo'lib ketishi mumkin.
+- Analogy: Kitobning 1-jild va 2-jildini bitta javon kartochkasi ostiga raqamlab qo'yishga o'xshaydi — yangi javon qurmasdan mavjud katalog ichida har ikki qism tartib bilan chiqadi.

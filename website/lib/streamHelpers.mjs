@@ -13,11 +13,29 @@ export function getStreamableTranslations(translations) {
         Number.isInteger(Number(t.storage_channel_message_id)) &&
         Number(t.storage_channel_message_id) > 0
     )
-    .map((t) => ({
-      id: Number(t.id),
-      language: String(t.language || "").trim() || "Asl / Dublyaj",
-      storage_channel_message_id: Number(t.storage_channel_message_id),
-    }));
+    .sort((a, b) => {
+      const pa = a.part_number != null ? Number(a.part_number) : Number.MAX_SAFE_INTEGER;
+      const pb = b.part_number != null ? Number(b.part_number) : Number.MAX_SAFE_INTEGER;
+      return pa !== pb ? pa - pb : Number(a.id) - Number(b.id);
+    })
+    .map((t) => {
+      const baseLang = String(t.language || "").trim() || "Asl / Dublyaj";
+      if (t.part_number != null) {
+        const partNum = Number(t.part_number);
+        const label = baseLang.toLowerCase().includes("qism") ? baseLang : `${partNum}-qism · ${baseLang}`;
+        return {
+          id: Number(t.id),
+          language: label,
+          part_number: partNum,
+          storage_channel_message_id: Number(t.storage_channel_message_id),
+        };
+      }
+      return {
+        id: Number(t.id),
+        language: baseLang,
+        storage_channel_message_id: Number(t.storage_channel_message_id),
+      };
+    });
 }
 
 export function buildStreamSignEndpoint(mediaType, translationId) {

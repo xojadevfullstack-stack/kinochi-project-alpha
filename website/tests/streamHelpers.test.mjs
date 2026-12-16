@@ -59,3 +59,14 @@ test("saveContinueWatching deduplicates by id, caps at 10 items, and preserves n
   assert.equal(saved[0].title, "Item 5 Updated");
   assert.equal(saved.filter((x) => x.id === 5).length, 1);
 });
+
+test("getStreamableTranslations sorts by part_number and labels parts", () => {
+  const out = getStreamableTranslations([
+    { id: 20, language: "O'zbekcha", part_number: 2, storage_channel_message_id: 602 },
+    { id: 10, language: "1-qism (720p)", part_number: 1, storage_channel_message_id: 601 },
+  ]);
+  assert.deepEqual(out, [
+    { id: 10, language: "1-qism (720p)", part_number: 1, storage_channel_message_id: 601 },
+    { id: 20, language: "2-qism · O'zbekcha", part_number: 2, storage_channel_message_id: 602 },
+  ]);
+});

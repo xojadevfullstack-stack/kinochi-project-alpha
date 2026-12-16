@@ -1,6 +1,7 @@
 from aiogram import Router, F
 from aiogram.types import CallbackQuery
 from services.api_client import api_client
+from keyboards.translations import build_movie_parts_nav_keyboard
 from utils.movie_sender import send_video_translation
 
 router = Router()
@@ -67,6 +68,7 @@ async def process_translation_selection(callback: CallbackQuery):
         
         if item_type == 'M':
             caption = f"🍿 <b>{title}</b>\n\n{description}"
+            reply_markup = build_movie_parts_nav_keyboard(item_code, translation, translations)
             
         await send_video_translation(callback.bot, callback.from_user.id, translation, caption, reply_markup=reply_markup, item_id=item_id, item_type=item_type)
     finally:

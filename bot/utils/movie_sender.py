@@ -56,13 +56,14 @@ async def send_movie_to_user(bot: Bot, chat_id: int, movie: dict) -> bool:
         item_id = movie.get("id")
         return await send_video_translation(bot, chat_id, t, caption, item_id=item_id, item_type=item_type)
     else:
-        # Send keyboard to choose studio
+        # Send keyboard to choose studio or movie part
         kb = get_translations_keyboard(item_type, item_code, translations)
-        # Note: if it has a poster, we could send a photo, but here we just send text
+        is_multipart = any(t.get("part_number") is not None for t in translations)
+        prompt_suffix = "Qaysi qismini tomosha qilmoqchisiz?" if is_multipart else "Qaysi sifat yoki tilda tomosha qilishni xohlaysiz?"
         try:
             await bot.send_message(
                 chat_id=chat_id,
-                text=f"🎬 <b>{safe_title}</b>\n\nQaysi sifat yoki tilda tomosha qilishni xohlaysiz?",
+                text=f"🎬 <b>{safe_title}</b>\n\n{prompt_suffix}",
                 reply_markup=kb,
                 parse_mode="HTML"
             )
