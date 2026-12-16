@@ -108,6 +108,48 @@ async def _count_today_forward_published(session_factory: Any = None, db: Any = 
         return int((await session.execute(stmt)).scalar() or 0)
 
 
+def get_catalog_focus_min_priority() -> int:
+    """Minimum ingest priority for catalog worker (default 60 keeps focus on Dune/Winter/MCU)."""
+    raw = os.getenv("CATALOG_FOCUS_MIN_PRIORITY", "60").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 60
+
+
+async def _has_focus_backlog(session: Any, min_priority: int) -> bool:
+    """Return True when queued/in-progress items at or above min_priority remain."""
+    from app.infrastructure.db.models.ingest_item import IngestItemModel
+
+    stmt = select(IngestItemModel.id).where(IngestItemModel.status.in_(("queued", "in_progress")))
+    if min_priority > 0:
+        stmt = stmt.where(IngestItemModel.priority >= min_priority)
+    return (await session.execute(stmt.limit(1))).scalar_one_or_none() is not None
+
+
+async def is_heavy_ai_paused(session_factory: Any = None, db: Any = None) -> bool:
+    """Pause heavy SMM FFmpeg & AI poster work while focus backlog exists (auto-reverts when done)."""
+    raw = os.getenv("CATALOG_PAUSE_HEAVY_WORK", "auto").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    min_prio = get_catalog_focus_min_priority()
+    if not is_render_catalog_enabled() or min_prio <= 0:
+        return False
+    try:
+        if db is not None:
+            return await _has_focus_backlog(db, min_prio)
+        if session_factory is None:
+            from app.infrastructure.db.session import async_session_factory
+            session_factory = async_session_factory
+        async with session_factory() as session:
+            return await _has_focus_backlog(session, min_prio)
+    except Exception as exc:
+        logger.debug("Heavy AI pause check skipped: %s", exc)
+        return False
+
+
 def get_catalog_turbo_mode_setting() -> str:
     """Return normalized turbo mode: 'on', 'off', or 'auto' (default)."""
     raw = os.getenv("CATALOG_TURBO_MODE", "auto").strip().lower()
@@ -140,16 +182,14 @@ async def is_catalog_turbo_active(session_factory: Any = None, db: Any = None) -
                 return False
             if await _count_today_forward_published(db=session) >= daily_limit:
                 return False
-            has_ready = (
-                await session.execute(
-                    select(IngestItemModel.id)
-                    .where(
-                        IngestItemModel.source.in_(ready_sources),
-                        IngestItemModel.status.in_(("queued", "in_progress")),
-                    )
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            min_prio = get_catalog_focus_min_priority()
+            stmt = select(IngestItemModel.id).where(
+                IngestItemModel.source.in_(ready_sources),
+                IngestItemModel.status.in_(("queued", "in_progress")),
+            )
+            if min_prio > 0:
+                stmt = stmt.where(IngestItemModel.priority >= min_prio)
+            has_ready = (await session.execute(stmt.limit(1))).scalar_one_or_none()
             return has_ready is not None
 
         if db is not None:
@@ -345,6 +385,7 @@ async def _claim_forward_item(
     media_order: list[str] | None = None,
     allow_generic_fallback: bool = True,
     allow_anime_source: bool = True,
+    min_priority: int = 0,
 ) -> Any:
     """Claim one queued item ordered by deficit media_types first, skipping sources in flood cooldown."""
     now_mono = time.monotonic()
@@ -357,6 +398,7 @@ async def _claim_forward_item(
     if not ready:
         return None
 
+    extra_kw = {"min_priority": int(min_priority)} if int(min_priority or 0) > 0 else {}
     if media_order:
         non_anime_ready = [s for s in ready if s in NON_ANIME_SOURCES]
         allow_anime = media_order[0] == "anime"
@@ -365,7 +407,7 @@ async def _claim_forward_item(
                 continue
             srcs = ready if mtype == "anime" else non_anime_ready
             for src in srcs:
-                item = await qm.claim_next_async(worker_id=worker_id, source=src, media_type=mtype)
+                item = await qm.claim_next_async(worker_id=worker_id, source=src, media_type=mtype, **extra_kw)
                 if item is not None:
                     return item
 
@@ -375,7 +417,7 @@ async def _claim_forward_item(
         [s for s in ready if s in NON_ANIME_SOURCES] + [s for s in ready if s not in NON_ANIME_SOURCES]
     )
     for src in fallback_srcs:
-        item = await qm.claim_next_async(worker_id=worker_id, source=src)
+        item = await qm.claim_next_async(worker_id=worker_id, source=src, **extra_kw)
         if item is not None:
             return item
     return None
@@ -489,12 +531,15 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
     media_order = compute_media_type_priority(counts)
     total_pub = sum(max(0, int(v or 0)) for v in (counts or {}).values())
     anime_over_cap = total_pub >= 20 and (max(0, int(counts.get("anime", 0) or 0)) / total_pub) > (DEFAULT_CATALOG_TARGET_SHARES["anime"] * 1.5)
+    min_priority = get_catalog_focus_min_priority()
+    claim_kw = {"min_priority": min_priority} if min_priority > 0 else {}
     non_anime_order = [m for m in media_order if m != "anime"]
-    item = await _claim_forward_item(qm, prefer_idx=prefer_idx, media_order=non_anime_order, allow_generic_fallback=False)
+    item = await _claim_forward_item(qm, prefer_idx=prefer_idx, media_order=non_anime_order, allow_generic_fallback=False, **claim_kw)
     if item is None:
-        await _refresh_forward_queues_if_empty(qm)
+        if min_priority <= 0:
+            await _refresh_forward_queues_if_empty(qm)
         item = await _claim_forward_item(
-            qm, prefer_idx=prefer_idx, media_order=media_order, allow_anime_source=(not anime_over_cap)
+            qm, prefer_idx=prefer_idx, media_order=media_order, allow_anime_source=(not anime_over_cap), **claim_kw
         )
     if item is None:
         return {"processed": 0, "skipped": "empty_queue"}
@@ -640,7 +685,8 @@ async def supervised_run_catalog_worker() -> None:
     while True:
         sleep_for = interval
         try:
-            if tick_idx % 3 == 0:
+            inline_sync_on = _env_flag("INLINE_SYNC_ENABLED", get_catalog_focus_min_priority() <= 0)
+            if inline_sync_on and tick_idx % 3 == 0:
                 try:
                     raw_yr = os.getenv("INLINE_SYNC_YEAR", "").strip()
                     sync_yr = int(raw_yr) if raw_yr.isdigit() else None

@@ -1199,9 +1199,9 @@ async def run_smm_worker_tick(
         monthly_cnt += 1
         last_pub = now_utc
 
-    from scraper.catalog_worker import is_catalog_turbo_active
+    from scraper.catalog_worker import is_catalog_turbo_active, is_heavy_ai_paused
 
-    turbo_active = await is_catalog_turbo_active(db=db)
+    turbo_active = await is_catalog_turbo_active(db=db) or await is_heavy_ai_paused(db=db)
     if not turbo_active:
         gen_job = (
             await db.execute(

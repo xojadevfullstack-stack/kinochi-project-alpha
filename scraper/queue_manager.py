@@ -380,6 +380,7 @@ class QueueManager:
         source: Optional[str] = None,
         media_type: Optional[str] = None,
         item_id: Optional[str] = None,
+        min_priority: int = 0,
     ) -> Optional[QueueItem]:
         from app.application.ingest_service import IngestService
 
@@ -398,6 +399,7 @@ class QueueManager:
                     source=source,
                     media_type=media_type,
                     item_key=item_key,
+                    min_priority=min_priority,
                 )
                 return _model_to_queue_item(row) if row else None
         return await _with_db_retry(_run)
@@ -434,10 +436,16 @@ class QueueManager:
                 if not row:
                     return None
 
+                target_status = norm_status
+                if row.status == "published" and norm_status == "in_progress":
+                    target_status = "published"
+                elif row.status == "queued" and norm_status == "published":
+                    await svc.set_status(row.id, "in_progress")
+
                 svc = IngestService(session)
                 updated = await svc.set_status(
                     row.id,
-                    norm_status,
+                    target_status,
                     reason=error_message,
                     topic_chat_id=topic_chat_id,
                     topic_id=topic_id,

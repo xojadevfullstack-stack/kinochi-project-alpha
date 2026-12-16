@@ -92,6 +92,7 @@ class IngestService:
         source: Optional[str] = None,
         media_type: Optional[str] = None,
         item_key: Optional[Tuple[str, str]] = None,
+        min_priority: int = 0,
     ) -> Optional[IngestItemModel]:
         """
         Navbatdan bitta elementni atomik ravishda oladi (FOR UPDATE SKIP LOCKED)
@@ -110,6 +111,8 @@ class IngestService:
                 stmt = stmt.where(IngestItemModel.source == source.lower())
             if media_type and media_type != "all":
                 stmt = stmt.where(IngestItemModel.media_type == media_type.lower())
+            if int(min_priority or 0) > 0:
+                stmt = stmt.where(IngestItemModel.priority >= int(min_priority))
 
         stmt = stmt.order_by(
             IngestItemModel.priority.desc(),

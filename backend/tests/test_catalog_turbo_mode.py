@@ -19,6 +19,7 @@ async def test_smart_turbo_active_when_non_anime_ready_and_auto_reverts(monkeypa
 
     monkeypatch.setenv("RENDER_CATALOG_ENABLED", "true")
     monkeypatch.setenv("CATALOG_TURBO_MODE", "auto")
+    monkeypatch.setenv("CATALOG_FOCUS_MIN_PRIORITY", "0")
     monkeypatch.setenv("RENDER_CATALOG_DAILY_LIMIT", "5")
     catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
 
@@ -167,3 +168,86 @@ async def test_smm_worker_pauses_ffmpeg_generation_and_backfill_during_turbo_but
     mock_pub.assert_awaited_once()
     mock_ann.assert_awaited_once()
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_focus_min_priority_filters_claim_and_pauses_heavy_ai_until_complete(monkeypatch):
+    from app.application.ingest_service import IngestService
+    from app.infrastructure.db.models.ingest_item import IngestItemModel
+    from app.infrastructure.db.session import Base
+    from scraper import catalog_worker
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[IngestItemModel.__table__]))
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    monkeypatch.setenv("RENDER_CATALOG_ENABLED", "true")
+    monkeypatch.setenv("CATALOG_FOCUS_MIN_PRIORITY", "60")
+    monkeypatch.delenv("CATALOG_PAUSE_HEAVY_WORK", raising=False)
+
+    async with session_factory() as db:
+        low_item = IngestItemModel(source="uzmovi", source_id="uz_low", media_type="movie", title="Noise", status="queued", priority=20)
+        focus_cooled = IngestItemModel(
+            source="asilmedia",
+            source_id="as_dyuna",
+            media_type="movie",
+            title="Dyuna 1",
+            status="queued",
+            priority=97,
+            reason="Bot flood limiti (1200 daqiqa kutilishi talab etiladi)",
+            updated_at=datetime.now(timezone.utc),
+        )
+        db.add_all([low_item, focus_cooled])
+        await db.flush()
+
+        # Low-priority uzmovi ignored when min_priority=60
+        claimed_none = await IngestService(db).claim_next(worker_id="w1", source="uzmovi", min_priority=60)
+        assert claimed_none is None
+
+        # Even though asilmedia is cooled, heavy SMM/Poster stays paused while priority>=60 remains
+        assert await catalog_worker.is_heavy_ai_paused(db=db) is True
+
+        # Add high-priority item -> claimed
+        focus_ready = IngestItemModel(source="uzmovi", source_id="uz_mcu", media_type="movie", title="MCU", status="queued", priority=70)
+        db.add(focus_ready)
+        await db.flush()
+        claimed_ok = await IngestService(db).claim_next(worker_id="w1", source="uzmovi", min_priority=60)
+        assert claimed_ok is not None and claimed_ok.source_id == "uz_mcu"
+
+        # Mark all >=60 items done -> heavy AI auto-resumes!
+        focus_cooled.status = "published"
+        focus_ready.status = "published"
+        await db.flush()
+        assert await catalog_worker.is_heavy_ai_paused(db=db) is False
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_run_catalog_worker_tick_skips_site_refresh_when_focus_only(monkeypatch):
+    from scraper import catalog_worker
+
+    monkeypatch.setenv("RENDER_CATALOG_ENABLED", "true")
+    monkeypatch.setenv("CATALOG_FOCUS_MIN_PRIORITY", "60")
+    monkeypatch.setenv("CATALOG_TELEGRAM_STRING_SESSION", "cat_sess")
+    monkeypatch.setenv("SMM_TELEGRAM_STRING_SESSION", "smm_sess")
+    monkeypatch.setenv("TELEGRAM_API_ID", "12345")
+    monkeypatch.setenv("TELEGRAM_API_HASH", "hash_xyz")
+
+    fake_qm = MagicMock()
+    fake_qm.recover_stale_in_progress_async = AsyncMock(return_value=0)
+    fake_qm.claim_next_async = AsyncMock(return_value=None)
+
+    with (
+        patch.object(catalog_worker, "_count_today_forward_published", new=AsyncMock(return_value=0)),
+        patch.object(catalog_worker, "_hydrate_source_cooldowns_from_db", new=AsyncMock()),
+        patch.object(catalog_worker, "_count_published_by_media_type", new=AsyncMock(return_value={})),
+        patch.object(catalog_worker, "_refresh_forward_queues_if_empty", new=AsyncMock()) as mock_refresh,
+        patch.object(catalog_worker, "QueueManager", return_value=fake_qm),
+    ):
+        res = await catalog_worker.run_catalog_worker_tick(session_factory=MagicMock())
+
+    assert res["skipped"] == "empty_queue"
+    mock_refresh.assert_not_awaited()
+    assert fake_qm.claim_next_async.await_args.kwargs.get("min_priority") == 60
