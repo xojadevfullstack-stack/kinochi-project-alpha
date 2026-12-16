@@ -1,5 +1,11 @@
 # Failure Log (docs/failures.md)
 
+## Failure 014: Unintended ORM Column Drift on `EpisodeTranslationModel.part_number` (2026-12-16)
+- **Mistake:** During `5c414d8` (Slice 1 of Variant C multi-part movies), `edit_file` replaced a repeated `language: Mapped[str]` target string across both `MovieTranslationModel` and `EpisodeTranslationModel` in `backend/app/infrastructure/db/models/translation.py`, adding `part_number` to `EpisodeTranslationModel` while Alembic migration `m3b4c5d6e7f8` only added `part_number` to `movie_translations`.
+- **Impact:** Unit tests ran against SQLite metadata (`create_all`), hiding the drift. On live Postgres (`Render B`), all 15 processed `uzmovi` movies (including MCU `#479831 Shang-Chi` and `#479832 Abadiylar`) downloaded media and spent Vision/TMDb quota, then crashed on DB commit with `asyncpg.ProgrammingError: column episode_translations.part_number does not exist`.
+- **Fix:** Added a column-schema regression assertion in `backend/tests/test_movie_multipart_translations.py` (RED -> GREEN), removed `part_number` from `EpisodeTranslationModel`, and re-queued the 15 `db_transaction_failed:%part_number%` items in `ingest_items`.
+- **Rule:** Never use short duplicate `Target` blocks in `edit_file` without surrounding class/context lines; always add an explicit schema check ensuring migrated columns do not leak onto sibling ORM models.
+
 ## Failure 013: Muddy Ambient Backdrop Gradients and Conflicting Dark Stage Enforcement in Light Mode (2026-11-18)
 - **Mistake:** Attempting to preserve a blurred backdrop image with dark gradients (`bg-gradient-to-t from-[#08090C] ...`) and forcing `.cinema-stage` to `#09090B` with white glowing text inside Light Mode, resulting in an ugly grey/black smudge behind movie titles, unreadable white-on-white text, and dark rectangular patches across light mode mockups.
 - **Impact:** Light Mode on mobile and desktop detail pages (`mockup_media_detail.html`, `mockup_series_detail.html`) looked dirty, broken, and unreadable, frustrating the user repeatedly.

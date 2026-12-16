@@ -8,11 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.api.v1.movies import LinkVideoRequest, MovieTranslationResponse
 from app.core.admission_gate import final_check
 from app.domain.movies.entities import Movie, MovieTranslation
+from app.infrastructure.db.models.translation import EpisodeTranslationModel, MovieTranslationModel
 from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
 from app.infrastructure.db.session import Base
 
 
 def test_movie_translation_schemas_and_admission_gate_support_part_number():
+    assert "part_number" in MovieTranslationModel.__table__.columns
+    assert "part_number" not in EpisodeTranslationModel.__table__.columns
     tr_domain = MovieTranslation(movie_id=1, language="1-qism (720p)", part_number=1)
     assert tr_domain.part_number == 1
 

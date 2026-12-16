@@ -28,7 +28,6 @@ class EpisodeTranslationModel(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"), index=True, nullable=False)
     language: Mapped[str] = mapped_column(String(255), nullable=False)
-    part_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     
     telegram_file_id: Mapped[str | None] = mapped_column(String(255))
     storage_channel_message_id: Mapped[int | None] = mapped_column(Integer)

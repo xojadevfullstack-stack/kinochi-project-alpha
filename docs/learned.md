@@ -1,3 +1,7 @@
+## SQLite `create_all` vs Live Postgres Alembic Schema Drift
+- Testlarda SQLAlchemy `Base.metadata.create_all` barcha ORM ustunlarini avtomatik yaratib yuborgani uchun Alembic migratsiyasida yo'q ortiqcha ustun (`EpisodeTranslationModel.part_number`) faqat jonli Postgres da `ProgrammingError` berib yiqiladi.
+- Analogy: Uyning chizmasiga bitta qo'shimcha eshik chizib qo'yib, qog'oz maketda sinash kabi — haqiqiy qurilgan devorga borgandagina u yerda eshik teshigi yo'qligi ma'lum bo'ladi.
+
 ## Layered Toggleable Minimalism (Non-Destructive CSS Class Override)
 - Dizayndagi vizual shovqinni kamaytirishda HTML elementlarini o'chirib tashlash o'rniga `body.<variant>` klassi orqali ustma-ust CSS qatlamini (`#apple-pure-minimal`) ulash orqaga qaytishni (rollback) va A/B taqqoslashni 1 klikda xavfsiz bajarish imkonini beradi.
 - Analogy: Xonadagi ortiqcha buyumlarni sindirib tashlamasdan alohida parda ortiga yashirish kabi — yoqmasa bir soniyada pardani ochib avvalgi holatga qaytarish mumkin.
