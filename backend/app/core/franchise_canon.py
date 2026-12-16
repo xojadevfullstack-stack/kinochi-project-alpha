@@ -3,6 +3,7 @@ Canon Master Blueprint for Cinematic Universes & Franchises.
 Enforces 100% accurate chronological story timelines vs release order.
 Used by automatic pipeline enrichment and manual admin tooling.
 """
+import re
 from typing import TypedDict
 
 
@@ -316,6 +317,45 @@ CANON_FRANCHISES: dict[str, FranchiseBlueprint] = {
                 "release_order": 34,
                 "timeline_event_desc": "2024: TVA vaqt xizmati, Bo'shliq (Void) va MCU olamiga kirish",
                 "year": 2024,
+            },
+            {
+                "tmdb_id": 822119,
+                "title_en": "Captain America: Brave New World",
+                "title_uz": "Kapitan Amerika: Jasur yangi dunyo",
+                "chronological_order": 32,
+                "release_order": 35,
+                "timeline_event_desc": "2025: Sem Uilson Kapitan Amerika sifatida Qizil Xalk tahdidiga qarshi",
+                "year": 2025,
+                "aliases": ["Kapitan amerika 4"],
+            },
+            {
+                "tmdb_id": 986056,
+                "title_en": "Thunderbolts*",
+                "title_uz": "Momaqaldiroqlar*",
+                "chronological_order": 33,
+                "release_order": 36,
+                "timeline_event_desc": "2025: Antiqahramonlar jamoasi va Sentri inqirozi (Yangi Qasoskorlar)",
+                "year": 2025,
+                "aliases": ["Momaqaldiroqlar", "Thunderbolts"],
+            },
+            {
+                "tmdb_id": 617126,
+                "title_en": "The Fantastic Four: First Steps",
+                "title_uz": "Fantastik to'rtlik: Ilk qadamlar",
+                "chronological_order": 34,
+                "release_order": 37,
+                "timeline_event_desc": "2025: Galaktus va Multikoinot ostonasi (Yerdan tashqari tahdid)",
+                "year": 2025,
+                "aliases": ["Fantastik to'rtlik ilk qadamlar"],
+            },
+            {
+                "tmdb_id": 969681,
+                "title_en": "Spider-Man: Brand New Day",
+                "title_uz": "O'rgimchak odam: Mutlaqo yangi kun",
+                "chronological_order": 35,
+                "release_order": 38,
+                "timeline_event_desc": "2026: Doomsday arafasida Piter Parkerning yangi bobi",
+                "year": 2026,
             },
         ],
     },
@@ -806,10 +846,66 @@ CANON_FRANCHISES: dict[str, FranchiseBlueprint] = {
             },
         ],
     },
+    "dune": {
+        "slug": "dune",
+        "name": "Dyuna (Dune)",
+        "description": "Arrakis cho'l sayyorasi, Pol Atreydes taqdiri va Koinot saltanati uchun kurash xronologiyasi.",
+        "poster_url": "https://image.tmdb.org/t/p/w780/v1tRXZ4JtD2Iv6fjkPvT4GiwslV.jpg",
+        "banner_url": "https://image.tmdb.org/t/p/original/zRKQW58MBEY078AxkHxEJzUskCl.jpg",
+        "is_franchise": True,
+        "sort_order": 7,
+        "items": [
+            {
+                "tmdb_id": 438631,
+                "title_en": "Dune",
+                "title_uz": "Dyuna 1",
+                "chronological_order": 1,
+                "release_order": 1,
+                "timeline_event_desc": "1-qism: Atreydeslar uyi Arrakis sayyorasiga kelishi",
+                "year": 2021,
+                "aliases": ["Dune 1", "Dyuna 2021"],
+            },
+            {
+                "tmdb_id": 693134,
+                "title_en": "Dune: Part Two",
+                "title_uz": "Dyuna 2",
+                "chronological_order": 2,
+                "release_order": 2,
+                "timeline_event_desc": "2-qism: Pol Atreydesning Fremenlar bilan Harkonnenlarga qarshi yurishi",
+                "year": 2024,
+                "aliases": ["Dune 2", "Dune: Part Two"],
+            },
+        ],
+    },
+    "winter-vibe": {
+        "slug": "winter-vibe",
+        "name": "Qishki kayfiyat va Yangi yil",
+        "description": "Uyda yolg'iz, Muzyurak, Grinch, Klaus va qishki bayram muhitiga mos eng sara klassik hamda yangi filmlar.",
+        "poster_url": "https://image.tmdb.org/t/p/w780/onTSipZ8R3bliBdKfPtsDuHTdlL.jpg",
+        "banner_url": "https://image.tmdb.org/t/p/original/ih2xVgeMS8R5WUetYE8Mr9hVTlB.jpg",
+        "is_franchise": False,
+        "sort_order": 8,
+        "items": [
+            {"tmdb_id": 771, "title_en": "Home Alone", "title_uz": "Uyda yolg'iz", "chronological_order": 1, "release_order": 1, "year": 1990, "aliases": ["Uyda yolg'iz 1"]},
+            {"tmdb_id": 772, "title_en": "Home Alone 2: Lost in New York", "title_uz": "Uyda yolg'iz 2: Nyu-Yorkda adashgan", "chronological_order": 2, "release_order": 2, "year": 1992, "aliases": ["Uyda yolg'iz 2"]},
+            {"tmdb_id": 9714, "title_en": "Home Alone 3", "title_uz": "Uyda yolg'iz 3", "chronological_order": 3, "release_order": 3, "year": 1997, "aliases": ["Uyda yolg'iz 3"]},
+            {"tmdb_id": 8871, "title_en": "How the Grinch Stole Christmas", "title_uz": "Grinch", "chronological_order": 4, "release_order": 4, "year": 2000, "aliases": ["Grinch (2000)"]},
+            {"tmdb_id": 360920, "title_en": "The Grinch", "title_uz": "Grinch (multfilm)", "chronological_order": 5, "release_order": 5, "year": 2018, "aliases": ["Grinch 2018"]},
+            {"tmdb_id": 109445, "title_en": "Frozen", "title_uz": "Muzyurak", "chronological_order": 6, "release_order": 6, "year": 2013, "aliases": ["Muzyurak 1"]},
+            {"tmdb_id": 330457, "title_en": "Frozen II", "title_uz": "Muzyurak 2", "chronological_order": 7, "release_order": 7, "year": 2019, "aliases": ["Muzyurak 2"]},
+            {"tmdb_id": 508965, "title_en": "Klaus", "title_uz": "Klaus: Qorbobo", "chronological_order": 8, "release_order": 8, "year": 2019, "aliases": ["Klaus Qorbobo", "Klaus"]},
+            {"tmdb_id": 5255, "title_en": "The Polar Express", "title_uz": "Shimoliy Ekspress", "chronological_order": 9, "release_order": 9, "year": 2004, "aliases": ["Shimoliy Ekspress", "Qutb ekspressi"]},
+            {"tmdb_id": 10719, "title_en": "Elf", "title_uz": "Elf", "chronological_order": 10, "release_order": 10, "year": 2003, "aliases": ["Men Elf"]},
+            {"tmdb_id": 845781, "title_en": "Red One", "title_uz": "Qizil topshiriq", "chronological_order": 11, "release_order": 11, "year": 2024, "aliases": ["Qizil topshiriq", "Missiya: Qizil"]},
+            {"tmdb_id": 425, "title_en": "Ice Age", "title_uz": "Muzlik davri", "chronological_order": 12, "release_order": 12, "year": 2002, "aliases": ["Muzlik davri 1"]},
+            {"tmdb_id": 11395, "title_en": "The Santa Clause", "title_uz": "Qorbobo", "chronological_order": 13, "release_order": 13, "year": 1994, "aliases": ["Qorbobo 1"]},
+            {"tmdb_id": 116149, "title_en": "Paddington", "title_uz": "Paddington 1", "chronological_order": 14, "release_order": 14, "year": 2014, "aliases": ["Paddington 1"]},
+            {"tmdb_id": 346648, "title_en": "Paddington 2", "title_uz": "Paddington 2", "chronological_order": 15, "release_order": 15, "year": 2017, "aliases": ["Paddington 2"]},
+            {"tmdb_id": 516729, "title_en": "Paddington in Peru", "title_uz": "Paddington Peruda", "chronological_order": 16, "release_order": 16, "year": 2024, "aliases": ["Paddington 3"]},
+        ],
+    },
 }
 
-
-import re
 
 def find_canon_match(tmdb_id: int | None, title: str | None) -> tuple[str, CanonItemBlueprint] | None:
     """
