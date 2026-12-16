@@ -162,3 +162,44 @@ async def test_upload_video_to_chat_attempts_server_side_copy_for_3500mb_doc():
     res = await pipeline._upload_video_to_chat(big_msg, -100123, reply_to=None, caption="Dyuna")
     assert res is sent_doc
     mock_client.send_file.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_fetch_single_part_clicks_keyingi_on_prev_part_video_when_present():
+    from scraper.multipart_movie import _fetch_single_part
+
+    card = SimpleNamespace(id=321380, text="Dyuna", buttons=[[_btn("1-qism"), _btn("2-qism")]])
+    vid1 = SimpleNamespace(
+        id=321382,
+        text="Dyuna 1-qism / 2",
+        buttons=[[_btn("➡️ Keyingi")], [_btn("📋 Barcha qismlar")]],
+        file=SimpleNamespace(name="d1.mp4", size=900 * 1024 * 1024),
+    )
+    vid2 = SimpleNamespace(
+        id=321383,
+        text="Dyuna 2-qism / 2",
+        file=SimpleNamespace(name="d2_720p.mp4", size=950 * 1024 * 1024),
+    )
+
+    pipeline = MagicMock()
+    pipeline.client.get_messages = AsyncMock(return_value=card)
+    pipeline.safe_click = AsyncMock(return_value=(True, 0))
+
+    async def _iter_top(*args, **kwargs):
+        yield vid1
+
+    pipeline.client.iter_messages = _iter_top
+
+    with patch("scraper.multipart_movie.asyncio.sleep", new=AsyncMock()):
+        msg, q = await _fetch_single_part(
+            pipeline,
+            "UzmovieTV_Bot",
+            card,
+            2,
+            (0, 1, "2-qism"),
+            poll_fn=AsyncMock(return_value=[vid2]),
+            is_video_fn=lambda m: getattr(m, "file", None) is not None,
+            prev_part_msg=vid1,
+        )
+    assert msg is vid2 and q == "720p"
+    pipeline.safe_click.assert_awaited_once_with(vid1, 0, 0)

@@ -88,12 +88,29 @@ async def _fetch_single_part(
     poll_fn: Callable[..., Any],
     is_video_fn: Callable[[Any], bool],
     max_file_size_mb: float = 1980.0,
+    prev_part_msg: Any = None,
 ) -> tuple[Any | None, str | None]:
-    refreshed = await pipeline.client.get_messages(target_bot, ids=card_msg.id) if getattr(card_msg, "id", None) else card_msg
-    cur_card = refreshed if (refreshed and getattr(refreshed, "buttons", None)) else card_msg
-    pos = extract_movie_part_buttons(cur_card).get(part_num) or fallback_pos
-    after_id = await _get_top_msg_id(pipeline.client, target_bot, getattr(cur_card, "id", 0) or 0)
-    _, flood = await pipeline.safe_click(cur_card, pos[0], pos[1])
+    click_target = None
+    pos = None
+    if prev_part_msg is not None and getattr(prev_part_msg, "buttons", None):
+        pos = next(
+            (
+                (r_i, c_i, getattr(b, "text", "Keyingi") or "Keyingi")
+                for r_i, row in enumerate(prev_part_msg.buttons or [])
+                for c_i, b in enumerate(row)
+                if "keyingi" in (getattr(b, "text", "") or "").lower()
+            ),
+            None,
+        )
+        if pos is not None:
+            click_target = prev_part_msg
+    if click_target is None:
+        refreshed = await pipeline.client.get_messages(target_bot, ids=card_msg.id) if getattr(card_msg, "id", None) else card_msg
+        cur_card = refreshed if (refreshed and getattr(refreshed, "buttons", None)) else card_msg
+        pos = extract_movie_part_buttons(cur_card).get(part_num) or fallback_pos
+        click_target = cur_card
+    after_id = await _get_top_msg_id(pipeline.client, target_bot, getattr(click_target, "id", 0) or 0)
+    _, flood = await pipeline.safe_click(click_target, pos[0], pos[1])
     if flood > 0:
         pipeline._last_multipart_diag = f"flood={flood}"
         return None, None
@@ -116,8 +133,8 @@ async def _fetch_single_part(
     # Check quality selection buttons either on new message or in-place edited card
     cand_q = next((m for m in replies if _is_actionable_btn_msg(m)), None)
     edited = None
-    if cand_q is None and getattr(cur_card, "id", None):
-        edited = await pipeline.client.get_messages(target_bot, ids=cur_card.id)
+    if cand_q is None and getattr(click_target, "id", None):
+        edited = await pipeline.client.get_messages(target_bot, ids=click_target.id)
         if edited and is_video_fn(edited) and _is_within_limit(edited, 3980.0):
             return edited, _extract_quality_label(edited)
         if edited and getattr(edited, "buttons", None) and any(q in (getattr(b, "text", "") or "").lower() for r in edited.buttons for b in r for q in ("720", "1080", "480", "360")):
@@ -147,7 +164,7 @@ async def _fetch_single_part(
                 q_upd = await pipeline.client.get_messages(target_bot, ids=cand_q.id)
                 if is_video_fn(q_upd) and _is_within_limit(q_upd, max_file_size_mb):
                     return q_upd, f"{q}p"
-    pipeline._last_multipart_diag = f"card={getattr(cur_card,'id',None)},after={after_id},pos={pos},replies=[{_summarize_msgs(replies)}],ed={_summarize_msgs([edited] if edited else [])}"[:180]
+    pipeline._last_multipart_diag = f"card={getattr(click_target,'id',None)},after={after_id},pos={pos},replies=[{_summarize_msgs(replies)}],ed={_summarize_msgs([edited] if edited else [])}"[:180]
     return None, None
 
 
@@ -188,7 +205,16 @@ async def run_multipart_movie_if_applicable(
     collected: list[tuple[int, Any, str | None]] = [(first_num, first_msg, first_q)]
     for p_num, p_pos in ordered[1:]:
         await asyncio.sleep(2.5)
-        p_msg, p_q = await _fetch_single_part(pipeline, target_bot, card_msg, p_num, p_pos, poll_fn, is_video_fn)
+        p_msg, p_q = await _fetch_single_part(
+            pipeline,
+            target_bot,
+            card_msg,
+            p_num,
+            p_pos,
+            poll_fn,
+            is_video_fn,
+            prev_part_msg=collected[-1][1],
+        )
         if not p_msg:
             logger.warning(f"⚠️ '{item.title}' {p_num}-qism olinmadi, multipart to'xtatildi.")
             diag = getattr(pipeline, "_last_multipart_diag", "")
