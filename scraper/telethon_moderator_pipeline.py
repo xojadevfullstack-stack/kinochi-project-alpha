@@ -39,6 +39,11 @@ from telethon.tl.functions.messages import CreateForumTopicRequest, DeleteTopicH
 from telethon.tl.types import Message
 from telethon.errors import FloodWaitError
 from scraper.fast_telethon import fast_download, fast_upload
+from scraper.multipart_movie import (
+    extract_movie_part_buttons,
+    format_part_language,
+    run_multipart_movie_if_applicable,
+)
 
 from scraper.config import (
     TELEGRAM_API_ID,
@@ -2731,6 +2736,20 @@ class TelethonModeratorPipeline:
 
             # M6: Agar item movie sifatida kelgan bo'lsa, ammo donor bot serial tugmalarini qaytargan bo'lsa
             if self._last_card_msg and self._last_card_msg.buttons:
+                part_btns = extract_movie_part_buttons(self._last_card_msg)
+                if part_btns and getattr(item, "media_type", "movie") in ("movie", "multfilm"):
+                    mp_res = await run_multipart_movie_if_applicable(
+                        self,
+                        item=item,
+                        target_bot=target_bot,
+                        card_msg=self._last_card_msg,
+                        part_btns=part_btns,
+                        poll_fn=poll_new_messages,
+                        is_video_fn=_is_forwardable_video_msg,
+                        enrich_fn=enrich_movie_smart,
+                    )
+                    if mp_res is not None:
+                        return mp_res
                 has_eps = any(
                     b for row in self._last_card_msg.buttons for b in row
                     if b.text.strip().isdigit() or "qism" in b.text.lower() or "fasl" in b.text.lower() or "mavsum" in b.text.lower()
@@ -5144,7 +5163,10 @@ class TelethonModeratorPipeline:
         item: QueueItem,
         video_msg: Message,
         target_bot: str,
-        card_msg: Optional[Message] = None
+        card_msg: Optional[Message] = None,
+        extra_parts: Optional[List[Tuple[int, Any, Optional[str]]]] = None,
+        primary_part_number: Optional[int] = None,
+        primary_quality: Optional[str] = None,
     ) -> bool:
         card_text = card_msg.text if (card_msg and card_msg.text) else ""
         full_context_caption = card_text or video_msg.text or ""
@@ -5339,14 +5361,15 @@ class TelethonModeratorPipeline:
         if not bot_file_id and getattr(storage_msg, "id", None):
             bot_file_id = getattr(storage_msg, "file_id", None) or f"tg_file_{storage_msg.id}"
 
-        movie_lang = getattr(item, "voiceover", None) or getattr(item, "language", None) or "O'zbekcha"
-        if str(movie_lang).strip().lower() in ("asosiy", "", "none"):
-            movie_lang = "O'zbekcha"
-        q_tag = getattr(self, "_last_chosen_quality", None) or (getattr(item, "payload", {}) or {}).get("quality_tag")
-        if q_tag and q_tag.lower() not in movie_lang.lower():
-            movie_lang = f"{movie_lang} ({q_tag})"
+        base_movie_lang = getattr(item, "voiceover", None) or getattr(item, "language", None) or "O'zbekcha"
+        if str(base_movie_lang).strip().lower() in ("asosiy", "", "none"):
+            base_movie_lang = "O'zbekcha"
+        q_tag = getattr(self, "_last_chosen_quality", None) or (getattr(item, "payload", {}) or {}).get("quality_tag") or primary_quality
+        movie_lang = format_part_language(primary_part_number, str(base_movie_lang), q_tag)
 
         actual_duration = extract_message_duration(storage_msg) or extract_message_duration(video_msg)
+        if extra_parts:
+            actual_duration = (actual_duration or 0) + sum((extract_message_duration(pm) or 0) for _, pm, _ in extra_parts)
         actual_size = (
             getattr(getattr(storage_msg, "file", None), "size", None)
             or getattr(getattr(storage_msg, "video", None), "size", None)
@@ -5356,6 +5379,7 @@ class TelethonModeratorPipeline:
             "telegram_file_id": bot_file_id,
             "storage_channel_message_id": getattr(storage_msg, "id", None),
             "language": movie_lang,
+            "part_number": primary_part_number,
             "duration": actual_duration,
             "file_size": actual_size,
         }
@@ -5484,7 +5508,7 @@ class TelethonModeratorPipeline:
         except Exception as e:
             logger.warning(f"Kirish postini yuborishda xatolik: {e}")
 
-        clean_caption = f"🍿 <b>{title}</b>{year_str}"
+        clean_caption = f"🍿 <b>{title}</b>{year_str}" + (f"\n📌 <b>{primary_part_number}-qism</b>" if primary_part_number else "")
         topic_video_msg = await self._upload_video_to_chat(
             video_msg=storage_msg,
             target_chat=target_chat,
@@ -5496,6 +5520,32 @@ class TelethonModeratorPipeline:
             await self._delete_topic_safe(target_chat, thread_id)
             QueueManager().update_status(item.id, "failed", error_message=f"topic_video_upload_failed (topic_id={thread_id})")
             return False
+
+        uploaded_extra: List[Tuple[int, str, str, Any]] = []
+        for p_num, p_vmsg, p_q in (extra_parts or []):
+            p_cap = f"🍿 <b>{html.escape(title)}</b>\n📌 <b>{p_num}-qism</b>"
+            p_smsg = await self._upload_video_to_chat(video_msg=p_vmsg, target_chat=storage_chat, reply_to=None, caption=p_cap)
+            if not p_smsg:
+                await self._delete_topic_safe(target_chat, thread_id)
+                QueueManager().update_status(item.id, "failed", error_message=f"storage_upload_failed_part_{p_num}")
+                return False
+            p_fid = None
+            try:
+                from telethon.utils import pack_bot_file_id
+                if getattr(p_smsg, "media", None):
+                    p_fid = pack_bot_file_id(p_smsg.media)
+            except Exception:
+                p_fid = None
+            p_fid = p_fid or getattr(p_smsg, "file_id", None) or f"tg_file_{p_smsg.id}"
+            p_topic = await self._upload_video_to_chat(
+                video_msg=p_smsg, target_chat=target_chat, reply_to=thread_id,
+                caption=f"🍿 <b>{title}</b>{year_str}\n📌 <b>{p_num}-qism</b>",
+            )
+            if not p_topic:
+                await self._delete_topic_safe(target_chat, thread_id)
+                QueueManager().update_status(item.id, "failed", error_message=f"topic_upload_failed_part_{p_num}")
+                return False
+            uploaded_extra.append((p_num, format_part_language(p_num, str(base_movie_lang), p_q), p_fid, p_smsg))
 
         # ── 5. M1: Atomik DB tranzaksiya (Movie + MovieTranslation + publish_status='published') ──
         logger.info(f"ℹ️ 5-QADAM: Atomik tranzaksiyada kino va tarjima bazaga yozilmoqda: '{title}'...")
@@ -5551,12 +5601,14 @@ class TelethonModeratorPipeline:
                 )
                 movie_id = created_movie.id
                 movie_code = created_movie.code
-                await service.link_movie_video_from_message(
-                    movie_id=movie_id,
-                    message_id=storage_msg.id,
-                    language=movie_lang,
-                    telegram_file_id=bot_file_id
-                )
+                link_kw: Dict[str, Any] = {"language": movie_lang, "telegram_file_id": bot_file_id}
+                if primary_part_number is not None:
+                    link_kw["part_number"] = primary_part_number
+                await service.link_movie_video_from_message(movie_id=movie_id, message_id=storage_msg.id, **link_kw)
+                for p_num, p_lang, p_fid, p_smsg in uploaded_extra:
+                    await service.link_movie_video_from_message(
+                        movie_id=movie_id, message_id=p_smsg.id, language=p_lang, telegram_file_id=p_fid, part_number=p_num,
+                    )
                 m_obj = await session.get(MovieModel, movie_id)
                 if m_obj:
                     await promote_to_published(

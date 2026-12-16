@@ -1,0 +1,158 @@
+"""Helpers for handling movies split into multiple parts (1-qism, 2-qism, ...) in donor bots."""
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import re
+from typing import Any, Callable, Optional
+
+logger = logging.getLogger(__name__)
+
+
+def extract_movie_part_buttons(card_msg: Any) -> dict[int, tuple[int, int, str]]:
+    """Return {part_num: (row, col, label)} for non-seasonal 2..6 part movie cards, else {}."""
+    btns = getattr(card_msg, "buttons", None)
+    if not isinstance(btns, (list, tuple)):
+        return {}
+    parts: dict[int, tuple[int, int, str]] = {}
+    for r_i, row in enumerate(btns):
+        if not isinstance(row, (list, tuple)):
+            continue
+        for c_i, b in enumerate(row):
+            txt = (getattr(b, "text", None) or "").strip()
+            low = txt.lower()
+            if any(w in low for w in ("fasl", "mavsum", "keyingi", "oldingi")) or txt in ("▶️", "➡️", "»", "◀️", "⬅️", "«"):
+                return {}
+            if txt.isdigit():
+                parts[int(txt)] = (r_i, c_i, txt)
+            else:
+                m = re.search(r"^\s*(\d+)\s*[-_]?\s*qism\b", low)
+                if m:
+                    parts[int(m.group(1))] = (r_i, c_i, txt)
+    if not (2 <= len(parts) <= 6) or 1 not in parts:
+        return {}
+    return {k: parts[k] for k in sorted(parts)}
+
+
+def _extract_quality_label(msg: Any) -> str | None:
+    txt = f"{getattr(getattr(msg, 'file', None), 'name', '') or ''} {getattr(msg, 'text', '') or ''}".lower()
+    for q in ("2160p", "1080p", "720p", "480p", "360p"):
+        if q in txt or q[:-1] in txt:
+            return q
+    return None
+
+
+def _is_within_limit(msg: Any, max_mb: float) -> bool:
+    f_obj = getattr(msg, "file", None) or getattr(msg, "video", None)
+    sz = getattr(f_obj, "size", 0) or 0
+    return sz <= 0 or (sz / (1024 * 1024)) <= max_mb
+
+
+async def _fetch_single_part(
+    pipeline: Any,
+    target_bot: str,
+    card_msg: Any,
+    part_num: int,
+    fallback_pos: tuple[int, int, str],
+    poll_fn: Callable[..., Any],
+    is_video_fn: Callable[[Any], bool],
+    max_file_size_mb: float = 1980.0,
+) -> tuple[Any | None, str | None]:
+    refreshed = await pipeline.client.get_messages(target_bot, ids=card_msg.id) if getattr(card_msg, "id", None) else card_msg
+    cur_card = refreshed if (refreshed and getattr(refreshed, "buttons", None)) else card_msg
+    pos = extract_movie_part_buttons(cur_card).get(part_num) or fallback_pos
+    _, flood = await pipeline.safe_click(cur_card, pos[0], pos[1])
+    if flood > 0:
+        return None, None
+    await asyncio.sleep(2.0)
+
+    def _ready(msgs: list[Any]) -> bool:
+        return any(is_video_fn(m) or getattr(m, "buttons", None) for m in msgs)
+
+    replies = await poll_fn(pipeline.client, target_bot, getattr(cur_card, "id", 0) or 0, timeout=12.0, condition=_ready)
+    for m in replies:
+        if is_video_fn(m) and _is_within_limit(m, max_file_size_mb):
+            return m, _extract_quality_label(m)
+
+    # Check quality selection buttons either on new message or in-place edited card
+    cand_q = next((m for m in replies if getattr(m, "buttons", None)), None)
+    if cand_q is None and getattr(cur_card, "id", None):
+        edited = await pipeline.client.get_messages(target_bot, ids=cur_card.id)
+        if edited and getattr(edited, "buttons", None):
+            cand_q = edited
+    if cand_q:
+        for q in ("720", "1080", "480", "360"):
+            btn_rc = next(
+                ((r_i, c_i, b.text) for r_i, row in enumerate(cand_q.buttons or []) for c_i, b in enumerate(row) if q in (getattr(b, "text", "") or "").lower()),
+                None,
+            )
+            if not btn_rc:
+                continue
+            await cand_q.click(btn_rc[0], btn_rc[1])
+            await asyncio.sleep(2.0)
+            q_replies = await poll_fn(pipeline.client, target_bot, getattr(cand_q, "id", 0) or 0, timeout=12.0, condition=lambda ms: any(is_video_fn(x) for x in ms))
+            for qm in q_replies:
+                if is_video_fn(qm) and _is_within_limit(qm, max_file_size_mb):
+                    return qm, f"{q}p"
+    return None, None
+
+
+async def run_multipart_movie_if_applicable(
+    pipeline: Any,
+    *,
+    item: Any,
+    target_bot: str,
+    card_msg: Any,
+    part_btns: dict[int, tuple[int, int, str]],
+    poll_fn: Callable[..., Any],
+    is_video_fn: Callable[[Any], bool],
+    enrich_fn: Callable[..., Any],
+) -> Optional[bool]:
+    """Fetch 2..6 movie parts unless TMDb classifies content as TV; return None to fall back to series."""
+    ordered = sorted(part_btns.items())
+    first_num, first_pos = ordered[0]
+    first_msg, first_q = await _fetch_single_part(pipeline, target_bot, card_msg, first_num, first_pos, poll_fn, is_video_fn)
+    if not first_msg:
+        return None
+    meta = await enrich_fn(
+        raw_title=item.title,
+        year=getattr(item, "year", None),
+        original_title=getattr(item, "original_title", None),
+        media_type=getattr(item, "media_type", "movie"),
+        tmdb_id=getattr(item, "tmdb_id", None),
+    )
+    if meta.get("tmdb_content_type") == "tv":
+        logger.info(f"🔄 '{item.title}' TMDb bo'yicha TV serial ekan -> run_single_series ga qaytarildi.")
+        return None
+
+    collected: list[tuple[int, Any, str | None]] = [(first_num, first_msg, first_q)]
+    for p_num, p_pos in ordered[1:]:
+        await asyncio.sleep(2.5)
+        p_msg, p_q = await _fetch_single_part(pipeline, target_bot, card_msg, p_num, p_pos, poll_fn, is_video_fn)
+        if not p_msg:
+            logger.warning(f"⚠️ '{item.title}' {p_num}-qism olinmadi, multipart to'xtatildi.")
+            return False
+        collected.append((p_num, p_msg, p_q))
+
+    return await pipeline._process_pipeline(
+        item=item,
+        video_msg=first_msg,
+        target_bot=target_bot,
+        card_msg=card_msg,
+        extra_parts=collected[1:],
+        primary_part_number=first_num,
+        primary_quality=first_q,
+    )
+
+
+def format_part_language(part_number: int | None, base_lang: str, quality_tag: str | None) -> str:
+    """Format clear part label such as '1-qism (720p)' for multi-part movie translations."""
+    if part_number is None:
+        if quality_tag and quality_tag.lower() not in base_lang.lower():
+            return f"{base_lang} ({quality_tag})"
+        return base_lang
+    prefix = f"{part_number}-qism"
+    if quality_tag and quality_tag.lower() not in prefix.lower():
+        return f"{prefix} ({quality_tag})"
+    return f"{prefix} · {html.unescape(base_lang)}" if base_lang and base_lang != "O'zbekcha" else prefix

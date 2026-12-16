@@ -1,0 +1,92 @@
+"""RED/GREEN tests for multi-part movie upload in scraper pipeline (Variant C - Slice 2)."""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from scraper.multipart_movie import extract_movie_part_buttons, format_part_language, run_multipart_movie_if_applicable
+from scraper.queue_manager import QueueItem
+from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
+
+
+def _btn(text: str):
+    return SimpleNamespace(text=text)
+
+
+def test_extract_movie_part_buttons_detects_split_movie_and_rejects_seasons():
+    card_2 = SimpleNamespace(buttons=[[_btn("1-qism"), _btn("2-qism")], [_btn("Ortga")]])
+    assert extract_movie_part_buttons(card_2) == {1: (0, 0, "1-qism"), 2: (0, 1, "2-qism")}
+
+    card_season = SimpleNamespace(buttons=[[_btn("1-fasl")], [_btn("1-qism"), _btn("2-qism")]])
+    assert extract_movie_part_buttons(card_season) == {}
+
+    card_many = SimpleNamespace(buttons=[[_btn(f"{i}-qism") for i in range(1, 9)]])
+    assert extract_movie_part_buttons(card_many) == {}
+    assert format_part_language(1, "O'zbekcha", "720p") == "1-qism (720p)"
+
+
+@pytest.mark.asyncio
+async def test_run_multipart_movie_if_applicable_collects_parts_and_respects_tv_fallback():
+    vid1 = SimpleNamespace(id=101, text="Dyuna 1-qism 720p", file=SimpleNamespace(name="d1_720p.mp4", size=900 * 1024 * 1024))
+    vid2 = SimpleNamespace(id=102, text="Dyuna 2-qism 720p", file=SimpleNamespace(name="d2_720p.mp4", size=950 * 1024 * 1024))
+    card = SimpleNamespace(id=50, text="Dyuna", buttons=[[_btn("1-qism"), _btn("2-qism")]])
+    card.click = AsyncMock()
+
+    pipeline = MagicMock()
+    pipeline.client.get_messages = AsyncMock(return_value=card)
+    pipeline.safe_click = AsyncMock(return_value=(True, 0))
+    pipeline._process_pipeline = AsyncMock(return_value=True)
+
+    poll_fn = AsyncMock(side_effect=[[vid1], [vid2], [vid1]])
+    is_video_fn = lambda m: getattr(m, "file", None) is not None  # noqa: E731
+    item = QueueItem(id="uzmovi_6122", source="uzmovi", source_id="uzmovi_6122", title="Dyuna", year=2021)
+
+    with patch("scraper.multipart_movie.asyncio.sleep", new=AsyncMock()):
+        res_movie = await run_multipart_movie_if_applicable(
+            pipeline,
+            item=item,
+            target_bot="UzmovieTV_Bot",
+            card_msg=card,
+            part_btns={1: (0, 0, "1-qism"), 2: (0, 1, "2-qism")},
+            poll_fn=poll_fn,
+            is_video_fn=is_video_fn,
+            enrich_fn=AsyncMock(return_value={"tmdb_content_type": "movie"}),
+        )
+        assert res_movie is True
+        pipeline._process_pipeline.assert_awaited_once()
+        kw = pipeline._process_pipeline.await_args.kwargs
+        assert kw["primary_part_number"] == 1 and len(kw["extra_parts"]) == 1 and kw["extra_parts"][0][0] == 2
+
+        res_tv = await run_multipart_movie_if_applicable(
+            pipeline,
+            item=item,
+            target_bot="UzmovieTV_Bot",
+            card_msg=card,
+            part_btns={1: (0, 0, "1-qism"), 2: (0, 1, "2-qism")},
+            poll_fn=poll_fn,
+            is_video_fn=is_video_fn,
+            enrich_fn=AsyncMock(return_value={"tmdb_content_type": "tv"}),
+        )
+        assert res_tv is None
+
+
+@pytest.mark.asyncio
+async def test_run_single_movie_uploads_2_parts_via_multipart_helper():
+    pipeline = TelethonModeratorPipeline.__new__(TelethonModeratorPipeline)
+    pipeline.client = MagicMock()
+    pipeline.notify_user = False
+    pipeline.dup_checker = MagicMock()
+    pipeline.dup_checker.check = AsyncMock(
+        return_value=SimpleNamespace(match_type=None, is_duplicate=False, reason=None, matched_id=None, matched_type=None, matched_title=None, matched_code=None)
+    )
+    pipeline._fetch_video = AsyncMock(return_value=None)
+    pipeline._last_card_msg = SimpleNamespace(id=50, text="🎬 Dyuna", buttons=[[_btn("1-qism"), _btn("2-qism")]])
+    pipeline.run_single_series = AsyncMock(return_value=False)
+
+    item = QueueItem(id="uzmovi_inline_curated_6122", source="uzmovi", source_id="uzmovi_inline_curated_6122", title="Dyuna", year=2021, url="tg_inline://UzmovieTV_Bot/uzmovi_inline_curated_6122")
+    with patch("scraper.telethon_moderator_pipeline.run_multipart_movie_if_applicable", new=AsyncMock(return_value=True)) as mp_mock:
+        ok = await pipeline.run_single_movie(item, target_bot="UzmovieTV_Bot")
+
+    assert ok is True
+    assert mp_mock.await_count == 1
+    assert pipeline.run_single_series.await_count == 0
