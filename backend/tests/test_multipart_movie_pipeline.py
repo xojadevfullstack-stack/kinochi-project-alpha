@@ -106,3 +106,41 @@ async def test_run_single_movie_uploads_2_parts_via_multipart_helper():
     assert ok is True
     assert mp_mock.await_count == 1
     assert pipeline.run_single_series.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_fetch_single_part_anchors_poll_above_stale_menu_message():
+    from scraper.multipart_movie import _fetch_single_part
+
+    card = SimpleNamespace(id=50, text="Dyuna", buttons=[[_btn("1-qism"), _btn("2-qism")]])
+    stale_menu = SimpleNamespace(id=51, text="Filmlarni qidirish uchun quyidagilardan birini tanlang:", buttons=[[_btn("Nom orqali")]])
+    vid1 = SimpleNamespace(id=52, text="Dyuna 1-qism", file=SimpleNamespace(name="d1_720p.mp4", size=900 * 1024 * 1024))
+
+    async def _iter_top(*args, **kwargs):
+        yield stale_menu
+
+    pipeline = MagicMock()
+    pipeline.client.get_messages = AsyncMock(return_value=card)
+    pipeline.client.iter_messages = _iter_top
+    pipeline.safe_click = AsyncMock(return_value=(True, 0))
+
+    seen_after_ids = []
+
+    async def _poll(client, bot, min_id, timeout=12.0, condition=None):
+        seen_after_ids.append(min_id)
+        msgs = [vid1] if min_id >= 51 else [stale_menu]
+        if condition and not condition(msgs):
+            return []
+        return msgs
+
+    msg, q = await _fetch_single_part(
+        pipeline,
+        "UzmovieTV_Bot",
+        card,
+        1,
+        (0, 0, "1-qism"),
+        poll_fn=_poll,
+        is_video_fn=lambda m: getattr(m, "file", None) is not None,
+    )
+    assert seen_after_ids == [51]
+    assert msg is vid1 and q == "720p"

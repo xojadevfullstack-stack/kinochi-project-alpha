@@ -52,6 +52,22 @@ def _is_within_limit(msg: Any, max_mb: float) -> bool:
     return sz <= 0 or (sz / (1024 * 1024)) <= max_mb
 
 
+async def _get_top_msg_id(client: Any, target_bot: str, fallback_id: int) -> int:
+    top_id = fallback_id
+    if hasattr(client, "iter_messages"):
+        try:
+            it = client.iter_messages(target_bot, limit=1)
+            if hasattr(it, "__aiter__"):
+                async for m in it:
+                    if isinstance(getattr(m, "id", None), int) and m.id > top_id:
+                        top_id = m.id
+            elif asyncio.iscoroutine(it):
+                it.close()
+        except Exception:
+            pass
+    return top_id
+
+
 async def _fetch_single_part(
     pipeline: Any,
     target_bot: str,
@@ -65,21 +81,28 @@ async def _fetch_single_part(
     refreshed = await pipeline.client.get_messages(target_bot, ids=card_msg.id) if getattr(card_msg, "id", None) else card_msg
     cur_card = refreshed if (refreshed and getattr(refreshed, "buttons", None)) else card_msg
     pos = extract_movie_part_buttons(cur_card).get(part_num) or fallback_pos
+    after_id = await _get_top_msg_id(pipeline.client, target_bot, getattr(cur_card, "id", 0) or 0)
     _, flood = await pipeline.safe_click(cur_card, pos[0], pos[1])
     if flood > 0:
         return None, None
     await asyncio.sleep(2.0)
 
-    def _ready(msgs: list[Any]) -> bool:
-        return any(is_video_fn(m) or getattr(m, "buttons", None) for m in msgs)
+    def _is_actionable_btn_msg(m: Any) -> bool:
+        if not getattr(m, "buttons", None):
+            return False
+        txt = (getattr(m, "raw_text", None) or getattr(m, "text", "") or "").lower()
+        return "quyidagilardan birini tanlang" not in txt
 
-    replies = await poll_fn(pipeline.client, target_bot, getattr(cur_card, "id", 0) or 0, timeout=12.0, condition=_ready)
+    def _ready(msgs: list[Any]) -> bool:
+        return any(is_video_fn(m) or _is_actionable_btn_msg(m) for m in msgs)
+
+    replies = await poll_fn(pipeline.client, target_bot, after_id, timeout=12.0, condition=_ready)
     for m in replies:
-        if is_video_fn(m) and _is_within_limit(m, max_file_size_mb):
+        if is_video_fn(m) and _is_within_limit(m, 2050.0):
             return m, _extract_quality_label(m)
 
     # Check quality selection buttons either on new message or in-place edited card
-    cand_q = next((m for m in replies if getattr(m, "buttons", None)), None)
+    cand_q = next((m for m in replies if _is_actionable_btn_msg(m)), None)
     if cand_q is None and getattr(cur_card, "id", None):
         edited = await pipeline.client.get_messages(target_bot, ids=cur_card.id)
         if edited and getattr(edited, "buttons", None):
