@@ -91,7 +91,7 @@ class MovieRepositoryImpl(IMovieRepository):
                             movie_id=model.id,
                             chronological_order=canon_item["chronological_order"],
                             release_order=canon_item["release_order"],
-                            timeline_event_desc=canon_item["timeline_event_desc"],
+                            timeline_event_desc=canon_item.get("timeline_event_desc"),
                             is_locked=False,
                         )
                         self.session.add(new_ci)

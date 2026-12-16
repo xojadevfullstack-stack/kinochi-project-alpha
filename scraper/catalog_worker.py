@@ -399,6 +399,15 @@ async def _claim_forward_item(
         return None
 
     extra_kw = {"min_priority": int(min_priority)} if int(min_priority or 0) > 0 else {}
+    if int(min_priority or 0) > 0:
+        prio_srcs = [s for s in ready if s in NON_ANIME_SOURCES] if not allow_generic_fallback else (
+            [s for s in ready if s in NON_ANIME_SOURCES] + [s for s in ready if s not in NON_ANIME_SOURCES]
+        )
+        for src in prio_srcs:
+            item = await qm.claim_next_async(worker_id=worker_id, source=src, **extra_kw)
+            if item is not None:
+                return item
+        return None
     if media_order:
         non_anime_ready = [s for s in ready if s in NON_ANIME_SOURCES]
         allow_anime = media_order[0] == "anime"

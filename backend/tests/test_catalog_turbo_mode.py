@@ -251,3 +251,73 @@ async def test_run_catalog_worker_tick_skips_site_refresh_when_focus_only(monkey
     assert res["skipped"] == "empty_queue"
     mock_refresh.assert_not_awaited()
     assert fake_qm.claim_next_async.await_args.kwargs.get("min_priority") == 60
+
+
+@pytest.mark.asyncio
+async def test_claim_forward_item_ignores_media_type_buckets_when_focus_lock_active():
+    from scraper import catalog_worker
+
+    catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
+    calls = []
+
+    async def _fake_claim(worker_id="render_forward", source=None, media_type=None, min_priority=0):
+        calls.append((source, media_type, min_priority))
+        # Return Dyuna 1 (movie, prio=97) only when media_type is None (strict priority DESC across all types)
+        if source == "asilmedia" and media_type is None:
+            return MagicMock(id="as_dyuna", source="asilmedia", media_type="movie", priority=97)
+        if source == "asilmedia" and media_type == "multfilm":
+            return MagicMock(id="as_ice_age_6", source="asilmedia", media_type="multfilm", priority=70)
+        return None
+
+    fake_qm = MagicMock(claim_next_async=AsyncMock(side_effect=_fake_claim))
+    item = await catalog_worker._claim_forward_item(
+        fake_qm,
+        prefer_idx=1,
+        media_order=["multfilm", "dorama", "series", "movie", "anime"],
+        allow_generic_fallback=False,
+        min_priority=60,
+    )
+    assert item is not None and item.id == "as_dyuna"
+    assert all(mt is None for _, mt, _ in calls)
+
+
+@pytest.mark.asyncio
+async def test_movie_repo_links_winter_vibe_without_timeline_event_desc():
+    from app.domain.movies.entities import Movie
+    from app.infrastructure.db.models.collection import CollectionItemModel, CollectionModel
+    from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
+    from app.infrastructure.db.session import Base
+    from sqlalchemy import select
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with session_factory() as db:
+        db.add(CollectionModel(id=17, name="Qish", slug="winter-vibe", is_franchise=False, is_active=True, sort_order=8))
+        await db.flush()
+        repo = MovieRepositoryImpl(db)
+        saved = await repo.create(
+            Movie(
+                title="Grinch",
+                original_title="The Grinch",
+                tmdb_id=360920,
+                release_year=2018,
+                code="M975",
+                short_code="5043",
+                publish_status="published",
+            )
+        )
+        ci = (await db.execute(select(CollectionItemModel).where(CollectionItemModel.movie_id == saved.id))).scalar_one_or_none()
+        assert ci is not None and ci.collection_id == 17
+
+    await engine.dispose()
+
+
+def test_canon_explicit_tmdb_id_score_helper_matches_winter_vibe_titles():
+    from scraper.smart_enricher import is_canon_explicit_tmdb_match
+
+    assert is_canon_explicit_tmdb_match(516729, "Paddington Peruda") is True
+    assert is_canon_explicit_tmdb_match(346648, "Paddington 2") is True
+    assert is_canon_explicit_tmdb_match(516729, "Dyuna 2") is False

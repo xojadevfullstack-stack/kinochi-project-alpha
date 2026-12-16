@@ -824,6 +824,23 @@ def check_adult_content(
     return False
 
 
+def is_canon_explicit_tmdb_match(explicit_tmdb_id: int | None, query_title: str | None) -> bool:
+    """Return True when an explicit canon TMDb ID matches the Uzbek/English canon title or alias."""
+    if not explicit_tmdb_id or not query_title:
+        return False
+    from app.core.franchise_canon import find_canon_match
+
+    by_id = find_canon_match(int(explicit_tmdb_id), None)
+    if not by_id:
+        return False
+    _, item = by_id
+    def _norm(val: str) -> str:
+        return (val or "").lower().replace("‘", "'").replace("’", "'").replace("ʻ", "'").replace("`", "'").strip()
+    q_norm = _norm(query_title)
+    candidates = [_norm(item.get("title_en", "")), _norm(item.get("title_uz", ""))] + [_norm(a) for a in item.get("aliases", [])]
+    return any(c and (c == q_norm or c in q_norm or q_norm in c) for c in candidates)
+
+
 async def enrich_movie_smart(
     raw_title: str,
     year: Optional[int] = None,
@@ -1068,9 +1085,9 @@ async def enrich_movie_smart(
                     media_type=media_type,
                     source=source
                 )
-                if exp_score >= 35.0:
+                if exp_score >= 35.0 or is_canon_explicit_tmdb_match(int(explicit_tmdb_id), clean_title or raw_title):
                     matched_tmdb = exp_cand
-                    best_score = exp_score
+                    best_score = max(exp_score, 85.0)
                 else:
                     logger.warning(
                         f"⚠️ Navbatdagi TMDb ID ({explicit_tmdb_id}: '{exp_details.get('title')}') "
