@@ -86,6 +86,7 @@ export default function Footer({
               <li><Link href="/catalog" className="hover:text-[#D20A13] dark:hover:text-[#E50914] transition">Janrlar va Bo&apos;limlar</Link></li>
               <li><Link href="/subscriptions" className="hover:text-[#D20A13] dark:hover:text-[#E50914] transition">Sevimlilar (Obunalar)</Link></li>
               <li><Link href="/requests" className="hover:text-[#D20A13] dark:hover:text-[#E50914] transition">Kino buyurtma berish</Link></li>
+              <li><Link href="/support" className="hover:text-[#D20A13] dark:hover:text-[#E50914] transition">Sovg&apos;a (Qo&apos;llab-quvvatlash)</Link></li>
               <li><Link href="/notifications" className="hover:text-[#D20A13] dark:hover:text-[#E50914] transition">Bildirishnomalar</Link></li>
               <li><Link href="/profile" className="hover:text-[#D20A13] dark:hover:text-[#E50914] transition">Mening profilim</Link></li>
             </ul>

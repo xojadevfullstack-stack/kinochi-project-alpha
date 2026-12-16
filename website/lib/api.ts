@@ -33,9 +33,18 @@ export interface PublicConfig {
   social_links?: SocialLinks;
 }
 
-const FALLBACK_BOT_USERNAME = (process.env.NEXT_PUBLIC_BOT_USERNAME || "MediaPlusOfficialBot")
-  .trim()
-  .replace(/^@+/, "");
+const ACTIVE_BOT_USERNAME = "MediaPlusOfficialBot";
+const LEGACY_BOT_USERNAMES = new Set(["kinochi_mvp_bot"]);
+
+export function resolveActiveBotUsername(raw?: string | null): string {
+  const clean = (raw || "").trim().replace(/^@+/, "");
+  if (!clean || LEGACY_BOT_USERNAMES.has(clean.toLowerCase())) {
+    return ACTIVE_BOT_USERNAME;
+  }
+  return clean;
+}
+
+const FALLBACK_BOT_USERNAME = resolveActiveBotUsername(process.env.NEXT_PUBLIC_BOT_USERNAME);
 
 export const DEFAULT_SOCIAL_LINKS: SocialLinks = {
   telegram_bot: `https://t.me/${FALLBACK_BOT_USERNAME}`,
@@ -59,8 +68,8 @@ export async function getPublicConfig(): Promise<PublicConfig> {
     });
     if (!res.ok) return fallback;
     const data = await res.json();
-    const rawBot = typeof data?.bot_username === "string" ? data.bot_username.trim().replace(/^@+/, "") : "";
-    const bot = rawBot || fallback.bot_username;
+    const rawBot = typeof data?.bot_username === "string" ? data.bot_username : "";
+    const bot = resolveActiveBotUsername(rawBot || fallback.bot_username);
     const remoteLinks = data?.social_links && typeof data.social_links === "object" ? data.social_links : {};
     return {
       bot_username: bot,

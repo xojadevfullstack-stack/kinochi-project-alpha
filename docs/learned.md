@@ -537,3 +537,7 @@
 ## Zero-Lock Multi-Part Movie Translations (`movie_translations.part_number` + TMDb TV Guard)
 - Concept: **Nullable Part Extension & Donor-TMDb Cross-Check** — Bitta katta kinoning `1-qism / 2-qism` bo'laklarini alohida jadvalsiz mavjud `movie_translations` (`part_number INTEGER NULL`) ustuni orqali saqlash eski serverlar bilan 100% mos keladi; ammo `run_single_movie` tugmalar soni (`2..6`) dan keyin TMDb turini (`tv` vs `movie`) tekshirmasa, qisqa mini-seriallar ham noto'g'ri kino bo'lib ketishi mumkin.
 - Analogy: Kitobning 1-jild va 2-jildini bitta javon kartochkasi ostiga raqamlab qo'yishga o'xshaydi — yangi javon qurmasdan mavjud katalog ichida har ikki qism tartib bilan chiqadi.
+
+## Widget Origin Allowlist & Env Secret Isolation
+- Tashqi vidjet (`iframe`) manzillarini qat'iy domen ro'yxati (`isSafeTapsWidgetUrl`) bilan tekshirish begona skriptlar qo'shilishini bloklaydi, `?token=` kabi kalitlarni esa git kodida emas, faqat `.env.local` yoki Admin Panelda saqlash xavfsizlikni ta'minlaydi.
+- Analogy: Do'konga faqat bankning muhrlangan rasmiy kassa terminalini qo'yish va terminal kalitini peshtaxtaga yozib qo'ymasdan seyfdan berish kabi — xaridor bemalol to'lov qiladi, lekin begona qurilma ulana olmaydi.

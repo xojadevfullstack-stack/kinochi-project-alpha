@@ -381,6 +381,7 @@ export default function Navbar({ pages = [], socialLinks }: { pages: any[]; soci
               { label: "Obunalar (Sevimlilar)", href: "/subscriptions", icon: "bookmark" },
               { label: "Ko'rish tarixi", href: "/history", icon: "history" },
               { label: "Buyurtma berish", href: "/requests", icon: "add_box" },
+              { label: "Sovg'a (Qo'llab-quvvatlash)", href: "/support", icon: "featured_seasonal_and_gifts" },
             ].map((item) => {
               const active = item.exact
                 ? pathname === item.href

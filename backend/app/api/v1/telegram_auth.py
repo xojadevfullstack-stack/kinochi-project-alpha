@@ -115,7 +115,8 @@ def _resolve_social_links(bot_username: str) -> dict[str, str]:
 @router.get("/public-config")
 async def get_public_config():
     """Public non-secret bot and feature config consumed by the web frontend."""
-    bot_username = (getattr(settings, "BOT_USERNAME", "") or "kinochi_mvp_bot").strip().lstrip("@")
+    raw_bot = (getattr(settings, "BOT_USERNAME", "") or "").strip().lstrip("@")
+    bot_username = "MediaPlusOfficialBot" if (not raw_bot or raw_bot.lower() == "kinochi_mvp_bot") else raw_bot
     website_url = (getattr(settings, "WEBSITE_URL", "") or "https://kinochi-project-alpha.vercel.app").strip().rstrip("/")
     stream_enabled = bool(str(getattr(settings, "STREAM_SERVICE_URL", "") or "").strip())
     return {

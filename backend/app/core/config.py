@@ -158,7 +158,7 @@ class Settings(BaseSettings):
         return int(v)
     # Internal secret for bot → backend API calls (POST /users/register, etc.)
     BOT_API_SECRET: str = ""
-    BOT_USERNAME: str = "kinochi_mvp_bot"
+    BOT_USERNAME: str = "MediaPlusOfficialBot"
     WEBSITE_URL: str = "https://kinochi-project-alpha.vercel.app"
 
     # ── Content Automation ───────────────────────────────────────────

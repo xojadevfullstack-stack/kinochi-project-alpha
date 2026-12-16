@@ -81,6 +81,7 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
       title: "Aloqa",
       items: [
         { name: "Xabarnomalar", href: "/broadcasts", icon: "podcasts" },
+        { name: "Sovg'a & Donat", href: "/support", icon: "featured_seasonal_and_gifts" },
       ],
     },
   ];

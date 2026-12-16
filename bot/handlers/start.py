@@ -1,7 +1,7 @@
 import logging
 from aiogram import Router, F
 from aiogram.filters import CommandStart, CommandObject, Command
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from services.api_client import api_client
 from utils.info_sender import send_movie_info, send_series_info
@@ -39,6 +39,27 @@ async def cmd_start(message: Message, command: CommandObject):
         # Check if it's login
         if raw_code.lower() == "login":
             return await cmd_login(message)
+
+        # Telegram Stars donation flow
+        if raw_code.lower() == "stars":
+            stars_kb = InlineKeyboardBuilder()
+            for amount in (25, 50, 100, 250):
+                stars_kb.button(text=f"⭐ {amount} Stars", callback_data=f"donate_stars:{amount}")
+            stars_kb.adjust(2)
+            return await message.answer(
+                "🌟 <b>Telegram Stars bilan qo'llab-quvvatlash</b>\n\n"
+                "MediaPlus rivoji va Yangi yil sovg'asi uchun miqdorni tanlang:",
+                parse_mode="HTML",
+                reply_markup=stars_kb.as_markup(),
+            )
+
+        # Receipt / card donation prompt
+        if raw_code.lower() == "donate":
+            return await message.answer(
+                "🎁 <b>Qo'llab-quvvatlaganingiz uchun rahmat!</b>\n\n"
+                "Chek rasmini shu yerga yuborishingiz yoki /start stars orqali Telegram Stars bilan hissa qo'shishingiz mumkin.",
+                parse_mode="HTML",
+            )
 
         # Check if it's series subscription from web
         if raw_code.startswith("sub_series_"):
@@ -152,5 +173,47 @@ async def cmd_login(message: Message):
         import logging
         logging.getLogger(__name__).exception("cmd_login ichida xatolik yuz berdi: %s", e)
         await message.answer("Xatolik yuz berdi, iltimos qayta urinib ko'ring.")
+
+
+@router.callback_query(F.data.startswith("donate_stars:"))
+async def handle_donate_stars_callback(callback: CallbackQuery):
+    """Send a Telegram Stars (XTR) invoice for creator support."""
+    try:
+        try:
+            amount = int((callback.data or "").split(":", 1)[1])
+        except (ValueError, IndexError):
+            await callback.answer("Noto'g'ri miqdor", show_alert=True)
+            return
+        if amount <= 0 or amount > 10000:
+            await callback.answer("Noto'g'ri miqdor", show_alert=True)
+            return
+
+        await callback.message.answer_invoice(
+            title="MediaPlus Yangi yil sovg'asi",
+            description=f"Loyiha rivoji uchun {amount} Telegram Stars sovg'a qilish",
+            payload=f"support_stars_{callback.from_user.id}_{amount}",
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label=f"{amount} Stars", amount=amount)],
+        )
+    finally:
+        await callback.answer()
+
+
+@router.pre_checkout_query()
+async def handle_stars_pre_checkout(pre_checkout_query: PreCheckoutQuery):
+    """Approve Telegram Stars checkout queries."""
+    await pre_checkout_query.answer(ok=True)
+
+
+@router.message(F.successful_payment)
+async def handle_stars_successful_payment(message: Message):
+    """Thank donor after a successful Telegram Stars payment."""
+    payment = message.successful_payment
+    await message.answer(
+        f"🎉 <b>{payment.total_amount} Telegram Stars sovg'angiz uchun katta rahmat!</b>\n"
+        "MediaPlus rivojiga qo'shgan hissangiz juda qadrlanadi.",
+        parse_mode="HTML",
+    )
 
 

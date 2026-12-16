@@ -194,11 +194,11 @@ export default function NewYearShowcase({
         </div>
 
         <Link
-          href="/collections"
+          href="/support"
           className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg bg-[#E50914] hover:bg-[#B80710] text-white text-[11px] font-bold transition shadow-sm"
         >
           <span className="material-symbols-outlined text-[14px]">featured_seasonal_and_gifts</span>
-          <span>Bayram to&apos;plamlari</span>
+          <span>Yangi yil sovg&apos;asi</span>
         </Link>
       </div>
     );
@@ -223,7 +223,7 @@ export default function NewYearShowcase({
         )}
       </button>
       <Link
-        href="/collections"
+        href="/support"
         className={`inline-flex items-center gap-1 rounded-xl bg-[#E50914] hover:bg-[#B80710] text-white font-bold transition shadow-md shadow-[#E50914]/25 active:scale-95 ${
           isMobileCompact ? "px-2.5 py-1.5 text-[11px]" : "px-3.5 py-2 text-xs gap-1.5"
         }`}
@@ -231,7 +231,7 @@ export default function NewYearShowcase({
         {!isMobileCompact && (
           <span className="material-symbols-outlined text-[16px]">featured_seasonal_and_gifts</span>
         )}
-        <span>To&apos;plamlar</span>
+        <span>Sovg&apos;a</span>
       </Link>
     </div>
   );
