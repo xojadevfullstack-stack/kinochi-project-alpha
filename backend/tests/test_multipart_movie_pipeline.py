@@ -69,6 +69,22 @@ async def test_run_multipart_movie_if_applicable_collects_parts_and_respects_tv_
         )
         assert res_tv is None
 
+        # When TMDb confirms movie but part 1 video is missing/oversized, return False (not series fallback)
+        with patch("scraper.multipart_movie.QueueManager") as qm_cls:
+            res_missing = await run_multipart_movie_if_applicable(
+                pipeline,
+                item=item,
+                target_bot="UzmovieTV_Bot",
+                card_msg=card,
+                part_btns={1: (0, 0, "1-qism"), 2: (0, 1, "2-qism")},
+                poll_fn=AsyncMock(return_value=[]),
+                is_video_fn=is_video_fn,
+                enrich_fn=AsyncMock(return_value={"tmdb_content_type": "movie"}),
+            )
+            assert res_missing is False
+            assert item.status == "needs_review"
+            qm_cls.return_value.update_status.assert_called_once()
+
 
 @pytest.mark.asyncio
 async def test_run_single_movie_uploads_2_parts_via_multipart_helper():
