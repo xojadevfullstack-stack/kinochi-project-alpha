@@ -176,7 +176,7 @@ class MovieService:
     async def delete_movie(self, movie_id: int) -> bool:
         return await self.movie_repo.delete(movie_id)
 
-    async def link_movie_video_from_message(self, movie_id: int, message_id: int, language: str = "O'zbekcha", source_url: str | None = None, telegram_file_id: str | None = None, allow_replace: bool = False) -> Movie | None:
+    async def link_movie_video_from_message(self, movie_id: int, message_id: int, language: str = "O'zbekcha", source_url: str | None = None, telegram_file_id: str | None = None, allow_replace: bool = False, part_number: int | None = None) -> Movie | None:
         movie = await self.movie_repo.get_by_id(movie_id)
         if not movie:
             return None
@@ -189,11 +189,11 @@ class MovieService:
             file_id = await telegram_client.get_video_file_id_from_message(message_id, source_url=source_url)
         
         if allow_replace:
-            return await self.movie_repo.add_translation(movie_id, language, file_id, message_id, allow_replace=True)
-        return await self.movie_repo.add_translation(movie_id, language, file_id, message_id)
+            return await self.movie_repo.add_translation(movie_id, language, file_id, message_id, allow_replace=True, part_number=part_number)
+        return await self.movie_repo.add_translation(movie_id, language, file_id, message_id, part_number=part_number)
 
-    async def add_movie_translation(self, movie_id: int, language: str, file_id: str, message_id: int) -> Movie | None:
-        return await self.movie_repo.add_translation(movie_id, language, file_id, message_id)
+    async def add_movie_translation(self, movie_id: int, language: str, file_id: str, message_id: int, part_number: int | None = None) -> Movie | None:
+        return await self.movie_repo.add_translation(movie_id, language, file_id, message_id, part_number=part_number)
         
     async def update_movie_translation(self, translation_id: int, language: str) -> bool:
         return await self.movie_repo.update_translation(translation_id, language)

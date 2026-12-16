@@ -151,8 +151,8 @@ async def check_file_belongs_to_multiple_titles(
 
     return None
 
-# Telegram bot orqali yuklashning maksimal xavfsiz chegarasi (2000 MB)
-MAX_FILE_SIZE_BYTES = 2000 * 1024 * 1024
+# Telegram bot / MTProto orqali saqlash kanaliga yuklashning maksimal xavfsiz chegarasi (4000 MB)
+MAX_FILE_SIZE_BYTES = 4000 * 1024 * 1024
 
 # Yagona maydonlar konfiguratsiyasi
 REQUIRED_FIELDS = {
@@ -629,12 +629,14 @@ def final_check(
     # (b) Serial mavzusi uchun mavsum va qism raqamlari majburiy
     if kind == "movie":
         existing_trs = get_val("existing_translations") or get_val("translations") or []
+        req_part = get_val("part_number")
         has_existing = False
         for tr in existing_trs:
             tr_lang = tr.get("language") if isinstance(tr, dict) else getattr(tr, "language", None)
+            tr_part = tr.get("part_number") if isinstance(tr, dict) else getattr(tr, "part_number", None)
             tr_fid = tr.get("telegram_file_id") if isinstance(tr, dict) else getattr(tr, "telegram_file_id", None)
             tr_mid = tr.get("storage_channel_message_id") if isinstance(tr, dict) else getattr(tr, "storage_channel_message_id", None)
-            if tr_lang and lang and tr_lang.lower() == lang.lower() and (tr_fid or tr_mid):
+            if tr_lang and lang and tr_lang.lower() == lang.lower() and tr_part == req_part and (tr_fid or tr_mid):
                 has_existing = True
                 break
         if (has_existing or get_val("has_existing_video_for_language")) and not allow_replace:

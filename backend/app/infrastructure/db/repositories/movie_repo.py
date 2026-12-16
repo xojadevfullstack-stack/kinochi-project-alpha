@@ -32,7 +32,10 @@ class MovieRepositoryImpl(IMovieRepository):
         self.session = session
 
     def _to_domain(self, model: MovieModel) -> Movie:
-        return Movie.model_validate(model)
+        entity = Movie.model_validate(model)
+        if entity.translations:
+            entity.translations.sort(key=lambda t: (t.part_number is None, t.part_number or 0, t.id or 0))
+        return entity
 
     async def _next_short_code(self) -> str:
         """Return the next unused global numeric short_code."""
@@ -376,13 +379,27 @@ class MovieRepositoryImpl(IMovieRepository):
         await self.session.flush()
         return True
 
-    async def add_translation(self, movie_id: int, language: str, telegram_file_id: str, storage_channel_message_id: int, allow_replace: bool = False) -> Movie | None:
+    async def add_translation(
+        self,
+        movie_id: int,
+        language: str,
+        telegram_file_id: str,
+        storage_channel_message_id: int,
+        allow_replace: bool = False,
+        part_number: int | None = None,
+    ) -> Movie | None:
         from app.infrastructure.db.models.translation import EpisodeTranslationModel
 
         # 1. NO OVERWRITES: Mavjud tarjima ustiga yozmaslik (faqat allow_replace=True bo'lganda ruxsat etiladi)
+        part_cond = (
+            MovieTranslationModel.part_number.is_(None)
+            if part_number is None
+            else MovieTranslationModel.part_number == part_number
+        )
         stmt = select(MovieTranslationModel).where(
             MovieTranslationModel.movie_id == movie_id,
-            MovieTranslationModel.language == language
+            MovieTranslationModel.language == language,
+            part_cond,
         )
         res = await self.session.execute(stmt)
         existing_tr = res.scalar_one_or_none()
@@ -429,6 +446,7 @@ class MovieRepositoryImpl(IMovieRepository):
             translation = MovieTranslationModel(
                 movie_id=movie_id,
                 language=language,
+                part_number=part_number,
                 telegram_file_id=telegram_file_id,
                 storage_channel_message_id=storage_channel_message_id
             )

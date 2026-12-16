@@ -153,6 +153,7 @@ class MovieTranslationResponse(BaseModel):
     id: int
     movie_id: int
     language: str
+    part_number: int | None = None
     telegram_file_id: str | None = None
     storage_channel_message_id: int | None = None
     
@@ -763,6 +764,7 @@ class LinkVideoRequest(BaseModel):
     source_url: str | None = None
     telegram_file_id: str | None = None
     duration: int | None = None
+    part_number: int | None = None
     replace: bool = False
     reason: str | None = None
 
@@ -805,6 +807,7 @@ async def link_movie_video(
         "telegram_file_id": request.telegram_file_id,
         "storage_channel_message_id": request.message_id,
         "language": request.language,
+        "part_number": request.part_number,
         "existing_translations": movie_model.translations
     }
     if request.duration is not None:
@@ -837,13 +840,18 @@ async def link_movie_video(
         )
 
     try:
+        link_kwargs: dict[str, Any] = {
+            "source_url": request.source_url,
+            "telegram_file_id": request.telegram_file_id,
+            "allow_replace": is_replace,
+        }
+        if request.part_number is not None:
+            link_kwargs["part_number"] = request.part_number
         movie = await service.link_movie_video_from_message(
             movie_id,
             request.message_id,
             request.language,
-            source_url=request.source_url,
-            telegram_file_id=request.telegram_file_id,
-            allow_replace=is_replace
+            **link_kwargs,
         )
         if not movie:
             raise HTTPException(status_code=404, detail="Movie not found")
