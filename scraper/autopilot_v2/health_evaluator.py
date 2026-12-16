@@ -12,15 +12,14 @@ Rules:
    PAUSES and notifies admin. It stays paused until quality is restored.
 """
 
-import time
 import logging
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
-# Telegram standard bot upload limit is 2 GB (2 * 1024 * 1024 * 1024 bytes)
-TELEGRAM_MAX_FILE_SIZE_BYTES = 2000 * 1024 * 1024  # 2,000 MB safe threshold
+# Telegram server-side copy / Premium upload ceiling aligned with admission_gate (4,000 MB)
+TELEGRAM_MAX_FILE_SIZE_BYTES = 4000 * 1024 * 1024  # 4,000 MB safe threshold
 
 
 @dataclass

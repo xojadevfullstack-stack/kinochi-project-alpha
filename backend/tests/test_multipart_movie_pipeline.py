@@ -203,3 +203,23 @@ async def test_fetch_single_part_clicks_keyingi_on_prev_part_video_when_present(
         )
     assert msg is vid2 and q == "720p"
     pipeline.safe_click.assert_awaited_once_with(vid1, 0, 0)
+
+
+def test_health_evaluator_allows_server_side_copy_up_to_4gb():
+    from scraper.autopilot_v2 import autopilot_engine
+
+    ok, msg, _ = autopilot_engine.process_incoming_media({
+        "id": "uzmovi_479779",
+        "title": "Dyuna",
+        "original_title": "Dune",
+        "tmdb_id": 438631,
+        "source": "uzmovi",
+        "poster_url": "https://image.tmdb.org/t/p/w500/x.jpg",
+        "description": "Arrakis cho'l sayyorasi va Pol Atreydes taqdiri haqida epik film.",
+        "genres": "Fantastika",
+        "voiceover": "1-qism",
+        "file_size": 3536 * 1024 * 1024,
+        "quality": "1080p",
+        "media_type": "movie",
+    })
+    assert ok is True, f"Rejected 3.5GB server-side copy candidate: {msg}"
