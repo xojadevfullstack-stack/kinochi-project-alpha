@@ -178,14 +178,18 @@ async def _sync_movie_record(session: AsyncSession, spec: dict[str, Any], detail
 
 
 async def _ensure_mcu_collection_item(session: AsyncSession, col_id: int, movie: MovieModel) -> bool:
-    """Link movie into MCU collection with collision-free chronological_order."""
-    exists = (await session.execute(select(CollectionItemModel.id).where(CollectionItemModel.collection_id == col_id, CollectionItemModel.movie_id == movie.id))).scalar_one_or_none()
-    if exists:
-        return False
+    """Link or resync movie in MCU collection using canonical event chronology."""
+    existing = (await session.execute(select(CollectionItemModel).where(CollectionItemModel.collection_id == col_id, CollectionItemModel.movie_id == movie.id))).scalar_one_or_none()
     canon = find_canon_match(movie.tmdb_id, movie.title)
     c_item = canon[1] if canon else {}
+    if existing:
+        if c_item:
+            existing.chronological_order = int(c_item["chronological_order"])
+            existing.release_order = int(c_item["release_order"])
+            existing.timeline_event_desc = c_item.get("timeline_event_desc")
+        return False
     used = set((await session.execute(select(CollectionItemModel.chronological_order).where(CollectionItemModel.collection_id == col_id))).scalars().all())
-    order = int(c_item.get("chronological_order") or 36)
+    order = int(c_item.get("chronological_order") or 57)
     if order in used:
         while order in used:
             order += 1
