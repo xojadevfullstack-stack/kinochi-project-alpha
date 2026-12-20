@@ -128,16 +128,8 @@ async def send_video_translation(bot: Bot, chat_id: int, translation: dict, capt
             inline_kb.append([rep_btn])
             reply_markup = InlineKeyboardMarkup(inline_keyboard=inline_kb)
 
-    # 1. Try sending via telegram_file_id
-    if file_id:
-        try:
-            await bot.send_video(chat_id=chat_id, video=file_id, caption=caption, parse_mode="HTML", reply_markup=reply_markup)
-            success = True
-        except (TelegramBadRequest, TelegramForbiddenError) as e:
-            logging.warning(f"Failed to send video via file_id {file_id} to {chat_id}: {e}")
-            
-    # 2. Fallback to copy from storage channel
-    if not success and storage_msg_id and settings.STORAGE_CHANNEL_ID:
+    # 1. Prefer copying from storage channel to preserve original Telegram video cover
+    if storage_msg_id and settings.STORAGE_CHANNEL_ID:
         try:
             await bot.copy_message(
                 chat_id=chat_id,
@@ -150,6 +142,14 @@ async def send_video_translation(bot: Bot, chat_id: int, translation: dict, capt
             success = True
         except (TelegramBadRequest, TelegramForbiddenError) as e:
             logging.warning(f"Failed to copy message {storage_msg_id} from storage to {chat_id}: {e}")
+
+    # 2. Fallback to sending via telegram_file_id
+    if not success and file_id:
+        try:
+            await bot.send_video(chat_id=chat_id, video=file_id, caption=caption, parse_mode="HTML", reply_markup=reply_markup)
+            success = True
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            logging.warning(f"Failed to send video via file_id {file_id} to {chat_id}: {e}")
 
     # Log watch history in background so video delivery is never delayed by DB RTT
     if success and item_id and item_type in ('M', 'E'):
