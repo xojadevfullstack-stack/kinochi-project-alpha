@@ -3,7 +3,7 @@ IngestService — PostgreSQL ingest_items navbati va holatlar mashinasi servisi.
 """
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
-from sqlalchemy import select, update, delete, func, or_
+from sqlalchemy import case, select, update, delete, func, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,6 +93,8 @@ class IngestService:
         media_type: Optional[str] = None,
         item_key: Optional[Tuple[str, str]] = None,
         min_priority: int = 0,
+        year: Optional[int] = None,
+        prefer_newest_year: bool = False,
     ) -> Optional[IngestItemModel]:
         """
         Navbatdan bitta elementni atomik ravishda oladi (FOR UPDATE SKIP LOCKED)
@@ -113,12 +115,25 @@ class IngestService:
                 stmt = stmt.where(IngestItemModel.media_type == media_type.lower())
             if int(min_priority or 0) > 0:
                 stmt = stmt.where(IngestItemModel.priority >= int(min_priority))
+            if year is not None:
+                stmt = stmt.where(IngestItemModel.year == int(year))
 
-        stmt = stmt.order_by(
-            IngestItemModel.priority.desc(),
-            IngestItemModel.attempts.asc(),
-            IngestItemModel.id.asc(),
-        ).limit(1)
+        if prefer_newest_year:
+            # Focus/manual items (priority >= 60) run first; otherwise strict newest year (2026 -> 2025 -> ...) wins.
+            is_focus_prio = case((IngestItemModel.priority >= 60, 1), else_=0)
+            stmt = stmt.order_by(
+                is_focus_prio.desc(),
+                func.coalesce(IngestItemModel.year, 0).desc(),
+                IngestItemModel.priority.desc(),
+                IngestItemModel.attempts.asc(),
+                IngestItemModel.id.asc(),
+            ).limit(1)
+        else:
+            stmt = stmt.order_by(
+                IngestItemModel.priority.desc(),
+                IngestItemModel.attempts.asc(),
+                IngestItemModel.id.asc(),
+            ).limit(1)
 
         dialect_name = self.session.bind.dialect.name if self.session.bind else "postgresql"
         if dialect_name != "sqlite":
@@ -138,6 +153,22 @@ class IngestService:
         await self.session.commit()
         await self.session.refresh(item)
         return item
+
+    async def get_highest_queued_year(
+        self,
+        source: Optional[str] = None,
+        min_year: int = 1900,
+    ) -> Optional[int]:
+        """Return highest non-null release year currently queued (2026 -> 2025 -> ...)."""
+        stmt = select(func.max(IngestItemModel.year)).where(
+            IngestItemModel.status == "queued",
+            IngestItemModel.year.isnot(None),
+            IngestItemModel.year >= int(min_year),
+        )
+        if source and source != "all":
+            stmt = stmt.where(IngestItemModel.source == source.lower())
+        val = (await self.session.execute(stmt)).scalar_one_or_none()
+        return int(val) if val is not None else None
 
     async def set_status(
         self,
@@ -200,6 +231,22 @@ class IngestService:
         await self.session.commit()
         await self.session.refresh(item)
         return item
+
+    async def get_highest_queued_year(
+        self,
+        source: Optional[str] = None,
+        min_year: int = 1900,
+    ) -> Optional[int]:
+        """Return highest non-null release year currently queued (2026 -> 2025 -> ...)."""
+        stmt = select(func.max(IngestItemModel.year)).where(
+            IngestItemModel.status == "queued",
+            IngestItemModel.year.isnot(None),
+            IngestItemModel.year >= int(min_year),
+        )
+        if source and source != "all":
+            stmt = stmt.where(IngestItemModel.source == source.lower())
+        val = (await self.session.execute(stmt)).scalar_one_or_none()
+        return int(val) if val is not None else None
 
     async def recover_stale(self, max_age_seconds: int = 1800) -> int:
         """

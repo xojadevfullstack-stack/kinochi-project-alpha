@@ -24,6 +24,22 @@ async def test_smart_turbo_active_when_non_anime_ready_and_auto_reverts(monkeypa
     catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
 
     async with session_factory() as db:
+        as_ready = IngestItemModel(
+            source="asilmedia",
+            source_id="as_ready_1",
+            media_type="movie",
+            title="Ready Asilmedia",
+            status="queued",
+            priority=50,
+            updated_at=datetime.now(timezone.utc),
+        )
+        db.add(as_ready)
+        await db.flush()
+
+        # asilmedia ready -> smart turbo ON
+        assert await catalog_worker.is_catalog_turbo_active(db=db) is True
+
+        # Finish ready item while flood-cooled asilmedia remains -> auto-reverts OFF
         db.add(
             IngestItemModel(
                 source="asilmedia",
@@ -35,32 +51,17 @@ async def test_smart_turbo_active_when_non_anime_ready_and_auto_reverts(monkeypa
                 updated_at=datetime.now(timezone.utc),
             )
         )
-        uz_item = IngestItemModel(
-            source="uzmovi",
-            source_id="uz_ready_1",
-            media_type="movie",
-            title="Ready Uzmovi",
-            status="queued",
-            priority=50,
-            updated_at=datetime.now(timezone.utc),
-        )
-        db.add(uz_item)
-        await db.flush()
-
-        # uzmovi ready, asilmedia cooled -> smart turbo ON
-        assert await catalog_worker.is_catalog_turbo_active(db=db) is True
-
-        # Finish the uzmovi item (only cooled asilmedia remains) -> auto-reverts OFF
-        uz_item.status = "published"
-        uz_item.updated_at = datetime.now(timezone.utc)
+        as_ready.status = "published"
+        as_ready.updated_at = datetime.now(timezone.utc)
         await db.flush()
         assert await catalog_worker.is_catalog_turbo_active(db=db) is False
 
-        # Re-add queued uzmovi item but hit daily limit -> stays OFF
+        # Reset cooldown and add ready item, then hit daily limit -> stays OFF
+        catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
         db.add(
             IngestItemModel(
-                source="uzmovi",
-                source_id="uz_ready_2",
+                source="asilmedia",
+                source_id="as_ready_2",
                 media_type="movie",
                 title="Blocked By Cap",
                 status="queued",

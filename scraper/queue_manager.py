@@ -381,6 +381,7 @@ class QueueManager:
         media_type: Optional[str] = None,
         item_id: Optional[str] = None,
         min_priority: int = 0,
+        year: Optional[int] = None,
     ) -> Optional[QueueItem]:
         from app.application.ingest_service import IngestService
 
@@ -400,8 +401,19 @@ class QueueManager:
                     media_type=media_type,
                     item_key=item_key,
                     min_priority=min_priority,
+                    year=year,
                 )
                 return _model_to_queue_item(row) if row else None
+        return await _with_db_retry(_run)
+
+    async def get_highest_queued_year_async(self, source: Optional[str] = None) -> Optional[int]:
+        """Return highest release year in queued status for reverse-year autopilot."""
+        from app.application.ingest_service import IngestService
+
+        async def _run():
+            factory = self._get_session_factory()
+            async with factory() as session:
+                return await IngestService(session).get_highest_queued_year(source=source)
         return await _with_db_retry(_run)
 
     async def update_status_async(

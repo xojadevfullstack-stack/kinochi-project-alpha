@@ -30,7 +30,7 @@ async def test_copy_only_aborts_before_fast_download_on_copy_error(tmp_path):
 async def test_run_catalog_worker_tick_respects_daily_cap_sources_and_session_guard(monkeypatch):
     from scraper import catalog_worker
 
-    assert set(catalog_worker.FORWARD_ONLY_SOURCES) == {"uzmovi", "asilmedia", "anitoob"}
+    assert set(catalog_worker.FORWARD_ONLY_SOURCES) == {"asilmedia", "anitoob"}
 
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.setenv("AUTO_CONTENT_ENABLED", "true")
@@ -53,8 +53,8 @@ async def test_run_catalog_worker_tick_respects_daily_cap_sources_and_session_gu
         res_cap = await catalog_worker.run_catalog_worker_tick()
     assert res_cap["skipped"] == "daily_limit"
 
-    # 3. Under cap -> claims uzmovi/asilmedia item, runs copy_only=True, disconnects client
-    fake_item = MagicMock(id="uzmovi_555", source="uzmovi", title="Test Kino")
+    # 3. Under cap -> claims asilmedia item, runs copy_only=True, disconnects client
+    fake_item = MagicMock(id="asilmedia_555", source="asilmedia", title="Test Kino")
     fake_qm = MagicMock()
     fake_qm.recover_stale_in_progress_async = AsyncMock(return_value=0)
     fake_qm.claim_next_async = AsyncMock(return_value=fake_item)
@@ -78,7 +78,7 @@ async def test_run_catalog_worker_tick_respects_daily_cap_sources_and_session_gu
         res_ok = await catalog_worker.run_catalog_worker_tick()
 
     assert res_ok["processed"] == 1
-    assert res_ok["source"] == "uzmovi"
+    assert res_ok["source"] == "asilmedia"
     assert mock_cls.call_args.kwargs["copy_only"] is True
     fake_tg.disconnect.assert_awaited_once()
 
@@ -292,18 +292,18 @@ async def test_claim_forward_item_prioritizes_deficit_media_types_before_anime()
 
     async def _fake_claim(worker_id="render_forward", source=None, media_type=None):
         calls.append((source, media_type))
-        if source == "uzmovi" and media_type == "series":
-            return MagicMock(id="uzmovi_77", source="uzmovi", media_type="series")
+        if source == "asilmedia" and media_type == "series":
+            return MagicMock(id="asilmedia_77", source="asilmedia", media_type="series")
         return None
 
     fake_qm = MagicMock(claim_next_async=AsyncMock(side_effect=_fake_claim))
     order = ["multfilm", "dorama", "series", "movie", "anime"]
     item = await catalog_worker._claim_forward_item(fake_qm, prefer_idx=0, media_order=order)
 
-    assert item is not None and item.source == "uzmovi"
-    # Before matching uzmovi/series, only multfilm, dorama, and series on non-anime sources were tried — zero anitoob/anime calls!
+    assert item is not None and item.source == "asilmedia"
+    # Before matching asilmedia/series, only multfilm, dorama, and series on non-anime sources were tried — zero anitoob/anime calls!
     assert all(src != "anitoob" and mt != "anime" for src, mt in calls)
-    assert [mt for _, mt in calls[:4]] == ["multfilm", "multfilm", "dorama", "dorama"]
+    assert [mt for _, mt in calls[:2]] == ["multfilm", "dorama"]
 
 
 @pytest.mark.asyncio

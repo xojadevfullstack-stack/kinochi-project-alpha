@@ -567,3 +567,8 @@
 ## Topic-Scoped Notification Bus (`message_thread_id` Routing)
 - Concept: **Topic-Scoped Alert & Preview Bus** — Worker/SMM/shikoyat xabarlari hamda `SEMI_AUTO` tasdiq kliplarini admin shaxsiy DM'iga (`ADMIN_TELEGRAM_ID`) emas, yagona superguruh (`AUTO_TOPIC_CHAT_ID`) ichidagi alohida `message_thread_id` topiklariga (`smm cliplar=10000`, `Botdagi Hatolar=13514`, `posterlar=9998`) yo'naltirish shaxsiy chatni shovqindan tozalaydi va har bir jarayonni o'z mavzusida saqlaydi.
 - Analogy: Barcha xodimlar hisobot va nosozlik xatlarini boshliqning shaxsiy SMS raqamiga emas, ofisdagi maxsus "SMM bo'limi" va "Texnik xatolar" qutilariga tashlashi.
+
+
+## Pre-Flight Quota Gate & Reverse-Year Drain (`2026 -> 2025`)
+- Concept: **Pre-Flight Quota Gate + Single-Video Active-Year Claiming** — Kunlik `30` video limitli `@asilmediabot` da sifat tugmasini bosishdan *oldin* `card_msg` + `enrich_movie_smart` + `dup_checker` orqali TMDb/dublikat/axlat (`CAMRip`/`Treyler`) ni to‘sish hamda `get_highest_queued_year` (`2026 -> 2025`) ichida yakka filmlarni seriallardan oldin olish limit isrofini nolga tushiradi.
+- Analogy: Kuniga atigi `30` ta chipta beriladigan poezdga avval hujjati aniq va manzili to‘g‘ri eng yangi (`2026`) yo‘lovchilarni chiqarish — chiptani manzilsiz yo‘lovchiga berib kuydirmaslik.

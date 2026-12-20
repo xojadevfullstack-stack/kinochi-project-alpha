@@ -17,8 +17,17 @@ from scraper.queue_manager import QueueManager
 from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
 
 logger = logging.getLogger(__name__)
-FORWARD_ONLY_SOURCES: tuple[str, ...] = ("uzmovi", "asilmedia", "anitoob")
-NON_ANIME_SOURCES: tuple[str, ...] = ("uzmovi", "asilmedia")
+FORWARD_ONLY_SOURCES: tuple[str, ...] = ("asilmedia", "anitoob")
+NON_ANIME_SOURCES: tuple[str, ...] = ("asilmedia",)
+_TRASH_TITLE_RE = re.compile(
+    r"\b(?:camrip|hdts|ts|telesync|treyler|trailer|tizer|teaser|anons|tez\s+kunda)\b",
+    re.IGNORECASE,
+)
+
+
+def is_trash_ingest_title(title: str, description: str = "") -> bool:
+    """Return True for trailers, CAMRip/TS rips, or announcements that waste donor quota."""
+    return bool(_TRASH_TITLE_RE.search(f"{title or ''} {description or ''}"))
 DEFAULT_CATALOG_TARGET_SHARES: dict[str, float] = {
     "movie": 0.35,
     "series": 0.25,
@@ -378,6 +387,26 @@ async def _hydrate_source_cooldowns_from_db(session_factory: Any = None) -> None
         return
 
 
+async def resolve_active_cascade_year(
+    session_factory: Any = None,
+    sources: tuple[str, ...] = NON_ANIME_SOURCES,
+) -> int | None:
+    """Return highest queued year (e.g. 2026) so autopilot drains it before stepping down to 2025."""
+    if session_factory is None:
+        from app.infrastructure.db.session import async_session_factory
+        session_factory = async_session_factory
+    from app.application.ingest_service import IngestService
+
+    years: list[int] = []
+    async with session_factory() as db:
+        svc = IngestService(db)
+        for src in sources:
+            yr = await svc.get_highest_queued_year(source=src)
+            if yr is not None:
+                years.append(yr)
+    return max(years) if years else None
+
+
 async def _claim_forward_item(
     qm: QueueManager,
     worker_id: str = "render_forward",
@@ -387,7 +416,7 @@ async def _claim_forward_item(
     allow_anime_source: bool = True,
     min_priority: int = 0,
 ) -> Any:
-    """Claim one queued item ordered by deficit media_types first, skipping sources in flood cooldown."""
+    """Claim one queued item ordered by active newest year (2026->2025), single-video first, skipping cooled sources."""
     now_mono = time.monotonic()
     offset = (datetime.now(TASHKENT_TZ).hour if prefer_idx is None else prefer_idx) % len(FORWARD_ONLY_SOURCES)
     ordered = FORWARD_ONLY_SOURCES[offset:] + FORWARD_ONLY_SOURCES[:offset]
@@ -408,15 +437,27 @@ async def _claim_forward_item(
             if item is not None:
                 return item
         return None
+
+    active_year: int | None = None
+    non_anime_ready = [s for s in ready if s in NON_ANIME_SOURCES]
+    if non_anime_ready and callable(getattr(type(qm), "get_highest_queued_year_async", None)):
+        yrs = [y for s in non_anime_ready if (y := await qm.get_highest_queued_year_async(source=s)) is not None]
+        active_year = max(yrs) if yrs else None
+
     if media_order:
-        non_anime_ready = [s for s in ready if s in NON_ANIME_SOURCES]
+        # Within active year on @asilmediabot, claim single-file movies/multfilms before multi-episode series/doramas.
+        single_first = [m for m in media_order if m in ("multfilm", "movie")]
+        multi_later = [m for m in media_order if m in ("dorama", "series")]
+        tail_other = [m for m in media_order if m not in ("multfilm", "movie", "dorama", "series")]
+        ordered_types = single_first + multi_later + tail_other if active_year is not None else media_order
         allow_anime = media_order[0] == "anime"
-        for mtype in media_order:
+        for mtype in ordered_types:
             if mtype == "anime" and not allow_anime:
                 continue
             srcs = ready if mtype == "anime" else non_anime_ready
             for src in srcs:
-                item = await qm.claim_next_async(worker_id=worker_id, source=src, media_type=mtype, **extra_kw)
+                claim_yr_kw = {"year": active_year} if (active_year is not None and src in NON_ANIME_SOURCES) else {}
+                item = await qm.claim_next_async(worker_id=worker_id, source=src, media_type=mtype, **extra_kw, **claim_yr_kw)
                 if item is not None:
                     return item
 
@@ -629,7 +670,7 @@ async def _sync_inline_year_step(year: int | None = None, limit: int = 20) -> in
     await dup.refresh_cache()
     qm = QueueManager()
     queued = 0
-    bots = [("asilmediabot", "asilmedia", str(target_year)), ("UzmovieTV_Bot", "uzmovi", f"year:{target_year}")]
+    bots = [("asilmediabot", "asilmedia", str(target_year))]
     try:
         for bot, source_name, query in bots:
             try:
@@ -640,7 +681,7 @@ async def _sync_inline_year_step(year: int | None = None, limit: int = 20) -> in
             for r in (results or [])[:limit]:
                 title = (getattr(r, "title", None) or "").strip()
                 desc = (getattr(r, "description", None) or "").strip()
-                if not title:
+                if not title or is_trash_ingest_title(title, desc):
                     continue
                 mtype = _detect_inline_media_type(title, desc)
                 dup_res = await dup.check(title=title, year=target_year, media_type=mtype)
@@ -698,7 +739,7 @@ async def supervised_run_catalog_worker() -> None:
             if inline_sync_on and tick_idx % 3 == 0:
                 try:
                     raw_yr = os.getenv("INLINE_SYNC_YEAR", "").strip()
-                    sync_yr = int(raw_yr) if raw_yr.isdigit() else None
+                    sync_yr = int(raw_yr) if raw_yr.isdigit() else await resolve_active_cascade_year()
                     await asyncio.wait_for(
                         _sync_inline_year_step(year=sync_yr, limit=15),
                         timeout=30.0,

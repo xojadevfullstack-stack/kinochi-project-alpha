@@ -2747,11 +2747,17 @@ class TelethonModeratorPipeline:
             )
             return False
 
+        # 1b. Zero-waste Pre-Flight: trash/trailer check BEFORE contacting donor bot
+        if re.search(r"\b(?:camrip|hdts|ts|telesync|treyler|trailer|tizer|teaser|anons|tez\s+kunda)\b", f"{item.title or ''} {getattr(item, 'url', None) or ''}", re.IGNORECASE):
+            logger.warning(f"🗑️ [PREFLIGHT AX-LAT]: '{item.title}' -> rejected (donor bot so'ralmadi)")
+            QueueManager().update_status(item.id, "rejected", error_message="trash_or_trailer_preflight")
+            return False
+
         # 2. Botdan video olish (video_msg va card_msg olinadi)
         print(f"  🔍 '{item.title}' bo'yicha @{target_bot} botidan video qidirilmoqda...", flush=True)
         video_msg = await self._fetch_video(item=item, target_bot=target_bot)
         if not video_msg:
-            if getattr(item, "status", None) == "needs_review":
+            if getattr(item, "status", None) in ("needs_review", "already_exists", "rejected"):
                 return False
 
             # M6: Agar item movie sifatida kelgan bo'lsa, ammo donor bot serial tugmalarini qaytargan bo'lsa
@@ -5995,6 +6001,7 @@ class TelethonModeratorPipeline:
         code: Optional[str] = None
     ) -> Optional[Message]:
         self._last_card_msg = None
+        self._current_fetch_item = item
         actual_bot = target_bot
         if item and getattr(item, "source", None) == "asilmedia":
             actual_bot = "asilmediabot"
@@ -6448,6 +6455,50 @@ class TelethonModeratorPipeline:
             return None
 
         self._last_card_msg = card_msg
+
+        # 2b. Zero-waste Preflight: card_msg asosida TMDb va dublikat tekshiruvi (@asilmediabot sifat tugmasini bosishdan OLDIN)
+        cur_item = getattr(self, "_current_fetch_item", None)
+        if self.copy_only and cur_item is not None and getattr(cur_item, "status", None) != "manually_verified":
+            card_text = getattr(card_msg, "text", None) or ""
+            pre_meta = await enrich_movie_smart(
+                raw_title=clean_movie_title(cur_item.title) or cur_item.title,
+                year=year or getattr(cur_item, "year", None),
+                original_title=getattr(cur_item, "original_title", None),
+                source_poster=getattr(cur_item, "poster_url", None),
+                source_desc=card_text or None,
+                caption=card_text,
+                item_url=getattr(cur_item, "url", None),
+                media_type=getattr(cur_item, "media_type", "movie"),
+                tmdb_id=getattr(cur_item, "tmdb_id", None),
+            )
+            if isinstance(pre_meta, dict):
+                if pre_meta.get("tmdb_content_type") == "tv" and getattr(cur_item, "media_type", "movie") == "movie":
+                    cur_item.status = "needs_review"
+                    QueueManager().update_status(cur_item.id, "needs_review", error_message="media_type_conflict:preflight=movie,tmdb=tv")
+                    return None
+                if not pre_meta.get("tmdb_id"):
+                    logger.warning(f"🛡️ [PREFLIGHT TMDB]: '{cur_item.title}' TMDb topilmadi -> needs_review (@asilmediabot video limiti saqlandi)")
+                    cur_item.status = "needs_review"
+                    QueueManager().update_status(cur_item.id, "needs_review", error_message="missing_tmdb_id_preflight")
+                    return None
+                sec_dup = await self.dup_checker.check(
+                    title=pre_meta.get("title") or cur_item.title,
+                    year=pre_meta.get("release_year") or year,
+                    original_title=pre_meta.get("original_title"),
+                    media_type="movie",
+                    tmdb_id=pre_meta.get("tmdb_id"),
+                    url=getattr(cur_item, "url", None),
+                )
+                if sec_dup.match_type == "possible_duplicate":
+                    cur_item.status = "needs_review"
+                    QueueManager().update_status(cur_item.id, "needs_review", error_message=sec_dup.reason or "possible_duplicate")
+                    return None
+                if sec_dup.is_duplicate:
+                    cur_item.status = "already_exists"
+                    QueueManager().update_status(
+                        cur_item.id, "already_exists", error_message=f"Bazada mavjud: {sec_dup.reason} (ID: {sec_dup.matched_id})"
+                    )
+                    return None
 
         # 3. Sifatlar kaskadi (Quality Ladder): 4K -> 1080p -> 720p -> 480p
         vm, q_name = await self._fetch_video_with_quality_ladder(card_msg, bot, max_file_size_mb=max_file_size_mb)
