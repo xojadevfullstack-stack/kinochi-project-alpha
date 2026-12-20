@@ -541,3 +541,8 @@
 ## Widget Origin Allowlist & Env Secret Isolation
 - Tashqi vidjet (`iframe`) manzillarini qat'iy domen ro'yxati (`isSafeTapsWidgetUrl`) bilan tekshirish begona skriptlar qo'shilishini bloklaydi, `?token=` kabi kalitlarni esa git kodida emas, faqat `.env.local` yoki Admin Panelda saqlash xavfsizlikni ta'minlaydi.
 - Analogy: Do'konga faqat bankning muhrlangan rasmiy kassa terminalini qo'yish va terminal kalitini peshtaxtaga yozib qo'ymasdan seyfdan berish kabi — xaridor bemalol to'lov qiladi, lekin begona qurilma ulana olmaydi.
+
+
+## Bot API Forward-to-Copy File-ID Extraction
+- Concept: **Server-Side Forward+Copy Bridge (`BOT_TOKEN`)** — Bot API da `copyMessage` faqat `message_id` qaytarib `file_id` bermaydi, Userbot esa `2 GB` dan katta (`2.7 GB`) faylni yuklay olmaydi; vaqtincha `forwardMessage` bilan `BOT_TOKEN` ga yaroqli `file_id` ni olib, darhol toza `copyMessage` yuborish va vaqtinchalik forwardni o'chirish har qanday hajmdagi tayyor Telegram videosini zero-upload indekslaydi.
+- Analogy: Omborchi yuk mashinasidagi tayyor qutini qayta qadoqlab tushirmasdan, shtrix-kod skaneriga bir soniya tutib kodni yozib olgach, toza yorliq bilan javonga qo'yishi.
