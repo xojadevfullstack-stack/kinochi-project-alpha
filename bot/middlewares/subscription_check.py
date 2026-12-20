@@ -147,6 +147,11 @@ class SubscriptionMiddleware(BaseMiddleware):
         event: Message | CallbackQuery,
         data: Dict[str, Any]
     ) -> Any:
+        if isinstance(event, Message):
+            chat_type = getattr(getattr(event, "chat", None), "type", None)
+            if isinstance(chat_type, str) and chat_type != "private":
+                return await handler(event, data)
+
         user_id = event.from_user.id if event.from_user else None
         if not user_id:
             return await handler(event, data)

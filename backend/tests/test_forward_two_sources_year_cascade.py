@@ -217,3 +217,29 @@ async def test_asilmedia_preflight_blocks_trash_missing_tmdb_and_duplicates_befo
     assert vid2 is None
     mock_ladder2.assert_not_awaited()
     assert mock_qm.update_status.call_args.args[1] == "already_exists"
+
+
+@pytest.mark.asyncio
+async def test_get_highest_queued_year_ignores_bogus_future_years():
+    from app.application.ingest_service import IngestService
+    from app.infrastructure.db.models.ingest_item import IngestItemModel
+    from app.infrastructure.db.session import Base
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[IngestItemModel.__table__]))
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with session_factory() as db:
+        db.add_all([
+            IngestItemModel(source="asilmedia", source_id="18914", media_type="movie", title="yil Gongkong", year=2046, priority=0, status="queued"),
+            IngestItemModel(source="asilmedia", source_id="18859", media_type="movie", title="Real 2026", year=2026, priority=0, status="queued"),
+        ])
+        await db.commit()
+
+    async with session_factory() as db:
+        svc = IngestService(db)
+        highest = await svc.get_highest_queued_year(source="asilmedia")
+
+    await engine.dispose()
+    assert highest == 2026

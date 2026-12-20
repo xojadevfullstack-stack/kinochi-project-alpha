@@ -130,15 +130,40 @@ def extract_season_num_from_caption(caption: str | None) -> int | None:
             return int(m.group(1))
     return None
 
+_VIDEO_DOC_EXTENSIONS = (".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v")
+
+
 def extract_media_info(message: Message) -> tuple[str | None, str | None]:
     """Videodan telegram_file_id va file_name oladi."""
     if message.video:
         return message.video.file_id, message.video.file_name
     elif message.document:
-        mime_type = message.document.mime_type or ""
-        if mime_type.startswith("video/"):
+        mime_type = (message.document.mime_type or "").lower()
+        file_name = message.document.file_name or ""
+        ext_ok = file_name.lower().endswith(_VIDEO_DOC_EXTENSIONS)
+        if mime_type.startswith("video/") or (ext_ok and mime_type in ("", "application/octet-stream", "application/x-matroska")):
             return message.document.file_id, message.document.file_name
     return None, None
+
+
+def _format_gate_rejection_reason(resp) -> str:
+    """Backend 400 Admission Gate javobidan qisqa sabab matnini ajratadi."""
+    try:
+        body = resp.json() if callable(getattr(resp, "json", None)) else {}
+    except Exception:
+        body = {}
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict):
+        defects = detail.get("defects") or []
+        msgs = [str(d.get("message") or d.get("code") or "").strip() for d in defects if isinstance(d, dict)]
+        msgs = [m for m in msgs if m]
+        if msgs:
+            return "; ".join(msgs[:2])
+        if detail.get("message"):
+            return str(detail["message"])
+    elif isinstance(detail, str) and detail.strip():
+        return detail.strip()
+    return "Admission gate tekshiruvidan o'tmadi"
 
 
 async def safe_copy_message_with_retry(
@@ -303,10 +328,15 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
             "duration": video_duration
         })
         if resp.status_code == 400:
+            reason_txt = _format_gate_rejection_reason(resp)
             logger.warning(
                 f"[AUTO_INDEX DECISION] chat={message.chat.id} topic={message.message_thread_id} msg_id={message.message_id} "
-                f"decision=REJECTED_GATE reason=Admission gate final_check rejected movie video write"
+                f"decision=REJECTED_GATE reason={reason_txt}"
             )
+            try:
+                await message.reply(f"⚠️ Video qabul qilinmadi: {reason_txt}")
+            except Exception as reply_err:
+                logger.debug(f"400 rad etish xabarini yuborishda xatolik: {reply_err}")
             return
         if resp.status_code == 409:
             logger.warning(
@@ -556,10 +586,15 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
                 "duration": video_duration
             })
             if resp.status_code == 400:
+                reason_txt = _format_gate_rejection_reason(resp)
                 logger.warning(
                     f"[AUTO_INDEX DECISION] chat={msg.chat.id} topic={msg.message_thread_id} msg_id={msg.message_id} "
-                    f"decision=REJECTED_GATE reason=Admission gate final_check rejected episode video write"
+                    f"decision=REJECTED_GATE reason={reason_txt}"
                 )
+                try:
+                    await msg.reply(f"⚠️ <b>{ep_num}-qism</b> qabul qilinmadi: {html.escape(reason_txt)}", parse_mode="HTML")
+                except Exception as reply_err:
+                    logger.debug(f"400 rad etish xabarini yuborishda xatolik: {reply_err}")
                 continue
             if resp.status_code == 409:
                 logger.warning(

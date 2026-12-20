@@ -1,0 +1,95 @@
+"""RED/GREEN tests for auto-index group middleware bypass, document extension support, and 400 error replies."""
+import os
+import sys
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from aiogram.types import Chat, Document, Message, User
+
+BOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if BOT_DIR not in sys.path:
+    sys.path.insert(0, BOT_DIR)
+
+from config import settings
+from handlers.auto_index import extract_media_info, process_movie_message
+from middlewares.subscription_check import SubscriptionMiddleware
+
+
+@pytest.mark.asyncio
+async def test_subscription_middleware_skips_supergroup_messages():
+    middleware = SubscriptionMiddleware()
+    handler = AsyncMock(return_value="ok")
+
+    msg = MagicMock(spec=Message)
+    msg.from_user = User(id=1087968824, is_bot=True, first_name="GroupAnonymousBot")
+    msg.chat = Chat(id=-1003847632555, type="supergroup")
+    msg.text = None
+    msg.answer = AsyncMock()
+
+    mock_bot = MagicMock()
+    mock_bot.get_chat_member = AsyncMock()
+
+    with patch("middlewares.subscription_check._get_channels_cached", new_callable=AsyncMock) as mock_ch:
+        mock_ch.return_value = [
+            {"id": 4, "channel_id": -1004330292996, "channel_username": "MediaPlusOfficial", "channel_title": "Kino"}
+        ]
+        result = await middleware(handler, msg, {"bot": mock_bot})
+
+    assert result == "ok"
+    handler.assert_awaited_once_with(msg, {"bot": mock_bot})
+    mock_bot.get_chat_member.assert_not_called()
+    msg.answer.assert_not_called()
+
+
+def test_extract_media_info_accepts_video_document_by_extension():
+    doc_mkv = MagicMock(spec=Document)
+    doc_mkv.file_id = "doc_mkv_1"
+    doc_mkv.file_name = "Birinchi.qasoskor.2011.mkv"
+    doc_mkv.mime_type = "application/octet-stream"
+
+    msg_mkv = MagicMock(spec=Message)
+    msg_mkv.video = None
+    msg_mkv.document = doc_mkv
+    assert extract_media_info(msg_mkv) == ("doc_mkv_1", "Birinchi.qasoskor.2011.mkv")
+
+    doc_txt = MagicMock(spec=Document)
+    doc_txt.file_id = "doc_txt_1"
+    doc_txt.file_name = "notes.txt"
+    doc_txt.mime_type = "text/plain"
+
+    msg_txt = MagicMock(spec=Message)
+    msg_txt.video = None
+    msg_txt.document = doc_txt
+    assert extract_media_info(msg_txt) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_process_movie_message_replies_on_400_gate_rejection():
+    msg = MagicMock(spec=Message)
+    msg.message_id = 101
+    msg.message_thread_id = 13610
+    msg.chat = Chat(id=-1003847632555, type="supergroup")
+    msg.video = MagicMock(file_id="vid_1", file_name="cap.mp4", duration=7140)
+    msg.document = None
+    msg.reply = AsyncMock()
+
+    storage_msg = MagicMock(message_id=5555)
+    resp_400 = MagicMock()
+    resp_400.status_code = 400
+    resp_400.json.return_value = {
+        "detail": {
+            "message": "Admission gate final_check xatosi",
+            "defects": [{"code": "duration_missing", "message": "Video davomiyligi noma'lum"}],
+        }
+    }
+
+    movie = {"id": 1035, "title": "Birinchi qasoskor", "code": "FLB7SL", "release_year": 2011, "translations": []}
+    with patch.object(settings, "STORAGE_CHANNEL_ID", -1003762157591), \
+         patch.object(settings, "AUTO_INDEX_DRY_RUN", False), \
+         patch("handlers.auto_index.safe_copy_message_with_retry", AsyncMock(return_value=storage_msg)), \
+         patch("handlers.auto_index.api_client.client.post", AsyncMock(return_value=resp_400)):
+        await process_movie_message(msg, MagicMock(), movie)
+
+    msg.reply.assert_awaited_once()
+    reply_text = msg.reply.call_args.args[0]
+    assert "qabul qilinmadi" in reply_text.lower() or "davomiyligi" in reply_text.lower()

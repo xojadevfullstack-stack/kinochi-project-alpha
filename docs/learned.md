@@ -572,3 +572,8 @@
 ## Pre-Flight Quota Gate & Reverse-Year Drain (`2026 -> 2025`)
 - Concept: **Pre-Flight Quota Gate + Single-Video Active-Year Claiming** — Kunlik `30` video limitli `@asilmediabot` da sifat tugmasini bosishdan *oldin* `card_msg` + `enrich_movie_smart` + `dup_checker` orqali TMDb/dublikat/axlat (`CAMRip`/`Treyler`) ni to‘sish hamda `get_highest_queued_year` (`2026 -> 2025`) ichida yakka filmlarni seriallardan oldin olish limit isrofini nolga tushiradi.
 - Analogy: Kuniga atigi `30` ta chipta beriladigan poezdga avval hujjati aniq va manzili to‘g‘ri eng yangi (`2026`) yo‘lovchilarni chiqarish — chiptani manzilsiz yo‘lovchiga berib kuydirmaslik.
+
+
+## Supergroup Middleware Isolation & Bogus Future-Year Clamp
+- Concept: **Private-Only Subscription Gate & Calendar Year Bound (`year <= current + 1`)** — Majburiy kanal obunasi (`SubscriptionMiddleware`) faqat shaxsiy (`private`) bot chatiga qo‘llanilishi kerak, aks holda superguruh topikidagi anonim admin videolari `auto_index` ga yetmaydi; kaskadli yil tanlashda esa `"2046"` kabi film nomidan xato ajralgan yilni `current_year + 1` bilan cheklamaslik barcha `2026` navbatini to‘xtatib qo‘yadi.
+- Analogy: Do‘kon kirishidagi chipta nazoratchisini orqa yuk eshigiga qo‘ymaslik (yuk mashinalarini ushlab qolmasligi uchun) va omborda "2046" deb nomlangan eski kitobni "2046-yilgi yangi kitob" deb eng tepaga chiqarib qo‘ymaslik.

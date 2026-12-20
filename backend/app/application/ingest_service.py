@@ -154,22 +154,6 @@ class IngestService:
         await self.session.refresh(item)
         return item
 
-    async def get_highest_queued_year(
-        self,
-        source: Optional[str] = None,
-        min_year: int = 1900,
-    ) -> Optional[int]:
-        """Return highest non-null release year currently queued (2026 -> 2025 -> ...)."""
-        stmt = select(func.max(IngestItemModel.year)).where(
-            IngestItemModel.status == "queued",
-            IngestItemModel.year.isnot(None),
-            IngestItemModel.year >= int(min_year),
-        )
-        if source and source != "all":
-            stmt = stmt.where(IngestItemModel.source == source.lower())
-        val = (await self.session.execute(stmt)).scalar_one_or_none()
-        return int(val) if val is not None else None
-
     async def set_status(
         self,
         item_id_or_key: int | Tuple[str, str],
@@ -236,12 +220,15 @@ class IngestService:
         self,
         source: Optional[str] = None,
         min_year: int = 1900,
+        max_year: Optional[int] = None,
     ) -> Optional[int]:
-        """Return highest non-null release year currently queued (2026 -> 2025 -> ...)."""
+        """Return highest non-null release year currently queued (ignoring bogus future years > current+1)."""
+        upper = int(max_year) if max_year is not None else (datetime.now(timezone.utc).year + 1)
         stmt = select(func.max(IngestItemModel.year)).where(
             IngestItemModel.status == "queued",
             IngestItemModel.year.isnot(None),
             IngestItemModel.year >= int(min_year),
+            IngestItemModel.year <= upper,
         )
         if source and source != "all":
             stmt = stmt.where(IngestItemModel.source == source.lower())
