@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     # Must match BOT_API_SECRET in backend/.env
     BOT_API_SECRET: str = ""
     WEBSITE_URL: str = "https://kinochi-project-alpha.vercel.app"
-    BOT_USERNAME: str = "kinochi_mvp_bot"
+    BOT_USERNAME: str = "MediaPlusOfficialBot"
 
     # Incident fix flags
     AUTO_CONTENT_ENABLED: bool = False

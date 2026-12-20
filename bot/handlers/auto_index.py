@@ -174,6 +174,115 @@ def extract_media_info(message: Message) -> tuple[str | None, str | None]:
     return None, None
 
 
+_BOT_USERNAME_CACHE: dict[str, str] = {}
+
+
+def _format_duration_uz(seconds: int | None) -> str:
+    if not seconds or int(seconds) <= 0:
+        return ""
+    total_min = int(round(int(seconds) / 60))
+    hours, mins = divmod(total_min, 60)
+    return f"{hours}s {mins}d" if hours else f"{mins}d"
+
+
+async def _resolve_bot_username(bot: Bot | None) -> str:
+    tok = getattr(bot, "token", None)
+    cache_key = str(tok) if isinstance(tok, str) and tok else ""
+    if cache_key and cache_key in _BOT_USERNAME_CACHE:
+        return _BOT_USERNAME_CACHE[cache_key]
+    get_me = getattr(bot, "get_me", None)
+    if callable(get_me):
+        try:
+            me = await get_me()
+            uname = (getattr(me, "username", None) or "").strip().lstrip("@")
+            if uname:
+                if cache_key:
+                    _BOT_USERNAME_CACHE[cache_key] = uname
+                return uname
+        except Exception:
+            pass
+    cfg_uname = (getattr(settings, "BOT_USERNAME", "") or "MediaPlusOfficialBot").strip().lstrip("@")
+    if cfg_uname == "kinochi_mvp_bot":
+        cfg_uname = "MediaPlusOfficialBot"
+    return cfg_uname
+
+
+def build_movie_indexed_reply(
+    movie: dict,
+    storage_msg_id: int,
+    duration_sec: int | None,
+    bot_username: str,
+    website_url: str,
+) -> str:
+    title = html.escape(str(movie.get("title") or "Noma'lum kino"))
+    year = movie.get("release_year")
+    year_part = f" ({int(year)})" if year else ""
+    short_code = str(movie.get("short_code") or "").strip()
+    code = str(movie.get("code") or "").strip()
+    primary_code = short_code or code or str(movie.get("id") or "")
+    code_display = (
+        f"<code>{html.escape(short_code)}</code> (<code>{html.escape(code)}</code>)"
+        if short_code and code and short_code != code
+        else f"<code>{html.escape(primary_code)}</code>"
+    )
+    meta_parts = []
+    dur_txt = _format_duration_uz(duration_sec)
+    if dur_txt:
+        meta_parts.append(f"⏱ <b>Davomiyligi:</b> {dur_txt}")
+    meta_parts.append("💾 <b>Til:</b> O'zbekcha")
+    storage_parts = [f"📦 <b>Storage:</b> #{storage_msg_id}"]
+    if movie.get("id"):
+        storage_parts.append(f"🆔 <b>ID:</b> #{movie['id']}")
+    site_base = (website_url or "https://kinochi-project-alpha.vercel.app").rstrip("/")
+    links = [f'<a href="https://t.me/{html.escape(bot_username)}?start={html.escape(primary_code)}">Botda ochish</a>']
+    if primary_code:
+        links.append(f'<a href="{html.escape(site_base)}/movie/{html.escape(primary_code)}">Saytda ko\'rish</a>')
+    return "\n".join([
+        "✅ <b>Kino videosi saqlandi va indekslandi.</b>",
+        f"🎬 <b>{title}</b>{year_part}",
+        f"🔑 <b>Kod:</b> {code_display}",
+        "  •  ".join(meta_parts),
+        "  •  ".join(storage_parts),
+        "🔗 " + "  •  ".join(links),
+    ])
+
+
+def build_series_episode_indexed_reply(
+    series: dict,
+    season_num: int,
+    ep_num: int,
+    ep_code: str,
+    storage_msg_id: int,
+    duration_sec: int | None,
+    is_update: bool,
+    bot_username: str,
+    website_url: str,
+) -> str:
+    header = (
+        f"🔄 <b>{ep_num}-qism</b> videosi yangilandi."
+        if is_update
+        else f"✅ <b>{ep_num}-qism</b> saqlandi va indekslandi."
+    )
+    title = html.escape(str(series.get("title") or "Noma'lum serial"))
+    sid = series.get("id")
+    meta_parts = []
+    dur_txt = _format_duration_uz(duration_sec)
+    if dur_txt:
+        meta_parts.append(f"⏱ <b>Davomiyligi:</b> {dur_txt}")
+    meta_parts.append(f"📦 <b>Storage:</b> #{storage_msg_id}")
+    site_base = (website_url or "https://kinochi-project-alpha.vercel.app").rstrip("/")
+    links = [f'<a href="https://t.me/{html.escape(bot_username)}?start={html.escape(str(ep_code))}">Botda ochish</a>']
+    if sid:
+        links.append(f'<a href="{html.escape(site_base)}/series/{sid}">Saytda ko\'rish</a>')
+    return "\n".join([
+        header,
+        f"📺 <b>{title}</b> ({season_num}-mavsum)",
+        f"🔑 <b>Qism kodi:</b> <code>{html.escape(str(ep_code))}</code>  •  <b>Serial:</b> <code>s_{sid}</code>",
+        "  •  ".join(meta_parts),
+        "🔗 " + "  •  ".join(links),
+    ])
+
+
 def _format_gate_rejection_reason(resp) -> str:
     """Backend 400 Admission Gate javobidan qisqa sabab matnini ajratadi."""
     try:
@@ -375,8 +484,22 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
             )
             return
         resp.raise_for_status()
-        _record_diag(message, "INDEXED_MOVIE", f"code={movie['code']}")
-        await message.reply(f"✅ Kino videosi saqlandi va indekslandi. Kod: `{movie['code']}`", parse_mode="Markdown")
+        try:
+            linked = resp.json()
+            if isinstance(linked, dict) and linked.get("id"):
+                movie = {**movie, **linked}
+        except Exception:
+            pass
+        _record_diag(message, "INDEXED_MOVIE", f"code={movie.get('short_code') or movie.get('code')}")
+        bot_uname = await _resolve_bot_username(bot)
+        reply_html = build_movie_indexed_reply(
+            movie=movie,
+            storage_msg_id=storage_msg_id,
+            duration_sec=video_duration,
+            bot_username=bot_uname,
+            website_url=getattr(settings, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
+        )
+        await message.reply(reply_html, parse_mode="HTML", disable_web_page_preview=True)
 
         # Smart Notification for Collection/Franchise subscribers
         try:
@@ -641,20 +764,20 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
                 f"code={ep_code} | "
                 f"status=DB_COMMITTED"
             )
-            if is_update:
-                await msg.reply(
-                    f"🔄 <b>{ep_num}-qism</b> videosi yangilandi.\n"
-                    f"🔑 Qism kodi: <code>{ep_code}</code>\n"
-                    f"📺 Serial kodi: <code>s_{series['id']}</code>",
-                    parse_mode="HTML"
-                )
-            else:
-                await msg.reply(
-                    f"✅ <b>{ep_num}-qism</b> saqlandi va indekslandi.\n"
-                    f"🔑 Qism kodi: <code>{ep_code}</code>\n"
-                    f"📺 Serial kodi: <code>s_{series['id']}</code>",
-                    parse_mode="HTML"
-                )
+            bot_uname = await _resolve_bot_username(bot)
+            ep_reply = build_series_episode_indexed_reply(
+                series=series,
+                season_num=s_num,
+                ep_num=ep_num,
+                ep_code=ep_code,
+                storage_msg_id=storage_msg_id,
+                duration_sec=video_duration,
+                is_update=bool(is_update),
+                bot_username=bot_uname,
+                website_url=getattr(settings, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
+            )
+            await msg.reply(ep_reply, parse_mode="HTML", disable_web_page_preview=True)
+            if not is_update:
                 # Obunachilarga yangi qism chiqqani haqida bildirishnoma yuborish
                 try:
                     await api_client.notify_new_episode(

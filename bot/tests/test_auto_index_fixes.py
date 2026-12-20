@@ -108,3 +108,51 @@ def test_bot_and_backend_settings_parse_single_negative_chat_id_env(monkeypatch)
     assert bot_s.AUTO_INDEX_ALLOWED_CHAT_IDS == [-1003847632555]
     assert bot_s.SCRAPER_ACCOUNT_IDS == [8258801367]
     assert be_s.AUTO_INDEX_ALLOWED_CHAT_IDS == [-1003847632555]
+
+
+@pytest.mark.asyncio
+async def test_process_movie_message_sends_informative_reply():
+    msg = MagicMock(spec=Message)
+    msg.message_id = 102
+    msg.message_thread_id = 13610
+    msg.chat = Chat(id=-1003847632555, type="supergroup")
+    msg.video = MagicMock(file_id="vid_1035", file_name="cap.mp4", duration=7451)
+    msg.document = None
+    msg.reply = AsyncMock()
+
+    storage_msg = MagicMock(message_id=8058)
+    resp_200 = MagicMock()
+    resp_200.status_code = 200
+    resp_200.raise_for_status = MagicMock()
+    resp_200.json.return_value = {}
+
+    bot = MagicMock()
+    bot.get_me = AsyncMock(return_value=MagicMock(username="MediaPlusOfficialBot"))
+
+    movie = {
+        "id": 1035,
+        "title": "Birinchi qasoskor",
+        "code": "FLB7SL",
+        "short_code": "5106",
+        "release_year": 2011,
+        "translations": [],
+    }
+    with patch.object(settings, "STORAGE_CHANNEL_ID", -1003762157591), \
+         patch.object(settings, "AUTO_INDEX_DRY_RUN", False), \
+         patch("handlers.auto_index.safe_copy_message_with_retry", AsyncMock(return_value=storage_msg)), \
+         patch("handlers.auto_index.api_client.client.post", AsyncMock(return_value=resp_200)), \
+         patch("handlers.auto_index.api_client.get_movie_franchise_context", AsyncMock(return_value=None)):
+        await process_movie_message(msg, bot, movie)
+
+    msg.reply.assert_awaited_once()
+    reply_text = msg.reply.call_args.args[0]
+    kwargs = msg.reply.call_args.kwargs
+    assert "Birinchi qasoskor" in reply_text
+    assert "(2011)" in reply_text
+    assert "5106" in reply_text
+    assert "FLB7SL" in reply_text
+    assert "8058" in reply_text
+    assert "2s 4d" in reply_text
+    assert "MediaPlusOfficialBot?start=5106" in reply_text
+    assert kwargs.get("parse_mode") == "HTML"
+    assert kwargs.get("disable_web_page_preview") is True
