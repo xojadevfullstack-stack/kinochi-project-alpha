@@ -435,10 +435,11 @@ async def test_pipeline_m1_m2_no_db_write_on_failed_upload_or_missing_s1e1(db_se
              "genres": "Jangari",
              "poster_url": "https://image.tmdb.org/t/p/w500/test.jpg",
          })):
+        mock_qm.return_value.update_status_async = AsyncMock()
         ok = await pipeline._process_pipeline(movie_item, fake_video_msg, target_bot="UzmovieTV_Bot")
         assert ok is False
-        mock_qm.return_value.update_status.assert_called()
-        status_arg = mock_qm.return_value.update_status.call_args[0][1]
+        mock_qm.return_value.update_status_async.assert_called()
+        status_arg = mock_qm.return_value.update_status_async.call_args[0][1]
         assert status_arg == "rejected"
 
     movie_count = (await db_session.execute(select(func.count(MovieModel.id)))).scalar()

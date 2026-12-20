@@ -114,7 +114,9 @@ async def test_create_smart_smm_clip_auto_enables_ad_blur_and_cleans_raw(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_send_admin_smm_preview_sends_buttons_in_semi_auto_and_plain_in_full_auto(tmp_path):
+async def test_send_admin_smm_preview_sends_buttons_in_semi_auto_and_plain_in_full_auto(tmp_path, monkeypatch):
+    monkeypatch.delenv("AUTO_TOPIC_CHAT_ID", raising=False)
+    monkeypatch.delenv("SMM_ADMIN_DM_PREVIEWS", raising=False)
     from scraper.smm_publishers.telegram_pub import send_admin_smm_preview
 
     video = tmp_path / "clip_7.mp4"

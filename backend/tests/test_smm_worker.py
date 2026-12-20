@@ -435,16 +435,31 @@ async def test_process_publish_job_skips_already_published_platforms(db_session,
 def test_smm_worker_imports_gracefully_when_cv2_missing(monkeypatch):
     import importlib
     import sys
+    import scraper as scraper_pkg
 
+    target_mods = ("scraper.video_verifier", "scraper.smm_scene_scorer", "scraper.smm_pipeline", "scraper.smm_worker")
+    saved = {m: sys.modules.get(m) for m in target_mods}
+    saved_attrs = {m.split(".", 1)[1]: getattr(scraper_pkg, m.split(".", 1)[1], None) for m in target_mods}
     monkeypatch.setitem(sys.modules, "cv2", None)
-    for mod in ("scraper.video_verifier", "scraper.smm_scene_scorer", "scraper.smm_pipeline", "scraper.smm_worker"):
-        sys.modules.pop(mod, None)
-    worker_mod = importlib.import_module("scraper.smm_worker")
-    assert hasattr(worker_mod, "get_smm_worker_state")
-    assert hasattr(worker_mod, "process_publish_job")
-    state = worker_mod.get_smm_worker_state()
-    assert "started_at" in state
-    assert "last_tick_at" in state
+    try:
+        for mod in target_mods:
+            sys.modules.pop(mod, None)
+        worker_mod = importlib.import_module("scraper.smm_worker")
+        assert hasattr(worker_mod, "get_smm_worker_state")
+        assert hasattr(worker_mod, "process_publish_job")
+        state = worker_mod.get_smm_worker_state()
+        assert "started_at" in state
+        assert "last_tick_at" in state
+    finally:
+        for mod, orig in saved.items():
+            attr = mod.split(".", 1)[1]
+            if orig is not None:
+                sys.modules[mod] = orig
+                setattr(scraper_pkg, attr, saved_attrs.get(attr) or orig)
+            else:
+                sys.modules.pop(mod, None)
+                if saved_attrs.get(attr) is None and hasattr(scraper_pkg, attr):
+                    delattr(scraper_pkg, attr)
 
 
 @pytest.mark.asyncio

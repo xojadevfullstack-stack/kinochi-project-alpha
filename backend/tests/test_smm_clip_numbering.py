@@ -51,8 +51,10 @@ async def test_assign_clip_number_is_sequential_despite_id_gaps(db_session):
 
 
 @pytest.mark.asyncio
-async def test_telegram_headers_use_clip_number_while_callbacks_use_job_id(tmp_path):
+async def test_telegram_headers_use_clip_number_while_callbacks_use_job_id(tmp_path, monkeypatch):
     """Topic/admin preview captions show (#clip_number), while inline callbacks keep job_id."""
+    monkeypatch.delenv("AUTO_TOPIC_CHAT_ID", raising=False)
+    monkeypatch.delenv("SMM_ADMIN_DM_PREVIEWS", raising=False)
     from scraper.smm_publishers.telegram_pub import (
         send_admin_smm_preview,
         send_smm_topic_clip,

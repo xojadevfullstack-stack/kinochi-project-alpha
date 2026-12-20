@@ -321,3 +321,33 @@ def test_canon_explicit_tmdb_id_score_helper_matches_winter_vibe_titles():
     assert is_canon_explicit_tmdb_match(516729, "Paddington Peruda") is True
     assert is_canon_explicit_tmdb_match(346648, "Paddington 2") is True
     assert is_canon_explicit_tmdb_match(516729, "Dyuna 2") is False
+
+
+def test_catalog_focus_min_priority_defaults_to_zero_when_unset(monkeypatch):
+    from scraper.catalog_worker import get_catalog_focus_min_priority
+
+    monkeypatch.delenv("CATALOG_FOCUS_MIN_PRIORITY", raising=False)
+    assert get_catalog_focus_min_priority() == 0
+
+
+@pytest.mark.asyncio
+async def test_queue_manager_update_status_async_queued_to_published():
+    from app.infrastructure.db.models.ingest_item import IngestItemModel
+    from app.infrastructure.db.session import Base
+    from scraper.queue_manager import QueueManager
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[IngestItemModel.__table__]))
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with session_factory() as db:
+        db.add(IngestItemModel(source="asilmedia", source_id="999111", media_type="movie", title="Svc Test", status="queued"))
+        await db.commit()
+
+    qm = QueueManager(session_factory=session_factory)
+    updated = await qm.update_status_async("asilmedia_999111", "published")
+    await engine.dispose()
+
+    assert updated is not None
+    assert updated.status == "completed"

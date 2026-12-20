@@ -109,12 +109,12 @@ async def _count_today_forward_published(session_factory: Any = None, db: Any = 
 
 
 def get_catalog_focus_min_priority() -> int:
-    """Minimum ingest priority for catalog worker (default 60 keeps focus on Dune/Winter/MCU)."""
-    raw = os.getenv("CATALOG_FOCUS_MIN_PRIORITY", "60").strip()
+    """Minimum ingest priority for catalog worker (default 0 processes full queue by priority DESC)."""
+    raw = os.getenv("CATALOG_FOCUS_MIN_PRIORITY", "0").strip()
     try:
         return max(0, int(raw))
     except ValueError:
-        return 60
+        return 0
 
 
 async def _has_focus_backlog(session: Any, min_priority: int) -> bool:

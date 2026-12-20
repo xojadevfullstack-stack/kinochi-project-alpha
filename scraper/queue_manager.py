@@ -436,13 +436,13 @@ class QueueManager:
                 if not row:
                     return None
 
+                svc = IngestService(session)
                 target_status = norm_status
                 if row.status == "published" and norm_status == "in_progress":
                     target_status = "published"
                 elif row.status == "queued" and norm_status == "published":
                     await svc.set_status(row.id, "in_progress")
 
-                svc = IngestService(session)
                 updated = await svc.set_status(
                     row.id,
                     target_status,
