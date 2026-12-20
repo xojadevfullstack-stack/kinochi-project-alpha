@@ -183,6 +183,8 @@ class Settings(BaseSettings):
     @field_validator("AUTO_INDEX_ALLOWED_CHAT_IDS", mode="before")
     @classmethod
     def validate_allowed_chat_ids(cls, v):
+        if isinstance(v, int) and not isinstance(v, bool):
+            return [int(v)]
         if isinstance(v, str):
             if not v.strip():
                 return []

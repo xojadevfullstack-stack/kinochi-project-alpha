@@ -93,3 +93,18 @@ async def test_process_movie_message_replies_on_400_gate_rejection():
     msg.reply.assert_awaited_once()
     reply_text = msg.reply.call_args.args[0]
     assert "qabul qilinmadi" in reply_text.lower() or "davomiyligi" in reply_text.lower()
+
+
+def test_bot_and_backend_settings_parse_single_negative_chat_id_env(monkeypatch):
+    from config import Settings as BotSettings
+    from app.core.config import Settings as BackendSettings
+
+    monkeypatch.setenv("AUTO_INDEX_ALLOWED_CHAT_IDS", "-1003847632555")
+    monkeypatch.setenv("SCRAPER_ACCOUNT_IDS", "8258801367")
+
+    bot_s = BotSettings(_env_file=None)
+    be_s = BackendSettings(_env_file=None, BOT_TOKEN="t", STORAGE_CHANNEL_ID=-1001)
+
+    assert bot_s.AUTO_INDEX_ALLOWED_CHAT_IDS == [-1003847632555]
+    assert bot_s.SCRAPER_ACCOUNT_IDS == [8258801367]
+    assert be_s.AUTO_INDEX_ALLOWED_CHAT_IDS == [-1003847632555]
