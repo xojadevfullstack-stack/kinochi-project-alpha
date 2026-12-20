@@ -130,6 +130,72 @@ export default function Dashboard() {
         </div>
       )}
 
+      {/* Operator Quick-Launch Strip */}
+      <section className="mb-6 sm:mb-8">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+          <Link
+            href="/movies?new=1"
+            className="p-4 rounded-2xl bg-primary-container text-white hover:opacity-95 active:scale-[0.99] transition-all shadow-lg shadow-primary-container/20 flex items-center gap-3"
+          >
+            <span className="w-10 h-10 rounded-xl bg-black/20 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-2xl">add_circle</span>
+            </span>
+            <div className="min-w-0">
+              <div className="font-bold text-sm leading-tight">+ Kino yuklash</div>
+              <div className="text-[11px] text-white/80 truncate mt-0.5">TMDb + Video fayl</div>
+            </div>
+          </Link>
+
+          <Link
+            href="/series?new=1"
+            className="p-4 rounded-2xl bg-surface-container-lowest border border-white/10 hover:border-primary-container/60 text-white transition-all flex items-center gap-3"
+          >
+            <span className="w-10 h-10 rounded-xl bg-primary-container/15 text-primary-container flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-2xl">live_tv</span>
+            </span>
+            <div className="min-w-0">
+              <div className="font-bold text-sm leading-tight">+ Serial &amp; Qism</div>
+              <div className="text-[11px] text-text-secondary truncate mt-0.5">Mavsum va 1..N qism</div>
+            </div>
+          </Link>
+
+          <Link
+            href="/movies?status=pending"
+            className="p-4 rounded-2xl bg-surface-container-lowest border border-white/10 hover:border-primary-container/60 text-white transition-all flex items-center gap-3"
+          >
+            <span className="w-10 h-10 rounded-xl bg-red-500/15 text-red-400 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-2xl">pending_actions</span>
+            </span>
+            <div className="min-w-0">
+              <div className="font-bold text-sm leading-tight">Videosiz / Qoralama</div>
+              <div className="text-[11px] text-text-secondary truncate mt-0.5">Video ulanmaganlar</div>
+            </div>
+          </Link>
+
+          <Link
+            href="/requests"
+            className="p-4 rounded-2xl bg-surface-container-lowest border border-white/10 hover:border-primary-container/60 text-white transition-all flex items-center gap-3"
+          >
+            <span className="w-10 h-10 rounded-xl bg-white/5 text-white flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-2xl">add_to_queue</span>
+            </span>
+            <div className="min-w-0">
+              <div className="font-bold text-sm leading-tight">Kino So&apos;rovlari</div>
+              <div className="text-[11px] text-text-secondary truncate mt-0.5">Obunachilar so&apos;ragan</div>
+            </div>
+          </Link>
+        </div>
+
+        <div className="px-4 py-2.5 rounded-xl bg-white/[0.03] border border-white/10 text-xs text-text-secondary flex flex-wrap items-center gap-2">
+          <span className="font-bold text-primary-container">Qo&apos;llanma:</span>
+          <span>1) Kino nomini TMDb qidiruvda bosing</span>
+          <span className="text-white/30">•</span>
+          <span>2) Saqlashni bosing</span>
+          <span className="text-white/30">•</span>
+          <span>3) Video faylni sudrab tashlang</span>
+        </div>
+      </section>
+
       {/* Metrics Grid */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-6 sm:mb-8">
         {/* Metric 1: Users */}
@@ -216,7 +282,7 @@ export default function Dashboard() {
             </div>
             <Link
               href="/series"
-              className="text-[#F5C518] hover:underline flex items-center gap-1 font-sans text-xs uppercase tracking-widest font-bold bg-[#F5C518]/10 px-2.5 py-1 rounded-full transition-colors"
+              className="text-primary-container hover:underline flex items-center gap-1 font-sans text-xs uppercase tracking-widest font-bold bg-primary-container/10 px-2.5 py-1 rounded-full transition-colors"
             >
               Boshqarish
               <span className="material-symbols-outlined text-[14px]">arrow_forward</span>

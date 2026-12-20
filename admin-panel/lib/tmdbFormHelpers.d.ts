@@ -34,3 +34,15 @@ export function mergeTmdbDetails<T extends Record<string, any>>(
   incoming: Record<string, any>,
   options?: { fillEmptyOnly?: boolean }
 ): T;
+
+export function parseOptionalInt(value: string | number | null | undefined): number | null;
+export function parseOptionalFloat(value: string | number | null | undefined): number | null;
+
+export function validateMovieFormClient(form: {
+  title?: string;
+  description?: string;
+  poster_url?: string;
+  genres?: string;
+  category_ids?: number[];
+  release_year?: number | string | null;
+}): { valid: boolean; errors: Record<string, string>; firstError: string | null };

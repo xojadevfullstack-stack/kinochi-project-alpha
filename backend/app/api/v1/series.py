@@ -636,6 +636,57 @@ async def create_episode(
         raise HTTPException(status_code=404, detail=str(e))
 
 
+class BatchEpisodeCreateRequest(BaseModel):
+    start_number: int = 1
+    end_number: int
+    default_duration: int | None = None
+
+
+@router.post("/seasons/{season_id}/episodes/batch", status_code=status.HTTP_201_CREATED)
+async def batch_create_episodes(
+    season_id: int,
+    payload: BatchEpisodeCreateRequest,
+    service: SeriesService = Depends(get_series_service),
+    admin: dict = Depends(get_admin_or_bot),
+):
+    """Create episodes in range [start_number..end_number], skipping numbers that already exist."""
+    if payload.start_number < 1 or payload.end_number < payload.start_number:
+        raise HTTPException(status_code=400, detail="Qism oralig'i noto'g'ri kiritilgan")
+    if (payload.end_number - payload.start_number + 1) > 200:
+        raise HTTPException(status_code=400, detail="Bir martada ko'pi bilan 200 ta qism yaratish mumkin")
+
+    season = await service.repository.get_season_by_id(season_id)
+    if not season:
+        raise HTTPException(status_code=404, detail=f"Season with ID {season_id} not found")
+
+    existing_eps = await service.repository.get_episodes_by_season(season_id)
+    existing_nums = {ep.episode_number for ep in existing_eps}
+
+    created_numbers: list[int] = []
+    skipped_count = 0
+    for ep_num in range(payload.start_number, payload.end_number + 1):
+        if ep_num in existing_nums:
+            skipped_count += 1
+            continue
+        await service.create_episode(
+            EpisodeCreate(
+                season_id=season_id,
+                episode_number=ep_num,
+                duration=payload.default_duration,
+            )
+        )
+        created_numbers.append(ep_num)
+
+    await delete_cache_pattern("cache:series:*")
+    await delete_cache_pattern("cache:episode:*")
+    return {
+        "success": True,
+        "created_count": len(created_numbers),
+        "skipped_count": skipped_count,
+        "created_numbers": created_numbers,
+    }
+
+
 class EpisodeReservationItem(BaseModel):
     source_message_id: int
     explicit_episode_number: int | None = None
@@ -734,8 +785,10 @@ async def upload_episode_video(
     admin: dict = Depends(get_current_admin)
 ):
     """Qism videosini qabul qilib, orqa fonda Telegram'ga yuklaydi."""
-    if not file.content_type or not file.content_type.startswith("video/"):
-        raise HTTPException(status_code=400, detail="Faqat video fayllar ruxsat etiladi.")
+    from app.utils.video_upload import is_allowed_video_upload
+
+    if not is_allowed_video_upload(file.filename, file.content_type):
+        raise HTTPException(status_code=400, detail="Faqat video fayllar ruxsat etiladi (.mp4, .mkv, .mov, .webm, .avi).")
 
     suffix = os.path.splitext(file.filename or "video.mp4")[1] or ".mp4"
     tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)

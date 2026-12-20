@@ -105,3 +105,78 @@ export function mergeTmdbDetails(prev, incoming, options = {}) {
 
   return next;
 }
+
+/**
+ * Parse an integer input without snapping empty strings to a default value.
+ * @param {string | number | null | undefined} value
+ * @returns {number | null}
+ */
+export function parseOptionalInt(value) {
+  if (value === null || value === undefined) return null;
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+/**
+ * Parse a decimal number (supports comma or dot) cleanly; returns null if empty.
+ * @param {string | number | null | undefined} value
+ * @returns {number | null}
+ */
+export function parseOptionalFloat(value) {
+  if (value === null || value === undefined) return null;
+  const trimmed = String(value).replace(",", ".").trim();
+  if (!trimmed) return null;
+  const parsed = Number.parseFloat(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Client-side mirror of backend Admission Gate pre_check for movies.
+ * @param {{
+ *   title?: string;
+ *   description?: string;
+ *   poster_url?: string;
+ *   genres?: string;
+ *   category_ids?: number[];
+ *   release_year?: number | string | null;
+ * }} form
+ * @returns {{ valid: boolean; errors: Record<string, string>; firstError: string | null }}
+ */
+export function validateMovieFormClient(form) {
+  const errors = {};
+  const title = String(form?.title || "").trim();
+  if (title.length < 2) {
+    errors.title = "Sarlavha kamida 2 ta belgidan iborat bo'lishi kerak.";
+  }
+
+  const desc = String(form?.description || "").trim();
+  if (desc.length < 15) {
+    errors.description = `Tavsif kamida 15 ta belgidan iborat bo'lishi kerak (hozir ${desc.length} ta).`;
+  }
+
+  const poster = String(form?.poster_url || "").trim();
+  if (!poster || !(poster.startsWith("http://") || poster.startsWith("https://"))) {
+    errors.poster_url = "Poster URL http:// yoki https:// bilan boshlanishi shart.";
+  }
+
+  const genres = String(form?.genres || "").trim();
+  const catCount = Array.isArray(form?.category_ids) ? form.category_ids.length : 0;
+  if (!genres && catCount === 0) {
+    errors.genres = "Kamida bitta janr yozing yoki kategoriya tanlang.";
+  }
+
+  const maxYear = new Date().getFullYear() + 5;
+  const year = parseOptionalInt(form?.release_year);
+  if (year !== null && (year < 1880 || year > maxYear)) {
+    errors.release_year = `Yil 1880 va ${maxYear} oralig'ida bo'lishi kerak.`;
+  }
+
+  const keys = Object.keys(errors);
+  return {
+    valid: keys.length === 0,
+    errors,
+    firstError: keys.length > 0 ? errors[keys[0]] : null,
+  };
+}

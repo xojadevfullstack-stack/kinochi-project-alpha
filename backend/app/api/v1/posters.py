@@ -6,7 +6,7 @@ import os
 import re
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, Response, UploadFile
 
 from app.api.deps import get_current_admin
 from app.api.limiter import limiter
@@ -18,6 +18,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/posters", tags=["posters"])
 
 _VALID_FILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{20,160}$")
+_ALLOWED_POSTER_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
+_MAX_POSTER_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+def is_allowed_poster_upload(filename: str | None, content_type: str | None) -> bool:
+    """Return True for image/* MIME types or recognized image extensions with generic/empty MIME."""
+    mime = (content_type or "").strip().lower()
+    if mime.startswith("image/"):
+        return True
+    if mime in ("", "application/octet-stream", "binary/octet-stream"):
+        ext = os.path.splitext((filename or "").strip().lower())[1]
+        return ext in _ALLOWED_POSTER_EXTENSIONS
+    return False
 _DEFAULT_PUBLIC_API_BASE = "https://kinochi-project-alpha.onrender.com"
 _BACKFILL_SKIP_CACHE: set[str] = set()
 _BACKFILL_SKIP_TTL_SEC = 7 * 86400
@@ -262,6 +275,40 @@ def schedule_poster_localization(
     if not media_id or not should_localize_poster(tmdb_id=tmdb_id, poster_url=poster_url):
         return
     background_tasks.add_task(run_poster_localization_task, media_type, int(media_id))
+
+
+@router.post("/upload")
+@limiter.limit("20/minute")
+async def upload_manual_poster(
+    request: Request,
+    file: UploadFile = File(...),
+    admin: dict = Depends(get_current_admin),
+) -> dict[str, Any]:
+    """Upload a local poster image to Telegram storage and return a permanent proxy URL."""
+    if not is_allowed_poster_upload(file.filename, file.content_type):
+        raise HTTPException(
+            status_code=400,
+            detail="Faqat rasm fayllari ruxsat etiladi (.jpg, .png, .webp).",
+        )
+    content = await file.read(_MAX_POSTER_UPLOAD_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="Bo'sh fayl yuklandi.")
+    if len(content) > _MAX_POSTER_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Poster hajmi 10 MB dan oshmasligi kerak.")
+
+    res = await telegram_client.send_photo_with_result(
+        chat_id=settings.STORAGE_CHANNEL_ID,
+        photo_bytes=content,
+        filename=file.filename or "poster.jpg",
+        caption="🖼 Admin panel orqali yuklangan poster",
+        parse_mode="HTML",
+    )
+    if not res.success or not res.file_id:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Posterni Telegram storage'ga saqlab bo'lmadi: {res.error or 'noma`lum xato'}",
+        )
+    return {"success": True, "poster_url": build_telegram_poster_url(res.file_id)}
 
 
 @router.post("/localize/{media_type}/{media_id}")

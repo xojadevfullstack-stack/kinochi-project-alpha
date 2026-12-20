@@ -60,6 +60,7 @@ interface CollectionTimelineViewProps {
   initialItems: CollectionItem[];
   collectionName?: string;
   collectionSlug?: string;
+  categoryType?: string;
 }
 
 export default function CollectionTimelineView({
@@ -67,9 +68,12 @@ export default function CollectionTimelineView({
   initialItems,
   collectionName,
   collectionSlug,
+  categoryType,
 }: CollectionTimelineViewProps) {
   const [viewMode, setViewMode] = useState<"list" | "map">("list");
-  const [sortMode, setSortMode] = useState<"chronological" | "release">("chronological");
+  const [sortMode, setSortMode] = useState<"chronological" | "release">(
+    categoryType === "chronology" ? "chronological" : "release"
+  );
   const { user, botUsername } = useAuth();
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [subLoading, setSubLoading] = useState(false);

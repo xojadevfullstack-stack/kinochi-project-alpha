@@ -7,12 +7,11 @@ and Collection Subscriptions with Smart Notifications.
 import html
 import json
 import logging
-from datetime import datetime
 from typing import Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status, Header
 from pydantic import BaseModel
-from sqlalchemy import select, func, or_, and_, delete
+from sqlalchemy import select, func, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, noload
 
@@ -158,58 +157,94 @@ class NotifyNewCollectionItemRequest(BaseModel):
     custom_message: str | None = None
 
 
-async def fetch_active_collections(
+class ReorderCollectionItemsRequest(BaseModel):
+    item_ids: list[int]
+
+
+class BatchCollectionItemEntry(BaseModel):
+    movie_id: int | None = None
+    series_id: int | None = None
+    release_order: int | None = None
+    timeline_event_desc: str | None = None
+    is_locked: bool = True
+
+
+class BatchCollectionItemsRequest(BaseModel):
+    items: list[BatchCollectionItemEntry]
+
+
+def normalize_collection_category(
+    category_type: str | None,
+    is_franchise: bool | None = None,
+) -> tuple[str, bool]:
+    """Normalize legacy/alias collection types so admin, backend, and website stay aligned."""
+    raw = (category_type or "").strip().lower()
+    if raw in ("thematic", "theme"):
+        return ("theme", False)
+    if raw == "chronology":
+        return ("chronology", True)
+    if raw == "franchise":
+        return ("franchise", bool(is_franchise) if is_franchise is not None else False)
+    if not raw:
+        return ("chronology", True) if is_franchise else ("theme", False)
+    return (raw, bool(is_franchise) if is_franchise is not None else False)
+
+
+async def _fetch_collection_summaries(
     db: AsyncSession,
+    *,
+    active_only: bool,
     franchise_only: bool = False,
     category_type: str | None = None,
-) -> list[dict]:
-    """Fetch and cache active collections with item counts and preview posters."""
-    cache_key = f"cache:collections:list:{franchise_only}:{category_type}"
-    cached = await get_cache(cache_key)
-    if cached is not None:
-        return cached
-
+    published_items_only: bool = True,
+) -> list[CollectionResponse]:
+    """Shared batch query for active public collections and full admin collections list."""
     query = select(CollectionModel).options(
         noload(CollectionModel.items),
         noload(CollectionModel.subscriptions),
-    ).where(CollectionModel.is_active == True)
+    )
+    if active_only:
+        query = query.where(CollectionModel.is_active.is_(True))
     if franchise_only:
-        query = query.where(CollectionModel.is_franchise == True)
-    if category_type:
-        query = query.where(CollectionModel.category_type == category_type)
+        query = query.where(CollectionModel.is_franchise.is_(True))
+    if category_type and category_type != "all":
+        norm_cat, _ = normalize_collection_category(category_type, None)
+        if norm_cat == "theme":
+            query = query.where(CollectionModel.category_type.in_(["theme", "thematic"]))
+        else:
+            query = query.where(CollectionModel.category_type == norm_cat)
     query = query.order_by(CollectionModel.sort_order.asc(), CollectionModel.id.asc())
 
-    result = await db.execute(query)
-    collections = result.scalars().all()
+    collections = (await db.execute(query)).scalars().all()
     if not collections:
-        await set_cache(cache_key, [], 300)
         return []
 
     collection_ids = [c.id for c in collections]
-
-    # Condition: only include items whose movie or series is published
-    published_condition = or_(
-        and_(CollectionItemModel.movie_id.is_not(None), MovieModel.publish_status == 'published'),
-        and_(CollectionItemModel.series_id.is_not(None), SeriesModel.publish_status == 'published'),
-    )
-
-    # 1. Batch calculate item counts for all collections in a single query
-    counts_res = await db.execute(
-        select(
-            CollectionItemModel.collection_id,
-            func.count(CollectionItemModel.id),
+    item_filter = [CollectionItemModel.collection_id.in_(collection_ids)]
+    if published_items_only:
+        item_filter.append(
+            or_(
+                and_(CollectionItemModel.movie_id.is_not(None), MovieModel.publish_status == "published"),
+                and_(CollectionItemModel.series_id.is_not(None), SeriesModel.publish_status == "published"),
+            )
         )
+    else:
+        item_filter.append(
+            or_(
+                and_(CollectionItemModel.movie_id.is_not(None), MovieModel.id.is_not(None)),
+                and_(CollectionItemModel.series_id.is_not(None), SeriesModel.id.is_not(None)),
+            )
+        )
+
+    counts_res = await db.execute(
+        select(CollectionItemModel.collection_id, func.count(CollectionItemModel.id))
         .outerjoin(MovieModel, CollectionItemModel.movie_id == MovieModel.id)
         .outerjoin(SeriesModel, CollectionItemModel.series_id == SeriesModel.id)
-        .where(
-            CollectionItemModel.collection_id.in_(collection_ids),
-            published_condition,
-        )
+        .where(*item_filter)
         .group_by(CollectionItemModel.collection_id)
     )
     counts_map = dict(counts_res.all())
 
-    # 2. Batch fetch up to 3 preview posters per collection using window function in a single query
     poster_expr = func.coalesce(MovieModel.poster_url, SeriesModel.poster_url)
     ranked_subq = (
         select(
@@ -224,30 +259,24 @@ async def fetch_active_collections(
         )
         .outerjoin(MovieModel, CollectionItemModel.movie_id == MovieModel.id)
         .outerjoin(SeriesModel, CollectionItemModel.series_id == SeriesModel.id)
-        .where(
-            CollectionItemModel.collection_id.in_(collection_ids),
-            published_condition,
-            poster_expr.is_not(None),
-            poster_expr != "",
-        )
+        .where(*item_filter, poster_expr.is_not(None), poster_expr != "")
         .subquery()
     )
-
     posters_res = await db.execute(
         select(ranked_subq.c.col_id, ranked_subq.c.poster)
         .where(ranked_subq.c.rn <= 3)
         .order_by(ranked_subq.c.col_id, ranked_subq.c.rn.asc())
     )
-    posters_map = {}
+    posters_map: dict[int, list[str]] = {}
     for col_id, poster_url in posters_res.all():
         if poster_url:
             p_list = posters_map.setdefault(col_id, [])
             if poster_url not in p_list:
                 p_list.append(poster_url)
 
-    resp = []
+    resp: list[CollectionResponse] = []
     for c in collections:
-        count = counts_map.get(c.id, 0)
+        norm_cat, _ = normalize_collection_category(getattr(c, "category_type", None), c.is_franchise)
         posters = list(posters_map.get(c.id, []))
         while len(posters) < 3:
             fallback = c.poster_url or c.banner_url
@@ -255,7 +284,6 @@ async def fetch_active_collections(
                 posters.append(fallback)
             else:
                 break
-
         resp.append(
             CollectionResponse(
                 id=c.id,
@@ -265,14 +293,34 @@ async def fetch_active_collections(
                 poster_url=c.poster_url,
                 banner_url=c.banner_url,
                 is_franchise=c.is_franchise,
-                category_type=getattr(c, "category_type", None) or "franchise",
+                category_type=norm_cat,
                 is_active=c.is_active,
                 sort_order=c.sort_order,
-                items_count=count,
+                items_count=counts_map.get(c.id, 0),
                 posters=posters,
             )
         )
+    return resp
 
+
+async def fetch_active_collections(
+    db: AsyncSession,
+    franchise_only: bool = False,
+    category_type: str | None = None,
+) -> list[dict]:
+    """Fetch and cache active collections with item counts and preview posters."""
+    cache_key = f"cache:collections:list:{franchise_only}:{category_type}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
+    resp = await _fetch_collection_summaries(
+        db,
+        active_only=True,
+        franchise_only=franchise_only,
+        category_type=category_type,
+        published_items_only=True,
+    )
     response_data = [item.model_dump(mode="json") for item in resp]
     await set_cache(cache_key, response_data, 300)
     return response_data
@@ -289,6 +337,62 @@ async def list_collections(
 ):
     """List all active collections / cinematic franchises (Public)."""
     return await fetch_active_collections(db, franchise_only=franchise_only, category_type=category_type)
+
+
+@router.get("/admin/all", response_model=list[CollectionResponse])
+async def list_collections_admin(
+    category_type: str | None = None,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """List all collections (active + inactive) with total item counts for Admin Panel."""
+    return await _fetch_collection_summaries(
+        db,
+        active_only=False,
+        category_type=category_type,
+        published_items_only=False,
+    )
+
+
+@router.get("/admin/{collection_id}/detail", response_model=CollectionDetailResponse)
+async def get_collection_admin_detail(
+    collection_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Get collection details including draft/pending items for Admin management."""
+    col = await db.get(CollectionModel, collection_id)
+    if not col:
+        raise HTTPException(status_code=404, detail="To'plam topilmadi")
+
+    items_query = (
+        select(CollectionItemModel)
+        .where(CollectionItemModel.collection_id == col.id)
+        .options(
+            selectinload(CollectionItemModel.movie),
+            selectinload(CollectionItemModel.series),
+        )
+        .order_by(CollectionItemModel.chronological_order.asc(), CollectionItemModel.id.asc())
+    )
+    items = [
+        it for it in (await db.execute(items_query)).scalars().all()
+        if it.movie is not None or it.series is not None
+    ]
+    norm_cat, _ = normalize_collection_category(getattr(col, "category_type", None), col.is_franchise)
+    return CollectionDetailResponse(
+        id=col.id,
+        name=col.name,
+        slug=col.slug,
+        description=col.description,
+        poster_url=col.poster_url,
+        banner_url=col.banner_url,
+        is_franchise=col.is_franchise,
+        category_type=norm_cat,
+        is_active=col.is_active,
+        sort_order=col.sort_order,
+        items_count=len(items),
+        items=[CollectionItemResponse.model_validate(it) for it in items],
+    )
 
 
 @router.get("/{slug_or_id}", response_model=CollectionDetailResponse)
@@ -311,7 +415,7 @@ async def get_collection(
     query = select(CollectionModel).options(
         noload(CollectionModel.items),
         noload(CollectionModel.subscriptions),
-    ).where(CollectionModel.is_active == True)
+    ).where(CollectionModel.is_active.is_(True))
     if slug_or_id.isdigit():
         query = query.where(CollectionModel.id == int(slug_or_id))
     else:
@@ -352,6 +456,7 @@ async def get_collection(
 
     item_responses = [CollectionItemResponse.model_validate(it) for it in visible_items]
 
+    norm_cat, _ = normalize_collection_category(getattr(col, "category_type", None), col.is_franchise)
     detail = CollectionDetailResponse(
         id=col.id,
         name=col.name,
@@ -360,7 +465,7 @@ async def get_collection(
         poster_url=col.poster_url,
         banner_url=col.banner_url,
         is_franchise=col.is_franchise,
-        category_type=getattr(col, "category_type", None) or "franchise",
+        category_type=norm_cat,
         is_active=col.is_active,
         sort_order=col.sort_order,
         items_count=len(visible_items),
@@ -759,7 +864,11 @@ async def create_collection(
     if exists_res.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Bunday slug'li to'plam allaqachon mavjud")
 
-    col = CollectionModel(**data.model_dump())
+    norm_cat, norm_franchise = normalize_collection_category(data.category_type, data.is_franchise)
+    payload_dict = data.model_dump()
+    payload_dict["category_type"] = norm_cat
+    payload_dict["is_franchise"] = norm_franchise
+    col = CollectionModel(**payload_dict)
     db.add(col)
     await db.commit()
     await db.refresh(col)
@@ -780,6 +889,13 @@ async def update_collection(
         raise HTTPException(status_code=404, detail="To'plam topilmadi")
 
     update_dict = data.model_dump(exclude_unset=True)
+    if "category_type" in update_dict or "is_franchise" in update_dict:
+        norm_cat, norm_franchise = normalize_collection_category(
+            update_dict.get("category_type", col.category_type),
+            update_dict.get("is_franchise", col.is_franchise),
+        )
+        update_dict["category_type"] = norm_cat
+        update_dict["is_franchise"] = norm_franchise
     for k, v in update_dict.items():
         setattr(col, k, v)
 
@@ -840,6 +956,70 @@ async def add_item_to_collection(
     return CollectionItemResponse.model_validate(item)
 
 
+@router.post("/{collection_id}/items/batch")
+async def batch_add_items_to_collection(
+    collection_id: int,
+    payload: BatchCollectionItemsRequest,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_admin_or_bot),
+):
+    """Add multiple movies or series to a collection in one request, skipping duplicates."""
+    col = await db.get(CollectionModel, collection_id)
+    if not col:
+        raise HTTPException(status_code=404, detail="To'plam topilmadi")
+
+    existing_rows = (
+        await db.execute(
+            select(CollectionItemModel).where(CollectionItemModel.collection_id == collection_id)
+        )
+    ).scalars().all()
+    existing_movies = {r.movie_id for r in existing_rows if r.movie_id is not None}
+    existing_series = {r.series_id for r in existing_rows if r.series_id is not None}
+    next_chrono = max((r.chronological_order for r in existing_rows), default=0) + 1
+    next_release = max((r.release_order for r in existing_rows), default=0) + 1
+
+    added = 0
+    skipped = 0
+    for entry in payload.items:
+        if entry.movie_id is not None:
+            if entry.movie_id in existing_movies:
+                skipped += 1
+                continue
+            existing_movies.add(entry.movie_id)
+        elif entry.series_id is not None:
+            if entry.series_id in existing_series:
+                skipped += 1
+                continue
+            existing_series.add(entry.series_id)
+        else:
+            skipped += 1
+            continue
+
+        db.add(
+            CollectionItemModel(
+                collection_id=collection_id,
+                movie_id=entry.movie_id,
+                series_id=entry.series_id,
+                chronological_order=next_chrono,
+                release_order=entry.release_order if entry.release_order is not None else next_release,
+                timeline_event_desc=entry.timeline_event_desc,
+                is_locked=entry.is_locked,
+            )
+        )
+        next_chrono += 1
+        next_release += 1
+        added += 1
+
+    await db.commit()
+    await delete_cache_pattern("cache:collections:*")
+    return {
+        "success": True,
+        "added": added,
+        "skipped": skipped,
+        "total_items": len(existing_rows) + added,
+    }
+
+
 @router.put("/items/{item_id}", response_model=CollectionItemResponse)
 async def update_collection_item(
     item_id: int,
@@ -853,13 +1033,34 @@ async def update_collection_item(
         raise HTTPException(status_code=404, detail="To'plam elementi topilmadi")
 
     update_dict = data.model_dump(exclude_unset=True)
+    requested_order = update_dict.pop("chronological_order", None)
     for k, v in update_dict.items():
         setattr(item, k, v)
 
+    if requested_order is not None:
+        siblings = (
+            await db.execute(
+                select(CollectionItemModel)
+                .where(CollectionItemModel.collection_id == item.collection_id)
+                .order_by(CollectionItemModel.chronological_order.asc(), CollectionItemModel.id.asc())
+            )
+        ).scalars().all()
+        others = [s for s in siblings if s.id != item.id]
+        target_idx = max(0, min(int(requested_order) - 1, len(others)))
+        others.insert(target_idx, item)
+        for idx, row in enumerate(others, start=1):
+            row.chronological_order = idx
+
     await db.commit()
-    await db.refresh(item)
     await delete_cache_pattern("cache:collections:*")
-    return CollectionItemResponse.model_validate(item)
+    reloaded = (
+        await db.execute(
+            select(CollectionItemModel)
+            .where(CollectionItemModel.id == item.id)
+            .options(selectinload(CollectionItemModel.movie), selectinload(CollectionItemModel.series))
+        )
+    ).scalar_one()
+    return CollectionItemResponse.model_validate(reloaded)
 
 
 @router.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -877,3 +1078,103 @@ async def delete_collection_item(
     await db.commit()
     await delete_cache_pattern("cache:collections:*")
     return None
+
+
+@router.put("/{collection_id}/reorder")
+async def reorder_collection_items(
+    collection_id: int,
+    payload: ReorderCollectionItemsRequest,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Update chronological_order of collection items in bulk (drag-and-drop)."""
+    col = await db.get(CollectionModel, collection_id)
+    if not col:
+        raise HTTPException(status_code=404, detail="To'plam topilmadi")
+
+    res = await db.execute(
+        select(CollectionItemModel).where(CollectionItemModel.collection_id == collection_id)
+    )
+    items_by_id = {it.id: it for it in res.scalars().all()}
+    order = 1
+    seen: set[int] = set()
+    for item_id in payload.item_ids:
+        if item_id in items_by_id and item_id not in seen:
+            items_by_id[item_id].chronological_order = order
+            seen.add(item_id)
+            order += 1
+
+    await db.commit()
+    await delete_cache_pattern("cache:collections:*")
+    return {"success": True, "reordered": len(seen)}
+
+
+@router.post("/{collection_id}/auto-fill-canon")
+async def auto_fill_collection_from_canon(
+    collection_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Auto-populate a collection from CANON_FRANCHISES blueprint by matching catalog TMDb IDs."""
+    from app.core.franchise_canon import CANON_FRANCHISES
+
+    col = await db.get(CollectionModel, collection_id)
+    if not col:
+        raise HTTPException(status_code=404, detail="To'plam topilmadi")
+
+    blueprint = CANON_FRANCHISES.get(col.slug)
+    if not blueprint:
+        available = ", ".join(CANON_FRANCHISES.keys())
+        raise HTTPException(
+            status_code=404,
+            detail=f"'{col.slug}' uchun tayyor Canon shabloni topilmadi. Mavjud sluglar: {available}",
+        )
+
+    existing_rows = (
+        await db.execute(
+            select(CollectionItemModel).where(CollectionItemModel.collection_id == collection_id)
+        )
+    ).scalars().all()
+    existing_movie_ids = {r.movie_id for r in existing_rows if r.movie_id is not None}
+
+    tmdb_ids = [int(it["tmdb_id"]) for it in blueprint["items"] if it.get("tmdb_id")]
+    movies_by_tmdb: dict[int, MovieModel] = {}
+    if tmdb_ids:
+        m_rows = (
+            await db.execute(select(MovieModel).where(MovieModel.tmdb_id.in_(tmdb_ids)))
+        ).scalars().all()
+        for m in m_rows:
+            if m.tmdb_id:
+                movies_by_tmdb[int(m.tmdb_id)] = m
+
+    added = 0
+    matched = 0
+    for canon_item in blueprint["items"]:
+        tid = canon_item.get("tmdb_id")
+        movie = movies_by_tmdb.get(int(tid)) if tid else None
+        if not movie:
+            continue
+        matched += 1
+        if movie.id in existing_movie_ids:
+            continue
+        db.add(
+            CollectionItemModel(
+                collection_id=collection_id,
+                movie_id=movie.id,
+                chronological_order=int(canon_item.get("chronological_order", 1)),
+                release_order=int(canon_item.get("release_order", 1)),
+                timeline_event_desc=canon_item.get("timeline_event_desc"),
+                is_locked=False,
+            )
+        )
+        existing_movie_ids.add(movie.id)
+        added += 1
+
+    await db.commit()
+    await delete_cache_pattern("cache:collections:*")
+    return {
+        "success": True,
+        "added": added,
+        "matched": matched,
+        "total_blueprint": len(blueprint["items"]),
+    }

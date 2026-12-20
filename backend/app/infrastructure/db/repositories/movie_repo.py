@@ -266,6 +266,7 @@ class MovieRepositoryImpl(IMovieRepository):
         sort: str | None = None,
         include_adult: bool = True,
         exclude_anime: bool = False,
+        source_type: str | None = None,
     ) -> tuple[Sequence[Movie], int]:
         query = select(MovieModel).options(
             selectinload(MovieModel.categories),
@@ -306,9 +307,17 @@ class MovieRepositoryImpl(IMovieRepository):
 
         if search:
             clean_s = search.strip()
+            code_s = clean_s.lstrip("#").strip()
             s_conditions = build_multilingual_title_conditions(MovieModel, clean_s)
             s_conditions.append(MovieModel.genres.ilike(f'%{clean_s}%'))
+            if code_s:
+                s_conditions.append(MovieModel.code.ilike(f'%{code_s}%'))
+                if code_s.isdigit():
+                    s_conditions.append(MovieModel.id == int(code_s))
             query = query.filter(or_(*s_conditions))
+
+        if source_type and source_type != "all":
+            query = query.filter(MovieModel.source_type == source_type)
 
         if page_id:
             if page_id == 5:

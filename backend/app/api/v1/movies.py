@@ -321,13 +321,14 @@ async def list_movies(
     page_id: int | None = None,
     exclude_paged: bool = False,
     exclude_anime: bool = False,
+    source_type: str | None = None,
     include_adult: bool = Query(True, description="Include 18+ content"),
     publish_status: str | None = Depends(resolve_publish_status),
     service: MovieService = Depends(get_movie_service)
 ):
     """List movies, optionally filtered by category, genre, year, search, sort and publish_status (Public: published)."""
     target_status = publish_status
-    cache_key = f"cache:movies:list:{skip}:{limit}:{category_id}:{genre}:{year}:{search}:{sort}:{page_id}:{exclude_paged}:{exclude_anime}:{include_adult}:{target_status}"
+    cache_key = f"cache:movies:list:{skip}:{limit}:{category_id}:{genre}:{year}:{search}:{sort}:{page_id}:{exclude_paged}:{exclude_anime}:{source_type}:{include_adult}:{target_status}"
     cached = await get_cache(cache_key)
     if cached:
         return cached
@@ -343,6 +344,7 @@ async def list_movies(
         page_id=page_id,
         exclude_paged=exclude_paged,
         exclude_anime=exclude_anime,
+        source_type=source_type,
         publish_status=target_status,
         include_adult=include_adult,
     )
@@ -617,6 +619,7 @@ async def upload_movie_video(
     request: Request,
     file: UploadFile = File(...),
     language: str = Form("O'zbekcha"),
+    part_number: int | None = Form(None),
     service: MovieService = Depends(get_movie_service),
     admin: dict = Depends(get_current_admin)
 ):
@@ -625,10 +628,12 @@ async def upload_movie_video(
     Darhol job_id qaytaradi — frontend GET /upload-jobs/{job_id} orqali
     statusni kuzatib boradi.
     """
-    if not file.content_type or not file.content_type.startswith("video/"):
+    from app.utils.video_upload import is_allowed_video_upload
+
+    if not is_allowed_video_upload(file.filename, file.content_type):
         raise HTTPException(
             status_code=400,
-            detail="Faqat video fayllar ruxsat etiladi (MIME turi video/* bo'lishi kerak)."
+            detail="Faqat video fayllar ruxsat etiladi (.mp4, .mkv, .mov, .webm, .avi)."
         )
 
     movie = await service.get_movie(movie_id)
@@ -685,13 +690,14 @@ async def upload_movie_video(
                 on_progress=lambda p: asyncio.ensure_future(_on_progress(p)),
             )
 
-            movie = await service.add_movie_translation(
+            updated_movie = await service.add_movie_translation(
                 movie_id=movie_id,
                 language=language,
                 file_id=file_id,
-                message_id=message_id
+                message_id=message_id,
+                part_number=part_number,
             )
-            if not movie:
+            if not updated_movie:
                 await job_manager.set_failed(job_id, "Kino topilmadi (ID noto'g'ri).")
                 return
 
@@ -699,7 +705,8 @@ async def upload_movie_video(
             is_valid, defects = final_check("movie", {
                 "telegram_file_id": file_id,
                 "storage_channel_message_id": message_id,
-                "language": language
+                "language": language,
+                "part_number": part_number,
             })
             async with async_session_factory() as sess:
                 m_model = await sess.get(MovieModel, movie_id)

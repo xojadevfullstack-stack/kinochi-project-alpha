@@ -1,12 +1,15 @@
 "use client";
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import { API_URL } from '@/lib/api';
+import { filterNavSectionsForMode } from '@/lib/operatorHelpers.mjs';
 
 interface SidebarProps {
   isOpen?: boolean;
   onClose?: () => void;
+  onOpenQuickSearch?: () => void;
 }
 
 interface NavItem {
@@ -20,9 +23,23 @@ interface NavSection {
   items: NavItem[];
 }
 
-export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
+export default function Sidebar({ isOpen = false, onClose, onOpenQuickSearch }: SidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const [simpleMode, setSimpleMode] = useState(false);
+
+  useEffect(() => {
+    try {
+      setSimpleMode(localStorage.getItem("admin_simple_mode") === "1");
+    } catch {}
+  }, []);
+
+  const toggleSimpleMode = (next: boolean) => {
+    setSimpleMode(next);
+    try {
+      localStorage.setItem("admin_simple_mode", next ? "1" : "0");
+    } catch {}
+  };
 
   const handleLogout = async () => {
     try {
@@ -52,7 +69,7 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
       items: [
         { name: "Kinolar", href: "/movies", icon: "movie" },
         { name: "Seriallar", href: "/series", icon: "live_tv" },
-        { name: "Xronologiyalar", href: "/collections", icon: "auto_awesome_motion" },
+        { name: "To'plam & Xrono", href: "/collections", icon: "auto_awesome_motion" },
         { name: "Kategoriyalar", href: "/categories", icon: "category" },
         { name: "Sahifalar", href: "/pages", icon: "pages" },
         { name: "Kino So'rovlari", href: "/requests", icon: "add_to_queue" },
@@ -114,9 +131,57 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
         </button>
       </div>
       
+      {/* Quick Search Button (Ctrl+K) */}
+      {onOpenQuickSearch && (
+        <div className="px-3 pt-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              onClose?.();
+              onOpenQuickSearch();
+            }}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-text-secondary hover:text-white transition-colors"
+          >
+            <span className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-base">search</span>
+              <span>Tezkor qidiruv...</span>
+            </span>
+            <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/40 border border-white/10">
+              Ctrl+K
+            </kbd>
+          </button>
+        </div>
+      )}
+
+      {/* Operator Mode Switcher */}
+      <div className="px-3 pt-3 shrink-0">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-black/30 border border-white/10">
+          <button
+            type="button"
+            onClick={() => toggleSimpleMode(true)}
+            className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors ${
+              simpleMode ? "bg-primary-container text-white" : "text-text-secondary hover:text-white"
+            }`}
+            title="Faqat kunlik kino/serial yuklash bo'limlari"
+          >
+            Oddiy rejim
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleSimpleMode(false)}
+            className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors ${
+              !simpleMode ? "bg-white/15 text-white" : "text-text-secondary hover:text-white"
+            }`}
+            title="Barcha tizim va avtomatizatsiya bo'limlari"
+          >
+            Pro rejim
+          </button>
+        </div>
+      </div>
+
       {/* Grouped Navigation Links */}
       <div className="flex-1 py-2 overflow-y-auto px-2 custom-scrollbar">
-        {navSections.map((section, sIdx) => (
+        {filterNavSectionsForMode(navSections, simpleMode).map((section, sIdx) => (
           <div key={section.title || `sec_${sIdx}`} className="mb-2">
             {section.title && (
               <div className="text-[10px] font-bold text-text-secondary/60 uppercase tracking-widest px-3 pt-2.5 pb-1 flex items-center justify-between">

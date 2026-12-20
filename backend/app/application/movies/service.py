@@ -146,7 +146,7 @@ class MovieService:
             "publish_status": publish_status,
             "include_adult": include_adult,
         }
-        for k in ("genre", "year", "search", "sort"):
+        for k in ("genre", "year", "search", "sort", "source_type"):
             if k in kwargs and kwargs[k] is not None:
                 call_kwargs[k] = kwargs[k]
         if kwargs.get("exclude_anime"):

@@ -115,6 +115,7 @@ export default async function CollectionDetailPage({ params }: Props) {
           initialItems={collection.items || []}
           collectionName={collection.name}
           collectionSlug={collection.slug}
+          categoryType={collection.category_type}
         />
       </div>
     </div>

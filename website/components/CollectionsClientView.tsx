@@ -54,12 +54,15 @@ export default function CollectionsClientView({
           ? `${col.items_count} ta qism`
           : "Sara to'plam";
 
+        const rawType = (col.category_type || (col.is_franchise ? "franchise" : "theme")).toLowerCase();
+        const normalizedType = rawType === "thematic" ? "theme" : rawType;
+
         return {
           id: `col-${col.id}`,
           title: col.name,
           count: countText,
           href: `/collections/${col.slug}`,
-          category: (col.category_type || (col.is_franchise ? "franchise" : "theme")) as any,
+          category: normalizedType as any,
           description: col.description || "Ushbu to'plamdagi barcha filmlar va ularning tartibi.",
           posters: posterList.slice(0, 3)
         };

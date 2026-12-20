@@ -1,7 +1,10 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { fetchApi, uploadWithProgress, HEALTH_URL } from "@/lib/api";
+import { fetchApi, uploadWithProgress } from "@/lib/api";
+import DraggableModal from "@/components/DraggableModal";
+import FileDropzone from "@/components/FileDropzone";
+import { parseTelegramMessageId, validateVideoFile } from "@/lib/videoUploadHelpers.mjs";
 
 interface VideoUploadModalProps {
   isOpen: boolean;
@@ -11,12 +14,13 @@ interface VideoUploadModalProps {
   uploadEndpoint: string;
   linkEndpoint: string;
   onSuccess: () => void;
+  supportsParts?: boolean;
 }
 
 type UploadPhase =
   | "idle"
-  | "uploading"    // fayl server'ga yuklanmoqda (XHR)
-  | "processing"   // server Telegram'ga yuklamoqda (polling)
+  | "uploading"
+  | "processing"
   | "done"
   | "failed";
 
@@ -28,21 +32,24 @@ export default function VideoUploadModal({
   uploadEndpoint,
   linkEndpoint,
   onSuccess,
+  supportsParts = false,
 }: VideoUploadModalProps) {
   const [uploadMethod, setUploadMethod] = useState<"file" | "message">("file");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [messageId, setMessageId] = useState("");
   const [language, setLanguage] = useState("O'zbekcha");
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [partNumber, setPartNumber] = useState("");
+  const [replaceExisting, setReplaceExisting] = useState(false);
+  const [replaceReason, setReplaceReason] = useState("");
 
   const [phase, setPhase] = useState<UploadPhase>("idle");
-  const [uploadProgress, setUploadProgress] = useState(0); // 0-100, XHR progress
-  const [jobProgress, setJobProgress] = useState(0);       // 0-100, Telegram progress
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [jobProgress, setJobProgress] = useState(0);
   const [jobId, setJobId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Polling — job tayyor bo'lgunga qadar har 3 sekundda so'rov yuboramiz
   useEffect(() => {
     if (phase === "processing" && jobId && entityId != null) {
       pollingRef.current = setInterval(async () => {
@@ -60,11 +67,9 @@ export default function VideoUploadModal({
             setPhase("failed");
             setErrorMsg(job.error || "Telegram'ga yuklashda xato yuz berdi.");
           } else {
-            // processing — progressni yangilaymiz
             setJobProgress(job.progress ?? 50);
           }
         } catch (e: any) {
-          // Polling xatosi — keyingi urinishda davom etamiz
           console.warn("Polling error:", e.message);
         }
       }, 3000);
@@ -75,7 +80,6 @@ export default function VideoUploadModal({
     }
   }, [phase, jobId, entityId, uploadEndpoint, onSuccess]);
 
-  // Modal yopilganda tozalaymiz
   useEffect(() => {
     if (!isOpen) {
       if (pollingRef.current) clearInterval(pollingRef.current);
@@ -84,91 +88,113 @@ export default function VideoUploadModal({
       setJobProgress(0);
       setJobId(null);
       setErrorMsg(null);
+      setSelectedFile(null);
+      setMessageId("");
+      setPartNumber("");
+      setReplaceExisting(false);
+      setReplaceReason("");
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  const isBusy = phase === "uploading" || phase === "processing";
 
   const handleClose = () => {
-    if (phase === "uploading" || phase === "processing") return; // upload paytida yopib bo'lmaydi
+    if (isBusy) return;
     onClose();
+  };
+
+  const handleFilePicked = (file: File | null) => {
+    setErrorMsg(null);
+    if (!file) {
+      setSelectedFile(null);
+      return;
+    }
+    const check = validateVideoFile(file);
+    if (!check.ok) {
+      setSelectedFile(null);
+      setPhase("failed");
+      setErrorMsg(check.error || "Noto'g'ri video fayl.");
+      return;
+    }
+    if (phase === "failed") setPhase("idle");
+    setSelectedFile(file);
   };
 
   const submitVideo = async () => {
     setErrorMsg(null);
+    const parsedPart = partNumber.trim() ? Number.parseInt(partNumber.trim(), 10) : null;
+    if (partNumber.trim() && (!parsedPart || parsedPart < 1)) {
+      setPhase("failed");
+      setErrorMsg("Qism raqami 1 dan katta butun son bo'lishi kerak.");
+      return;
+    }
 
     try {
       if (uploadMethod === "file") {
-        const file = fileInputRef.current?.files?.[0];
-        if (!file) { alert("Iltimos, video faylni tanlang!"); return; }
-
-        // Fayl hajmi tekshiruvi (2 GB limit)
-        if (file.size > 2048 * 1024 * 1024) {
-          alert("Fayl hajmi 2 GB dan oshmasligi kerak!");
+        const check = validateVideoFile(selectedFile);
+        if (!check.ok || !selectedFile) {
+          setPhase("failed");
+          setErrorMsg(check.error || "Iltimos, video faylni tanlang.");
           return;
         }
 
-        // ── 1-bosqich: fayl → server (XHR progress) ──
         setPhase("uploading");
         setUploadProgress(0);
 
+        const extraData: Record<string, string> = { language: language.trim() };
+        if (supportsParts && parsedPart) {
+          extraData.part_number = String(parsedPart);
+        }
+
         const response = await uploadWithProgress(
           uploadEndpoint,
-          file,
+          selectedFile,
           (pct) => setUploadProgress(pct),
-          { language }
+          extraData
         );
 
-        // Server job_id qaytardi
         if (response?.job_id) {
           setJobId(response.job_id);
           setJobProgress(5);
-          setPhase("processing"); // → polling boshlanadi
+          setPhase("processing");
         } else {
-          // Eski format (backup) — darhol done
           setPhase("done");
           onSuccess();
         }
       } else {
-        // ── Telegram link orqali ──
-        let parsedId: number | null = null;
         const inputStr = messageId.trim();
-
-        if (/^\d+$/.test(inputStr)) {
-          parsedId = parseInt(inputStr);
-        } else {
-          try {
-            const url = new URL(inputStr);
-            const parts = url.pathname.split("/").filter(Boolean);
-            const last = parts[parts.length - 1];
-            if (/^\d+$/.test(last)) parsedId = parseInt(last);
-          } catch { /* not a url */ }
+        const parsedId = parseTelegramMessageId(inputStr);
+        if (!parsedId) {
+          setPhase("failed");
+          setErrorMsg("Iltimos, yaroqli Telegram xabar ID sini yoki to'liq linkni kiriting.");
+          return;
         }
-
-        if (!parsedId || isNaN(parsedId)) {
-          alert("Iltimos, yaroqli Telegram xabar ID sini yoki to'g'ri linkni kiriting!");
+        if (replaceExisting && !replaceReason.trim()) {
+          setPhase("failed");
+          setErrorMsg("Videoni almashtirish uchun sabab kiritilishi shart.");
           return;
         }
 
         setPhase("uploading");
 
-        try {
-          // Serverga ham message_id (eski moslik uchun) ham source_url (to'liq linkni tahlil qilish uchun) yuboramiz.
-          await fetchApi(linkEndpoint, {
-            method: "POST",
-            body: JSON.stringify({
-              message_id: parsedId,
-              source_url: inputStr,
-              language,
-            }),
-          });
-          setPhase("done");
-          onSuccess();
-          setTimeout(() => onClose(), 1500);
-        } catch (e: any) {
-          setPhase("failed");
-          setErrorMsg(e.message || "Noma'lum xato");
+        const payload: Record<string, any> = {
+          message_id: parsedId,
+          source_url: inputStr,
+          language: language.trim(),
+        };
+        if (supportsParts && parsedPart) payload.part_number = parsedPart;
+        if (replaceExisting) {
+          payload.replace = true;
+          payload.reason = replaceReason.trim();
         }
+
+        await fetchApi(linkEndpoint, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        setPhase("done");
+        onSuccess();
+        setTimeout(() => onClose(), 1200);
       }
     } catch (e: any) {
       setPhase("failed");
@@ -176,55 +202,51 @@ export default function VideoUploadModal({
     }
   };
 
+  const parsedLinkId = uploadMethod === "message" ? parseTelegramMessageId(messageId) : null;
   const isSubmitDisabled =
-    phase === "uploading" ||
-    phase === "processing" ||
-    (uploadMethod === "message" && !messageId.trim()) ||
-    !language.trim();
+    isBusy ||
+    !language.trim() ||
+    (uploadMethod === "file" ? !selectedFile : !parsedLinkId || (replaceExisting && !replaceReason.trim()));
 
-  // ── Progress bar rendering ──
   const renderProgress = () => {
     if (phase === "uploading") {
       return (
-        <div className="mt-5 p-4 bg-surface-container rounded-xl border border-white/10 animate-in fade-in duration-300">
+        <div className="mt-4 p-4 bg-surface-container rounded-xl border border-white/10">
           <div className="flex justify-between text-xs text-text-secondary mb-2 font-medium">
             <span className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-primary-container animate-pulse" />
               Serverga yuklanmoqda...
             </span>
-            <span className="text-blue-400">{uploadProgress}%</span>
+            <span className="text-primary font-mono">{uploadProgress}%</span>
           </div>
           <div className="w-full bg-white/10 rounded-full h-2 overflow-hidden">
             <div
-              className="h-full bg-blue-500 rounded-full transition-all duration-300"
+              className="h-full bg-primary-container rounded-full transition-all duration-300"
               style={{ width: `${uploadProgress}%` }}
             />
           </div>
-          <p className="text-xs text-text-secondary/60 mt-2">
-            ⚡ Fayl qabul qilinmoqda — iltimos kutib turing...
-          </p>
         </div>
       );
     }
 
     if (phase === "processing") {
       return (
-        <div className="mt-5 p-4 bg-surface-container rounded-xl border border-white/10 animate-in fade-in duration-300">
+        <div className="mt-4 p-4 bg-surface-container rounded-xl border border-white/10">
           <div className="flex justify-between text-xs text-text-secondary mb-2 font-medium">
             <span className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />
-              Telegram'ga yuklanmoqda (orqa fonda)...
+              <span className="w-2 h-2 rounded-full bg-primary-container animate-pulse" />
+              Telegram storage kanalga yuklanmoqda...
             </span>
-            <span className="text-purple-400">{jobProgress}%</span>
+            <span className="text-primary font-mono">{jobProgress}%</span>
           </div>
           <div className="w-full bg-white/10 rounded-full h-2 overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-purple-500 to-blue-500 rounded-full transition-all duration-500"
+              className="h-full bg-primary-container rounded-full transition-all duration-500"
               style={{ width: `${Math.max(jobProgress, 8)}%` }}
             />
           </div>
-          <p className="text-xs text-yellow-400/80 mt-2">
-            🚀 Server Telegram'ga yuklayapti — sahifani yopmang, biroz kuting...
+          <p className="text-xs text-text-secondary mt-2">
+            Jarayon tugaguncha oynani yopmang.
           </p>
         </div>
       );
@@ -232,26 +254,25 @@ export default function VideoUploadModal({
 
     if (phase === "done") {
       return (
-        <div className="mt-5 p-4 bg-green-500/10 rounded-xl border border-green-500/30 animate-in fade-in duration-300">
-          <div className="flex items-center gap-2 text-green-400 font-medium text-sm">
-            <span>✅</span>
+        <div className="mt-4 p-4 bg-emerald-500/10 rounded-xl border border-emerald-500/30">
+          <div className="flex items-center gap-2 text-emerald-400 font-medium text-sm">
+            <span className="material-symbols-outlined text-lg">check_circle</span>
             <span>Video muvaffaqiyatli saqlandi!</span>
           </div>
         </div>
       );
     }
 
-    if (phase === "failed") {
+    if (phase === "failed" && errorMsg) {
       return (
-        <div className="mt-5 p-4 bg-red-500/10 rounded-xl border border-red-500/30 animate-in fade-in duration-300">
-          <p className="text-red-400 font-medium text-sm">❌ Xato yuz berdi:</p>
-          <p className="text-red-300/80 text-xs mt-1 break-words">{errorMsg}</p>
-          <button
-            onClick={() => { setPhase("idle"); setErrorMsg(null); setJobId(null); }}
-            className="mt-3 text-xs text-red-400 underline hover:text-red-300"
-          >
-            Qaytadan urinish
-          </button>
+        <div className="mt-4 p-4 bg-red-500/10 rounded-xl border border-red-500/30">
+          <div className="flex items-start gap-2 text-red-300 text-xs">
+            <span className="material-symbols-outlined text-base text-red-400 shrink-0">error</span>
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-red-200">Xato yuz berdi</p>
+              <p className="mt-0.5 break-words">{errorMsg}</p>
+            </div>
+          </div>
         </div>
       );
     }
@@ -259,132 +280,182 @@ export default function VideoUploadModal({
     return null;
   };
 
+  const footer = (
+    <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
+      <button
+        type="button"
+        onClick={handleClose}
+        disabled={isBusy}
+        className="w-full sm:w-auto px-5 py-2.5 text-xs sm:text-sm font-medium text-text-secondary bg-transparent border border-white/10 rounded-xl hover:bg-white/5 hover:text-text-primary transition-all disabled:opacity-30 min-h-[44px]"
+      >
+        {phase === "done" ? "Yopish" : "Bekor qilish"}
+      </button>
+      {phase !== "done" && (
+        <button
+          type="button"
+          onClick={submitVideo}
+          disabled={isSubmitDisabled}
+          className="w-full sm:w-auto px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-primary-container rounded-xl hover:opacity-90 disabled:opacity-40 flex items-center justify-center gap-2 transition-all min-h-[44px]"
+        >
+          {isBusy ? (
+            <>
+              <span className="animate-spin material-symbols-outlined text-base">progress_activity</span>
+              <span>{phase === "uploading" ? "Yuklanmoqda..." : "Jarayonda..."}</span>
+            </>
+          ) : (
+            <>
+              <span className="material-symbols-outlined text-base">save</span>
+              <span>Saqlash</span>
+            </>
+          )}
+        </button>
+      )}
+    </div>
+  );
+
   return (
-    <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4">
-      <div className="bg-surface-container-low rounded-2xl shadow-2xl w-full max-w-lg border border-white/10 overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Header */}
-        <div className="px-4 sm:px-6 py-4 border-b border-white/10 flex justify-between items-center shrink-0">
-          <h3 className="text-base sm:text-lg font-bold text-text-primary">Video yuklash yoki ulash</h3>
-          <button
-            onClick={handleClose}
-            disabled={phase === "uploading" || phase === "processing"}
-            className="p-1 rounded-lg text-text-secondary hover:text-text-primary transition-colors disabled:opacity-30"
-            aria-label="Yopish"
-          >
-            <svg className="w-5 h-5 sm:w-6 sm:h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+    <DraggableModal
+      isOpen={isOpen}
+      onClose={handleClose}
+      preventClose={isBusy}
+      title="Video yuklash yoki ulash"
+      subtitle={entityName ? `${entityName} (ID: ${entityId ?? "-"})` : undefined}
+      footer={footer}
+      maxWidthClass="max-w-lg"
+    >
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+        <div className={supportsParts ? "sm:col-span-2" : "sm:col-span-3"}>
+          <label className="block text-xs font-medium text-text-secondary mb-1.5">
+            Studiya nomi (Til)
+          </label>
+          <input
+            type="text"
+            placeholder="Masalan: O'zbekcha, Ruscha..."
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            disabled={isBusy}
+            className="w-full bg-surface-container border border-white/10 rounded-xl px-3 py-2.5 text-text-primary focus:border-primary-container focus:outline-none text-sm disabled:opacity-50"
+          />
         </div>
 
-        <div className="p-4 sm:p-6 overflow-y-auto custom-scrollbar flex-1">
-          {/* Studiya nomi */}
-          <div className="mb-4 sm:mb-5">
-            <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-              Studiya nomi (Til)
+        {supportsParts && (
+          <div>
+            <label className="block text-xs font-medium text-text-secondary mb-1.5">
+              Qism (ixtiyoriy)
+            </label>
+            <input
+              type="number"
+              min={1}
+              placeholder="1, 2..."
+              value={partNumber}
+              onChange={(e) => setPartNumber(e.target.value)}
+              disabled={isBusy}
+              className="w-full bg-surface-container border border-white/10 rounded-xl px-3 py-2.5 text-text-primary focus:border-primary-container focus:outline-none text-sm disabled:opacity-50"
+            />
+          </div>
+        )}
+      </div>
+
+      <label className="block text-xs font-medium text-text-secondary mb-2">
+        Video manbasini tanlang
+      </label>
+      <div className="flex gap-1 mb-4 bg-surface-container rounded-xl p-1">
+        <button
+          type="button"
+          onClick={() => {
+            setUploadMethod("file");
+            setErrorMsg(null);
+            if (phase === "failed") setPhase("idle");
+          }}
+          disabled={isBusy}
+          className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition-all min-h-[42px] ${
+            uploadMethod === "file"
+              ? "bg-primary-container text-white shadow-sm"
+              : "text-text-secondary hover:text-text-primary hover:bg-white/5"
+          }`}
+        >
+          <span className="material-symbols-outlined text-[18px]">upload_file</span>
+          Fayl yuklash
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setUploadMethod("message");
+            setErrorMsg(null);
+            if (phase === "failed") setPhase("idle");
+          }}
+          disabled={isBusy}
+          className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition-all min-h-[42px] ${
+            uploadMethod === "message"
+              ? "bg-primary-container text-white shadow-sm"
+              : "text-text-secondary hover:text-text-primary hover:bg-white/5"
+          }`}
+        >
+          <span className="material-symbols-outlined text-[18px]">link</span>
+          Telegram Link / ID
+        </button>
+      </div>
+
+      {uploadMethod === "file" ? (
+        <FileDropzone
+          file={selectedFile}
+          onFileSelect={handleFilePicked}
+          disabled={isBusy}
+        />
+      ) : (
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-text-secondary mb-1.5">
+              Storage kanaldagi xabar IDsi yoki Linki
             </label>
             <input
               type="text"
-              placeholder="Masalan: O'zbekcha, Ruscha, Inglizcha..."
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              disabled={phase !== "idle" && phase !== "failed"}
-              className="w-full bg-surface-container border border-white/10 rounded-xl p-3 text-text-primary focus:border-primary-container focus:ring-1 focus:ring-primary-container focus:outline-none placeholder-text-secondary/50 text-sm transition-all disabled:opacity-50"
+              placeholder="Masalan: 45 yoki https://t.me/c/12345/45"
+              value={messageId}
+              onChange={(e) => setMessageId(e.target.value)}
+              disabled={isBusy}
+              className="w-full bg-surface-container border border-white/10 rounded-xl p-3 text-text-primary focus:border-primary-container focus:outline-none placeholder-text-secondary/50 font-mono text-xs sm:text-sm"
             />
-          </div>
-
-          {/* Method tanlash */}
-          <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-2">Video manbasini tanlang</label>
-          <div className="flex gap-1 mb-4 sm:mb-5 bg-surface-container rounded-xl p-1">
-            <button
-              onClick={() => setUploadMethod("file")}
-              disabled={phase !== "idle" && phase !== "failed"}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition-all min-h-[40px] ${
-                uploadMethod === "file"
-                  ? "bg-white/10 text-text-primary shadow-sm"
-                  : "text-text-secondary hover:text-text-primary hover:bg-white/5"
-              }`}
-            >
-              <span className="material-symbols-outlined text-[18px]">upload_file</span>
-              Fayl yuklash
-            </button>
-            <button
-              onClick={() => setUploadMethod("message")}
-              disabled={phase !== "idle" && phase !== "failed"}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition-all min-h-[40px] ${
-                uploadMethod === "message"
-                  ? "bg-white/10 text-text-primary shadow-sm"
-                  : "text-text-secondary hover:text-text-primary hover:bg-white/5"
-              }`}
-            >
-              <span className="material-symbols-outlined text-[18px]">link</span>
-              Telegram Link/ID
-            </button>
-          </div>
-
-          {/* File input yoki Message ID */}
-          {uploadMethod === "file" ? (
-            <div className="mb-2 animate-in fade-in slide-in-from-bottom-2 duration-300">
-              <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-2">Video faylni tanlang</label>
-              <input
-                type="file"
-                accept="video/*"
-                ref={fileInputRef}
-                disabled={phase !== "idle" && phase !== "failed"}
-                className="w-full bg-surface-container border border-white/10 rounded-xl p-2 text-text-primary file:mr-3 file:py-2 file:px-3 sm:file:px-4 file:rounded-lg file:border-0 file:text-xs sm:file:text-sm file:font-medium file:bg-primary-container file:text-text-primary hover:file:bg-primary-container/90 focus:outline-none cursor-pointer transition-all disabled:opacity-50 text-xs sm:text-sm"
-              />
-              <p className="text-[11px] text-text-secondary/60 mt-1.5">Maksimal fayl hajmi: 2 GB</p>
-              {renderProgress()}
-            </div>
-          ) : (
-            <div className="mb-2 animate-in fade-in slide-in-from-bottom-2 duration-300">
-              <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                Storage kanaldagi xabar IDsi yoki Linki
-              </label>
-              <input
-                type="text"
-                placeholder="Masalan: 45 yoki https://t.me/c/123/45"
-                value={messageId}
-                onChange={(e) => setMessageId(e.target.value)}
-                className="w-full bg-surface-container border border-white/10 rounded-xl p-3 text-text-primary focus:border-primary-container focus:ring-1 focus:ring-primary-container focus:outline-none placeholder-text-secondary/50 transition-all font-mono text-xs sm:text-sm"
-              />
-              <p className="mt-2 text-xs text-text-secondary/70 flex items-start gap-1.5">
-                <span className="material-symbols-outlined text-[14px] text-primary-container mt-0.5 shrink-0">info</span>
-                Video yuklangan bazadagi postning IDsini yoki to'liq havolasini kiriting.
+            {messageId.trim() && (
+              <p className="mt-1.5 text-[11px] flex items-center gap-1.5">
+                {parsedLinkId ? (
+                  <span className="text-emerald-400">
+                    ✓ Xabar ID aniqlandi: <b>#{parsedLinkId}</b>
+                  </span>
+                ) : (
+                  <span className="text-red-400">
+                    ✗ Xabar ID ajratib bo&apos;lmadi
+                  </span>
+                )}
               </p>
-              {renderProgress()}
-            </div>
-          )}
-
-          {/* Buttons */}
-          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 mt-5 pt-4 border-t border-white/10">
-            <button
-              onClick={handleClose}
-              disabled={phase === "uploading" || phase === "processing"}
-              className="w-full sm:w-auto px-5 py-2.5 text-xs sm:text-sm font-medium text-text-secondary bg-transparent border border-white/10 rounded-xl hover:bg-white/5 hover:text-text-primary transition-all disabled:opacity-30 min-h-[42px]"
-            >
-              {phase === "done" ? "Yopish" : "Bekor qilish"}
-            </button>
-            {phase !== "done" && (
-              <button
-                onClick={submitVideo}
-                disabled={isSubmitDisabled}
-                className="w-full sm:w-auto px-5 py-2.5 text-xs sm:text-sm font-medium text-white bg-primary-container border border-transparent rounded-xl hover:opacity-90 disabled:opacity-40 flex items-center justify-center gap-2 transition-all min-h-[42px]"
-              >
-                {(phase === "uploading" || phase === "processing") ? (
-                  <>
-                    <svg className="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
-                    {phase === "uploading" ? "Yuklanmoqda..." : "Jarayonda..."}
-                  </>
-                ) : "Saqlash"}
-              </button>
             )}
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={replaceExisting}
+              onChange={(e) => setReplaceExisting(e.target.checked)}
+              disabled={isBusy}
+              className="w-4 h-4 rounded border-white/10 bg-surface-container text-primary-container focus:ring-primary-container"
+            />
+            <span>Mavjud videoni almashtirish (replace)</span>
+          </label>
+
+          {replaceExisting && (
+            <input
+              type="text"
+              placeholder="Almashtirish sababi (majburiy)..."
+              value={replaceReason}
+              onChange={(e) => setReplaceReason(e.target.value)}
+              disabled={isBusy}
+              className="w-full bg-surface-container border border-white/10 rounded-xl px-3 py-2.5 text-text-primary focus:border-primary-container focus:outline-none text-xs"
+            />
+          )}
         </div>
-      </div>
-    </div>
+      )}
+
+      {renderProgress()}
+    </DraggableModal>
   );
 }

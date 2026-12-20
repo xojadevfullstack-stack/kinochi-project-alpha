@@ -2,6 +2,10 @@
 - Bitta modal komponentida (`DraggableModal`) desktopda (`md+`) sarlavha panelidan `pointer` eventlari bilan erkin sudrab siljitish, mobilda (`<md`) esa faqat tepa tutqich (pill) ga bog'langan pastga surib yopish (`touch` `>= 80px`) ichki skroll bilan to'qnashmasdan qulay UX beradi.
 - Analogy: Kompyuter stolida qog'ozni chetga surib qo'yish va telefonda esa pardani tepasidan ushlab pastga tushirib yopish kabi — har bir qurilma o'z tabiiy harakati bilan ishlaydi.
 
+## Backend-Frontend Enum Synchronization (Canonical Normalization)
+- Admin panel, backend API va veb-sayt bitta maydondan (`category_type`) foydalanganda nomlar (`thematic` vs `theme`) farq qilsa, ma'lumotlar saytdagi filtrda ko'rinmay qoladi; kirish va o'qish nuqtasida yagona normalizatsiya funksiyasi (`normalize_collection_category`) eski yozuvlarni ham yo'qotmasdan hammasini bitta qolipga keltiradi.
+- Analogy: Omborchi qutiga "Qish" deb yozib, do'konchi "Qishki" deb qidirsa mol topilmaydi — ikkalasi uchun umumiy bitta lug'at va eski yorliqlarni tarjima qiluvchi qabulxona kerak.
+
 ## MIME + Extension Fallback for Browser Video/Image Uploads
 - Windows va mobil brauzerlar `.mkv` yoki `.webp` kabi fayllarni ko'pincha bo'sh yoki umumiy `application/octet-stream` MIME turi bilan yuboradi; serverda faqat `startswith("video/")` ga qarash haqiqiy video fayllarni rad etadi, shuning uchun `is_allowed_video_upload` kabi MIME + kengaytma tekshiruvi zarur.
 - Analogy: Qutining ustidagi yorliq o'chib ketgan bo'lsa ham ichidagi mahsulot nomini muhridan (`.mkv`, `.mp4`) tanib qabul qilish kabi — ammo ruxsatsiz `.exe` kabi fayllar baribir eshikdan o'tkazilmaydi.

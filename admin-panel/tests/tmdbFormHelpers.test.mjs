@@ -5,6 +5,9 @@ import {
   normalizeTmdbId,
   filterDuplicateResults,
   mergeTmdbDetails,
+  parseOptionalInt,
+  parseOptionalFloat,
+  validateMovieFormClient,
 } from "../lib/tmdbFormHelpers.mjs";
 
 test("normalizeTmdbId returns positive integers and null for empty/zero/invalid", () => {
@@ -110,4 +113,40 @@ test("mergeTmdbDetails overwrites by default and preserves non-empty fields when
   );
   assert.equal(untranslatedResult.title, "Maxsus O'zbekcha Nom");
   assert.equal(untranslatedResult.description, "Mavjud o'zbekcha ta'rif");
+});
+
+test("parseOptionalInt and parseOptionalFloat allow clearing inputs cleanly", () => {
+  assert.equal(parseOptionalInt(""), null);
+  assert.equal(parseOptionalInt("   "), null);
+  assert.equal(parseOptionalInt("1999"), 1999);
+  assert.equal(parseOptionalFloat(""), null);
+  assert.equal(parseOptionalFloat("8,5"), 8.5);
+  assert.equal(parseOptionalFloat("7.4"), 7.4);
+});
+
+test("validateMovieFormClient enforces admission gate rules before submit", () => {
+  const invalid = validateMovieFormClient({
+    title: "A",
+    description: "Qisqa",
+    poster_url: "not-a-url",
+    genres: "",
+    category_ids: [],
+    release_year: 2025,
+  });
+  assert.equal(invalid.valid, false);
+  assert.ok(invalid.errors.title);
+  assert.ok(invalid.errors.description);
+  assert.ok(invalid.errors.poster_url);
+  assert.ok(invalid.errors.genres);
+
+  const valid = validateMovieFormClient({
+    title: "Dyuna",
+    description: "Arrakis sayyorasidagi sarguzashtlar haqida epik film.",
+    poster_url: "https://image.tmdb.org/t/p/w500/dune.jpg",
+    genres: "",
+    category_ids: [3],
+    release_year: 2024,
+  });
+  assert.equal(valid.valid, true);
+  assert.deepEqual(valid.errors, {});
 });
