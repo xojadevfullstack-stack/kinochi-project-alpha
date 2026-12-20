@@ -396,6 +396,8 @@ class MovieRepositoryImpl(IMovieRepository):
         storage_channel_message_id: int,
         allow_replace: bool = False,
         part_number: int | None = None,
+        file_size_bytes: int | None = None,
+        quality: str | None = None,
     ) -> Movie | None:
         from app.infrastructure.db.models.translation import EpisodeTranslationModel
 
@@ -451,11 +453,17 @@ class MovieRepositoryImpl(IMovieRepository):
         if existing_tr:
             existing_tr.telegram_file_id = telegram_file_id
             existing_tr.storage_channel_message_id = storage_channel_message_id
+            if file_size_bytes is not None:
+                existing_tr.file_size_bytes = file_size_bytes
+            if quality is not None:
+                existing_tr.quality = quality
         else:
             translation = MovieTranslationModel(
                 movie_id=movie_id,
                 language=language,
                 part_number=part_number,
+                file_size_bytes=file_size_bytes,
+                quality=quality,
                 telegram_file_id=telegram_file_id,
                 storage_channel_message_id=storage_channel_message_id
             )

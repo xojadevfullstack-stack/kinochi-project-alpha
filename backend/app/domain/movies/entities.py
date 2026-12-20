@@ -54,6 +54,8 @@ class MovieTranslation(BaseModel):
     movie_id: int
     language: str
     part_number: int | None = None
+    file_size_bytes: int | None = None
+    quality: str | None = None
     telegram_file_id: str | None = None
     storage_channel_message_id: int | None = None
     created_at: datetime | None = None

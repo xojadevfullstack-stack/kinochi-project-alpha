@@ -11,7 +11,7 @@ from app.infrastructure.db.repositories.series_repository import SeriesRepositor
 from app.infrastructure.telegram.telegram_client import TelegramClient
 
 class SeriesService:
-    def __init__(self, repository: SeriesRepository, telegram_api: TelegramClient):
+    def __init__(self, repository: SeriesRepository, telegram_api: TelegramClient | None = None):
         self.repository = repository
         self.telegram_api = telegram_api
 
@@ -223,7 +223,38 @@ class SeriesService:
         
         return Episode.model_validate(updated_episode)
 
-    async def link_episode_video_from_message(self, episode_id: int, message_id: int, language: str = "O'zbekcha", source_url: str | None = None, telegram_file_id: str | None = None, allow_replace: bool = False) -> Episode | None:
+    async def add_episode_translation(
+        self,
+        episode_id: int,
+        language: str,
+        file_id: str,
+        message_id: int,
+        allow_replace: bool = False,
+        file_size_bytes: int | None = None,
+        quality: str | None = None,
+    ) -> Episode | None:
+        updated_episode = await self.repository.add_episode_translation(
+            episode_id=episode_id,
+            language=language,
+            telegram_file_id=file_id,
+            storage_channel_message_id=message_id,
+            allow_replace=allow_replace,
+            file_size_bytes=file_size_bytes,
+            quality=quality,
+        )
+        return Episode.model_validate(updated_episode) if updated_episode else None
+
+    async def link_episode_video_from_message(
+        self,
+        episode_id: int,
+        message_id: int,
+        language: str = "O'zbekcha",
+        source_url: str | None = None,
+        telegram_file_id: str | None = None,
+        allow_replace: bool = False,
+        file_size_bytes: int | None = None,
+        quality: str | None = None,
+    ) -> Episode | None:
         episode = await self.repository.get_episode_by_id(episode_id)
         if not episode:
             return None
@@ -237,7 +268,9 @@ class SeriesService:
             "episode_id": episode_id,
             "language": language,
             "telegram_file_id": file_id,
-            "storage_channel_message_id": message_id
+            "storage_channel_message_id": message_id,
+            "file_size_bytes": file_size_bytes,
+            "quality": quality,
         }
         if allow_replace:
             kwargs["allow_replace"] = True

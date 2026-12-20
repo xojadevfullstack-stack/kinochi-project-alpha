@@ -91,6 +91,7 @@ from scraper.autopilot_vision_gate import (
 )
 from scraper.smm_worker import maybe_enqueue_smm_for_movie
 from app.core.channel_announcer import maybe_enqueue_channel_announcement
+from app.core.channel_digest import extract_quality_label, maybe_enqueue_channel_digest
 from scraper.video_verifier import VideoVerifier
 from scraper.topic_order_guard import (
     check_series_source_conflict,
@@ -2501,11 +2502,17 @@ class TelethonModeratorPipeline:
                                 ))
                             ep_id = ep_entity.id
 
+                            ep_size_bytes = (
+                                getattr(getattr(storage_msg, "file", None), "size", None)
+                                or getattr(getattr(storage_msg, "video", None), "size", None)
+                            )
                             await series_repo.add_episode_translation(
                                 episode_id=ep_id,
                                 language="O'zbekcha",
                                 telegram_file_id=ep_bot_file_id,
-                                storage_channel_message_id=storage_msg.id
+                                storage_channel_message_id=storage_msg.id,
+                                file_size_bytes=int(ep_size_bytes) if ep_size_bytes else None,
+                                quality=extract_quality_label(getattr(self, "_last_chosen_quality", None), "O'zbekcha"),
                             )
                             cur_series = await session.get(SeriesModel, series_id)
                             if cur_series:
@@ -2538,6 +2545,13 @@ class TelethonModeratorPipeline:
                                 episode_code=getattr(ep_entity, "short_code", None) or getattr(ep_entity, "code", None),
                                 max_existing_episode=max(existing_eps, default=0),
                                 tmdb_meta=meta,
+                            )
+                            await maybe_enqueue_channel_digest(
+                                session,
+                                media_type="series",
+                                media_id=series_id,
+                                season_number=s_num,
+                                episode_number=ep_num,
                             )
                             await session.commit()
                     except Exception as db_ep_err:
@@ -5607,13 +5621,20 @@ class TelethonModeratorPipeline:
                 )
                 movie_id = created_movie.id
                 movie_code = created_movie.code
-                link_kw: Dict[str, Any] = {"language": movie_lang, "telegram_file_id": bot_file_id}
+                link_kw: Dict[str, Any] = {
+                    "language": movie_lang,
+                    "telegram_file_id": bot_file_id,
+                    "file_size_bytes": int(actual_size) if actual_size else None,
+                    "quality": extract_quality_label(q_tag, movie_lang),
+                }
                 if primary_part_number is not None:
                     link_kw["part_number"] = primary_part_number
                 await service.link_movie_video_from_message(movie_id=movie_id, message_id=storage_msg.id, **link_kw)
                 for p_num, p_lang, p_fid, p_smsg in uploaded_extra:
+                    p_sz = getattr(getattr(p_smsg, "file", None), "size", None) or getattr(getattr(p_smsg, "video", None), "size", None)
                     await service.link_movie_video_from_message(
                         movie_id=movie_id, message_id=p_smsg.id, language=p_lang, telegram_file_id=p_fid, part_number=p_num,
+                        file_size_bytes=int(p_sz) if p_sz else None, quality=extract_quality_label(None, p_lang),
                     )
                 m_obj = await session.get(MovieModel, movie_id)
                 if m_obj:
@@ -5624,6 +5645,7 @@ class TelethonModeratorPipeline:
                     )
                 await maybe_enqueue_smm_for_movie(session, movie_id=movie_id, movie_code=str(movie_code), title=title)
                 await maybe_enqueue_channel_announcement(session, media_type="movie", media_id=movie_id)
+                await maybe_enqueue_channel_digest(session, media_type="movie", media_id=movie_id)
                 await session.commit()
                 logger.info(f"🎉 WEBSAYTDA VIDEO TO'LIQ FAOLLASHTIRILDI! ID: {movie_id} | Kod: #{movie_code}")
                 await localize_media_poster_safe(

@@ -682,6 +682,7 @@ async def upload_movie_video(
                 caption_lines.append(f"📅 <b>Yili:</b> {movie.release_year}")
             storage_caption = "\n".join(caption_lines)
 
+            tmp_file_size = os.path.getsize(tmp_path) if os.path.exists(tmp_path) else None
             file_id, message_id = await telegram_client.send_video_to_storage(
                 tmp_path=tmp_path,
                 filename=file.filename or "video.mp4",
@@ -690,12 +691,16 @@ async def upload_movie_video(
                 on_progress=lambda p: asyncio.ensure_future(_on_progress(p)),
             )
 
+            from app.core.channel_digest import extract_quality_label, maybe_enqueue_channel_digest
+
             updated_movie = await service.add_movie_translation(
                 movie_id=movie_id,
                 language=language,
                 file_id=file_id,
                 message_id=message_id,
                 part_number=part_number,
+                file_size_bytes=tmp_file_size,
+                quality=extract_quality_label(None, language),
             )
             if not updated_movie:
                 await job_manager.set_failed(job_id, "Kino topilmadi (ID noto'g'ri).")
@@ -714,6 +719,7 @@ async def upload_movie_video(
                     await promote_to_published(sess, m_model)
                     from app.core.channel_announcer import maybe_enqueue_channel_announcement
                     await maybe_enqueue_channel_announcement(sess, media_type="movie", media_id=movie_id)
+                    await maybe_enqueue_channel_digest(sess, media_type="movie", media_id=movie_id)
                     await sess.commit()
                 elif m_model:
                     await record_rejection(
@@ -865,7 +871,9 @@ async def link_movie_video(
 
         await promote_to_published(db, movie_model)
         from app.core.channel_announcer import maybe_enqueue_channel_announcement
+        from app.core.channel_digest import maybe_enqueue_channel_digest
         await maybe_enqueue_channel_announcement(db, media_type="movie", media_id=movie_id)
+        await maybe_enqueue_channel_digest(db, media_type="movie", media_id=movie_id)
         await db.commit()
         movie.publish_status = "published"
         await delete_cache_pattern("cache:movies:*")

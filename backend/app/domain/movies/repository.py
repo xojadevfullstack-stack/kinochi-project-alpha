@@ -55,7 +55,16 @@ class IMovieRepository(ABC):
         pass
 
     @abstractmethod
-    async def add_translation(self, movie_id: int, language: str, telegram_file_id: str, storage_channel_message_id: int, part_number: int | None = None) -> Movie | None:
+    async def add_translation(
+        self,
+        movie_id: int,
+        language: str,
+        telegram_file_id: str,
+        storage_channel_message_id: int,
+        part_number: int | None = None,
+        file_size_bytes: int | None = None,
+        quality: str | None = None,
+    ) -> Movie | None:
         pass
 
     @abstractmethod

@@ -844,6 +844,7 @@ async def upload_episode_video(
             async def _on_progress(pct: int):
                 await job_manager.set_progress(job_id, pct)
 
+            tmp_file_size = os.path.getsize(tmp_path) if os.path.exists(tmp_path) else None
             file_id, message_id = await telegram_client.send_video_to_storage(
                 tmp_path=tmp_path,
                 filename=file.filename or "video.mp4",
@@ -852,11 +853,15 @@ async def upload_episode_video(
                 on_progress=lambda p: asyncio.ensure_future(_on_progress(p)),
             )
 
+            from app.core.channel_digest import extract_quality_label, maybe_enqueue_channel_digest
+
             episode = await service.add_episode_translation(
                 episode_id=episode_id,
                 language=language,
                 file_id=file_id,
-                message_id=message_id
+                message_id=message_id,
+                file_size_bytes=tmp_file_size,
+                quality=extract_quality_label(None, language),
             )
             if not episode:
                 await job_manager.set_failed(job_id, "Qism topilmadi.")
@@ -881,6 +886,13 @@ async def upload_episode_video(
                         season_number=getattr(ep_detail, "season_number", None),
                         episode_number=ep_detail.episode_number,
                         episode_code=getattr(ep_detail, "short_code", None) or getattr(ep_detail, "code", None),
+                    )
+                    await maybe_enqueue_channel_digest(
+                        sess,
+                        media_type="series",
+                        media_id=s_model.id,
+                        season_number=getattr(ep_detail, "season_number", None),
+                        episode_number=ep_detail.episode_number,
                     )
                     await sess.commit()
                 elif s_model:
@@ -1030,6 +1042,7 @@ async def link_episode_video(
                 await promote_to_published(db, series_model)
             if series_model and series_model.publish_status == "published":
                 from app.core.channel_announcer import maybe_enqueue_channel_announcement
+                from app.core.channel_digest import maybe_enqueue_channel_digest
                 await maybe_enqueue_channel_announcement(
                     db,
                     media_type="series",
@@ -1037,6 +1050,13 @@ async def link_episode_video(
                     season_number=season_model.season_number,
                     episode_number=episode.episode_number,
                     episode_code=getattr(episode, "short_code", None) or getattr(episode, "code", None),
+                )
+                await maybe_enqueue_channel_digest(
+                    db,
+                    media_type="series",
+                    media_id=series_model.id,
+                    season_number=season_model.season_number,
+                    episode_number=episode.episode_number,
                 )
             await db.commit()
 

@@ -1,0 +1,255 @@
+"""RED/GREEN tests for batched Telegram channel digest posts (Variant B)."""
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.infrastructure.db.models.category import CategoryModel
+from app.infrastructure.db.models.channel_digest import ChannelDigestEntryModel
+from app.infrastructure.db.models.movie import MovieModel
+from app.infrastructure.db.models.page import PageModel
+from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
+from app.infrastructure.db.models.smm import SmmSettingsModel
+from app.infrastructure.db.models.translation import EpisodeTranslationModel, MovieTranslationModel
+from app.infrastructure.db.session import Base
+
+
+@pytest.mark.asyncio
+async def test_enqueue_deduplicates_movies_and_merges_series_episodes():
+    from app.core.channel_digest import enqueue_channel_digest
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as db:
+            m = MovieModel(
+                title="Bleyd",
+                code="BLD98",
+                short_code="5072",
+                release_year=1998,
+                runtime=120,
+                source_type="uzmovi",
+                publish_status="published",
+            )
+            db.add(m)
+            s = SeriesModel(title="Solo Leveling", release_year=2025, source_type="anitoob", publish_status="published")
+            p_anime = PageModel(id=1, title="Anime", slug="anime")
+            s.pages.append(p_anime)
+            db.add(s)
+            await db.flush()
+
+            now = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+            e1 = await enqueue_channel_digest(db, media_type="movie", media_id=m.id, now_utc=now)
+            e2 = await enqueue_channel_digest(db, media_type="movie", media_id=m.id, now_utc=now + timedelta(minutes=10))
+            assert e1 is not None and e2 is not None
+            assert e1.id == e2.id
+
+            se1 = await enqueue_channel_digest(db, media_type="series", media_id=s.id, season_number=1, episode_number=1, now_utc=now)
+            se2 = await enqueue_channel_digest(db, media_type="series", media_id=s.id, season_number=1, episode_number=3, now_utc=now + timedelta(minutes=5))
+            se3 = await enqueue_channel_digest(db, media_type="series", media_id=s.id, season_number=1, episode_number=2, now_utc=now + timedelta(minutes=6))
+            assert se1 is not None and se1.id == se2.id == se3.id
+            assert se3.episode_numbers == [1, 2, 3]
+            assert se3.content_kind == "anime"
+    finally:
+        await engine.dispose()
+
+
+def test_should_flush_digest_batch_rules():
+    from app.core.channel_digest import should_flush_digest
+
+    base = datetime(2026, 12, 20, 7, 0, tzinfo=timezone.utc)  # 12:00 Tashkent
+    assert should_flush_digest(pending_count=0, oldest_created_at=base, now_utc=base) is False
+    assert should_flush_digest(pending_count=5, oldest_created_at=base, now_utc=base + timedelta(hours=2)) is False
+    # Trigger 1: >= 12 items
+    assert should_flush_digest(pending_count=12, oldest_created_at=base, now_utc=base + timedelta(minutes=30)) is True
+    # Trigger 2: >= 4 hours elapsed
+    assert should_flush_digest(pending_count=3, oldest_created_at=base, now_utc=base + timedelta(hours=4)) is True
+    # Trigger 3: >= 22:00 Tashkent (17:00 UTC) leftover flush
+    evening_utc = datetime(2026, 12, 20, 17, 5, tzinfo=timezone.utc)
+    assert should_flush_digest(pending_count=2, oldest_created_at=evening_utc - timedelta(minutes=20), now_utc=evening_utc) is True
+    # Trigger 4: force=True
+    assert should_flush_digest(pending_count=1, oldest_created_at=base, now_utc=base, force=True) is True
+
+
+def test_build_digest_messages_adaptive_columns_and_chunking():
+    from app.core.channel_digest import DigestItemView, build_digest_messages, resolve_digest_button_columns
+
+    assert resolve_digest_button_columns(1) == 1
+    assert resolve_digest_button_columns(4) == 2
+    assert resolve_digest_button_columns(8) == 3
+    assert resolve_digest_button_columns(15) == 4
+
+    items = [
+        DigestItemView(
+            media_type="movie" if i % 4 else "series",
+            media_id=i + 1,
+            title=f"Test Film {i + 1}",
+            release_year=2020 + (i % 6),
+            code=f"s_{i + 1}" if i % 4 == 0 else str(5000 + i),
+            start_payload=f"s_{i + 1}" if i % 4 == 0 else f"m_{5000 + i}",
+            content_kind=["series", "movie", "anime", "cartoon", "dorama"][i % 5],
+            source_type=["uzmovi", "asilmedia", "anitoob"][i % 3],
+            quality="720p" if i % 2 == 0 else None,
+            duration_min=115 if i % 4 else 42,
+            file_size_bytes=1_500_000_000 if i % 3 else None,
+            season_number=1 if i % 4 == 0 else None,
+            episode_numbers=[1, 2, 3] if i % 4 == 0 else [],
+        )
+        for i in range(28)
+    ]
+
+    messages = build_digest_messages(items, bot_username="@MediaPlusOfficialBot")
+    assert len(messages) >= 2
+    all_buttons = []
+    for text, markup in messages:
+        assert len(text) <= 4096
+        rows = markup["inline_keyboard"]
+        flat = [btn for row in rows for btn in row]
+        assert len(flat) <= 100
+        assert all(1 <= len(row) <= 4 for row in rows)
+        all_buttons.extend(flat)
+
+    assert len(all_buttons) == 28
+    assert "3 ta manbadan" in messages[0][0]
+    assert "Jami: 28 ta" in messages[0][0]
+    assert "720p" in messages[0][0]
+    assert "1.40 GB" in messages[0][0]
+    assert all_buttons[0]["url"] == "https://t.me/MediaPlusOfficialBot?start=s_1"
+    assert all_buttons[1]["url"] == "https://t.me/MediaPlusOfficialBot?start=m_5001"
+    assert "🔑 5001 · Test Film 2 (2021)" == all_buttons[1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_flush_due_channel_digest_sends_and_marks_entries_sent():
+    from app.core.channel_digest import enqueue_channel_digest, flush_due_channel_digest
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as db:
+            db.add(SmmSettingsModel(id=1, bot_username="@MediaPlusOfficialBot", telegram_channel_id="-100999888"))
+            cat = CategoryModel(id=22, name="Multfilm", slug="multfilm")
+            db.add(cat)
+            m = MovieModel(
+                title="Uyda yolg'iz",
+                code="HY1990",
+                short_code="5080",
+                release_year=1990,
+                runtime=103,
+                source_type="asilmedia",
+                publish_status="published",
+            )
+            m.translations.append(
+                MovieTranslationModel(
+                    language="O'zbekcha (720p)",
+                    telegram_file_id="fid_hy",
+                    storage_channel_message_id=701,
+                    file_size_bytes=1_288_490_188,
+                    quality="720p",
+                )
+            )
+            s = SeriesModel(title="Qishki Dorama", release_year=2025, source_type="uzmovi", publish_status="published")
+            db.add_all([m, s])
+            await db.flush()
+            sn = SeasonModel(series_id=s.id, season_number=1)
+            db.add(sn)
+            await db.flush()
+            ep = EpisodeModel(season_id=sn.id, episode_number=1, code="QD1E1", display_code="S1-CH1", duration=55)
+            ep.translations.append(
+                EpisodeTranslationModel(
+                    language="O'zbekcha (1080p)",
+                    telegram_file_id="fid_qd1",
+                    storage_channel_message_id=702,
+                    file_size_bytes=734_003_200,
+                    quality="1080p",
+                )
+            )
+            db.add(ep)
+            await db.flush()
+
+            t0 = datetime(2026, 12, 20, 6, 0, tzinfo=timezone.utc)
+            await enqueue_channel_digest(db, media_type="movie", media_id=m.id, now_utc=t0)
+            await enqueue_channel_digest(db, media_type="series", media_id=s.id, season_number=1, episode_number=1, now_utc=t0)
+            await db.commit()
+
+            with patch("app.core.channel_digest._send_digest_telegram_message", new=AsyncMock(return_value=(True, 4242, None))) as mock_send:
+                sent_batches = await flush_due_channel_digest(
+                    db,
+                    bot_token="123:test",
+                    now_utc=t0 + timedelta(hours=4, minutes=5),
+                )
+                await db.commit()
+
+            assert sent_batches == 1
+            assert mock_send.await_count == 1
+            kwargs = mock_send.await_args.kwargs
+            assert kwargs["chat_id"] == "-100999888"
+            assert "Uyda yolg&#x27;iz" in kwargs["text"]
+            assert "5080" in kwargs["text"]
+            assert "1.20 GB" in kwargs["text"]
+            assert "103 daq" in kwargs["text"]
+
+            rows = (await db.execute(select(ChannelDigestEntryModel))).scalars().all()
+            assert len(rows) == 2
+            assert all(r.status == "sent" and r.telegram_message_ids == [4242] for r in rows)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_backfill_translation_media_meta_populates_missing_size_and_quality():
+    from app.core.channel_digest import backfill_translation_media_meta, height_to_quality
+
+    assert height_to_quality(1080) == "1080p"
+    assert height_to_quality(720) == "720p"
+    assert height_to_quality(480) == "480p"
+    assert height_to_quality(None) is None
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as db:
+            m = MovieModel(title="Bleyd", code="BLD1", short_code="5072", release_year=1998, publish_status="published")
+            m.translations.append(MovieTranslationModel(language="O'zbek (720p)", telegram_file_id="f1", storage_channel_message_id=7995))
+            s = SeriesModel(title="Serial", release_year=2025, publish_status="published")
+            db.add_all([m, s])
+            await db.flush()
+            sn = SeasonModel(series_id=s.id, season_number=1)
+            db.add(sn)
+            await db.flush()
+            ep = EpisodeModel(season_id=sn.id, episode_number=1, code="SE1", display_code="S1-CH1")
+            ep.translations.append(EpisodeTranslationModel(language="O'zbek", telegram_file_id="f2", storage_channel_message_id=7996))
+            db.add(ep)
+            await db.commit()
+
+            inspect_mock = AsyncMock(side_effect=[(1_450_000_000, "720p"), (650_000_000, "1080p")])
+            with patch("app.core.channel_digest._inspect_storage_video_meta", new=inspect_mock):
+                stats = await backfill_translation_media_meta(
+                    db,
+                    bot_token="123:test",
+                    storage_chat_id="-1003762157591",
+                    limit=10,
+                )
+                await db.commit()
+
+            assert stats["movies_updated"] == 1
+            assert stats["episodes_updated"] == 1
+            await db.refresh(m.translations[0])
+            await db.refresh(ep.translations[0])
+            assert m.translations[0].file_size_bytes == 1_450_000_000
+            assert m.translations[0].quality == "720p"
+            assert ep.translations[0].file_size_bytes == 650_000_000
+            assert ep.translations[0].quality == "1080p"
+    finally:
+        await engine.dispose()

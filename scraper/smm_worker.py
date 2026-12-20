@@ -1339,6 +1339,14 @@ async def run_smm_worker_tick(
                 logger.info("Channel announcer sent %s premiere/ongoing post(s)", announced)
         except Exception as ann_exc:
             logger.warning("Channel announcer flush skipped: %s", ann_exc)
+    if os.getenv("CHANNEL_DIGEST_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}:
+        try:
+            from app.core.channel_digest import flush_due_channel_digest
+
+            if await flush_due_channel_digest(db):
+                logger.info("Channel digest batch post yuborildi")
+        except Exception as dig_exc:
+            logger.warning("Channel digest flush skipped: %s", dig_exc)
     return {"generated": generated, "published": published}
 
 
@@ -1363,6 +1371,13 @@ async def run_channel_announcer_cycle(session_factory: Any = None) -> int:
 
     async with session_factory() as db:
         sent = await flush_due_channel_announcements(db)
+        if os.getenv("CHANNEL_DIGEST_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}:
+            try:
+                from app.core.channel_digest import flush_due_channel_digest
+
+                sent += await flush_due_channel_digest(db)
+            except Exception as dig_exc:
+                logger.warning("Standalone channel digest flush skipped: %s", dig_exc)
         await db.commit()
         return sent
 

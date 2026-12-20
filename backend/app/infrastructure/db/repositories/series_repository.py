@@ -599,7 +599,16 @@ class SeriesRepository:
         await self.session.flush()
         return await self.get_episode_by_id(episode.id)
 
-    async def add_episode_translation(self, episode_id: int, language: str, telegram_file_id: str, storage_channel_message_id: int, allow_replace: bool = False) -> EpisodeModel | None:
+    async def add_episode_translation(
+        self,
+        episode_id: int,
+        language: str,
+        telegram_file_id: str,
+        storage_channel_message_id: int,
+        allow_replace: bool = False,
+        file_size_bytes: int | None = None,
+        quality: str | None = None,
+    ) -> EpisodeModel | None:
         from app.infrastructure.db.models.translation import MovieTranslationModel
 
         # 1. NO OVERWRITES: Mavjud qism videosi ustiga yozmaslik (faqat allow_replace=True bo'lganda ruxsat etiladi)
@@ -648,10 +657,16 @@ class SeriesRepository:
         if existing_tr:
             existing_tr.telegram_file_id = telegram_file_id
             existing_tr.storage_channel_message_id = storage_channel_message_id
+            if file_size_bytes is not None:
+                existing_tr.file_size_bytes = file_size_bytes
+            if quality is not None:
+                existing_tr.quality = quality
         else:
             translation = EpisodeTranslationModel(
                 episode_id=episode_id,
                 language=language,
+                file_size_bytes=file_size_bytes,
+                quality=quality,
                 telegram_file_id=telegram_file_id,
                 storage_channel_message_id=storage_channel_message_id
             )

@@ -636,3 +636,31 @@ async def stream_smm_job_video(
             headers={"Content-Length": str(os.path.getsize(target)), "Accept-Ranges": "bytes"},
         )
     return FileResponse(target, media_type="video/mp4", filename=f"clip_{job.id}.mp4")
+
+
+@router.post("/channel-digest/flush")
+async def flush_channel_digest_now(
+    force: bool = True,
+    db: AsyncSession = Depends(get_db_session),
+    _admin: dict = Depends(get_current_admin),
+):
+    """Manually flush pending daily/batch Telegram channel digest entries."""
+    from app.core.channel_digest import flush_due_channel_digest
+
+    sent = await flush_due_channel_digest(db, force=force)
+    await db.commit()
+    return {"sent_batches": sent}
+
+
+@router.post("/channel-digest/backfill-meta")
+async def backfill_digest_media_meta_now(
+    limit: int = Query(default=50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db_session),
+    _admin: dict = Depends(get_current_admin),
+):
+    """Populate missing file_size_bytes & quality from Storage channel via Bot API."""
+    from app.core.channel_digest import backfill_translation_media_meta
+
+    stats = await backfill_translation_media_meta(db, limit=limit)
+    await db.commit()
+    return stats

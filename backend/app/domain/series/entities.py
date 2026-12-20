@@ -42,6 +42,8 @@ class EpisodeTranslation(BaseModel):
     id: int | None = None
     episode_id: int
     language: str
+    file_size_bytes: int | None = None
+    quality: str | None = None
     telegram_file_id: str | None = None
     storage_channel_message_id: int | None = None
     created_at: datetime | None = None
