@@ -577,3 +577,8 @@
 ## Supergroup Middleware Isolation & Bogus Future-Year Clamp
 - Concept: **Private-Only Subscription Gate & Calendar Year Bound (`year <= current + 1`)** — Majburiy kanal obunasi (`SubscriptionMiddleware`) faqat shaxsiy (`private`) bot chatiga qo‘llanilishi kerak, aks holda superguruh topikidagi anonim admin videolari `auto_index` ga yetmaydi; kaskadli yil tanlashda esa `"2046"` kabi film nomidan xato ajralgan yilni `current_year + 1` bilan cheklamaslik barcha `2026` navbatini to‘xtatib qo‘yadi.
 - Analogy: Do‘kon kirishidagi chipta nazoratchisini orqa yuk eshigiga qo‘ymaslik (yuk mashinalarini ushlab qolmasligi uchun) va omborda "2046" deb nomlangan eski kitobni "2046-yilgi yangi kitob" deb eng tepaga chiqarib qo‘ymaslik.
+
+
+## Entity-Safe 1024-Char Media Caption Truncation (`format_movie_video_caption`)
+- Concept: **Pre-Escape Budgeted Caption Truncation (`<= 1000` chars)** — `info_sender.py` rasm captionini `1000` belgida cheklasa ham, `movie_sender.py` va `translation_callback.py` video yuborishda uzun (`1120+` belgi) tavsifni cheklamagani uchun `send_video` ham, `copy_message` ham Telegram'ning `1024` belgilik limitidan yiqiladi; raw matnni `html.escape` byudjeti bilan kesish hech qachon `<b>` yoki `&amp;` tegini bo‘lib qo‘ymaydi.
+- Analogy: Posilka qutisiga sig‘adigan qilib etiketkani matn bo‘yicha oldindan qisqartirib yopishtirish — aks holda posilka ichidagi mahsulot (`3.3 GB` video) butunlay jo‘natilmay qaytib keladi.

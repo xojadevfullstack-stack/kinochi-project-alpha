@@ -26,6 +26,30 @@ async def notify_achievements(bot: Bot, chat_id: int, unlocked_codes: list[str])
         except Exception as e:
             logging.warning(f"Failed to send achievement {code} to {chat_id}: {e}")
 
+def format_movie_video_caption(title: str | None, description: str | None, max_len: int = 1000) -> str:
+    """Build HTML-safe video caption strictly within Telegram's 1024-char media caption limit."""
+    safe_title = html.escape((title or "").strip())
+    header = f"🍿 <b>{safe_title}</b>"
+    if len(header) > max_len:
+        raw_t = (title or "").strip()
+        while raw_t and len(f"🍿 <b>{html.escape(raw_t)}...</b>") > max_len:
+            raw_t = raw_t[:-1]
+        header = f"🍿 <b>{html.escape(raw_t)}...</b>"
+    raw_desc = (description or "").strip()
+    if not raw_desc:
+        return header
+    budget = max_len - len(header) - 2
+    if budget <= 16:
+        return header
+    safe_desc = html.escape(raw_desc)
+    if len(safe_desc) <= budget:
+        return f"{header}\n\n{safe_desc}"
+    cut = raw_desc[:budget]
+    while cut and len(html.escape(cut) + "...") > budget:
+        cut = cut[:-1]
+    return f"{header}\n\n{html.escape(cut)}..."
+
+
 async def send_movie_to_user(bot: Bot, chat_id: int, movie: dict) -> bool:
     """
     Sends a movie video to the specified chat_id.
@@ -42,8 +66,7 @@ async def send_movie_to_user(bot: Bot, chat_id: int, movie: dict) -> bool:
         return False
         
     safe_title = html.escape(movie.get('title') or '')
-    safe_desc = html.escape(movie.get('description') or '')
-    caption = f"🍿 <b>{safe_title}</b>\n\n{safe_desc}" if safe_desc else f"🍿 <b>{safe_title}</b>"
+    caption = format_movie_video_caption(movie.get('title'), movie.get('description'))
         
     # Check if this is an episode or movie by looking at fields
     # episodes have episode_number, movies have code but not episode_number
