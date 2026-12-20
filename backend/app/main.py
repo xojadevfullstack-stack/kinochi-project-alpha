@@ -402,7 +402,7 @@ async def health_check(response: Response) -> dict:
     """
     import asyncio
     from sqlalchemy import text
-    from app.core.bot_status import is_bot_alive, get_bot_status
+    from app.core.bot_status import is_bot_alive, get_bot_status, get_auto_index_diag
     from app.core.cache import is_redis_available
     import app.infrastructure.db.session as db_session_module
 
@@ -427,4 +427,5 @@ async def health_check(response: Response) -> dict:
         "redis": redis_status,
         "bot": bot_status,
         "bot_alive": is_bot_alive(),
+        "auto_index": get_auto_index_diag(),
     }

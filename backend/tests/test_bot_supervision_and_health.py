@@ -123,3 +123,28 @@ async def test_bot_startup_logs_pending_and_respects_drop_pending_updates():
         await bot_main.run_bot()
 
         mock_bot.delete_webhook.assert_awaited_once_with(drop_pending_updates=True)
+
+
+@pytest.mark.asyncio
+async def test_health_exposes_non_secret_auto_index_diagnostics():
+    from app.core.bot_status import record_auto_index_decision, set_auto_index_config
+
+    set_auto_index_config(
+        auto_content_enabled=True,
+        auto_index_dry_run=False,
+        allowed_chat_ids=[-1003847632555],
+        scraper_account_ids=[8258801367],
+        storage_channel_set=True,
+        backend_api_url="http://127.0.0.1:10000/api/v1",
+        bot_api_secret_set=True,
+    )
+    record_auto_index_decision(-1003847632555, 13610, 1990156236, "BUFFERED", "enqueued")
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.get("/health")
+    assert res.status_code == 200
+    diag = res.json()["auto_index"]
+    assert diag["config"]["auto_content_enabled"] is True
+    assert diag["config"]["auto_index_dry_run"] is False
+    assert diag["recent"][-1]["decision"] == "BUFFERED"

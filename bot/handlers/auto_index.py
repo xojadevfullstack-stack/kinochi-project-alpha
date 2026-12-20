@@ -80,7 +80,35 @@ def is_scraper_account_message(message: Message, settings_obj=None) -> bool:
     return False
 
 
+def _sync_diag_config() -> None:
+    try:
+        from app.core.bot_status import set_auto_index_config
+        set_auto_index_config(
+            auto_content_enabled=bool(getattr(settings, "AUTO_CONTENT_ENABLED", False)),
+            auto_index_dry_run=bool(getattr(settings, "AUTO_INDEX_DRY_RUN", True)),
+            allowed_chat_ids=_parse_int_list(getattr(settings, "AUTO_INDEX_ALLOWED_CHAT_IDS", None)),
+            scraper_account_ids=sorted(get_scraper_account_ids()),
+            storage_channel_set=bool(getattr(settings, "STORAGE_CHANNEL_ID", None)),
+            backend_api_url=str(getattr(settings, "BACKEND_API_URL", "") or ""),
+            bot_api_secret_set=bool(getattr(settings, "BOT_API_SECRET", "")),
+        )
+    except Exception:
+        pass
+
+
+def _record_diag(message: Message | None, decision: str, reason: str) -> None:
+    try:
+        from app.core.bot_status import record_auto_index_decision
+        chat_id = getattr(getattr(message, "chat", None), "id", None)
+        topic_id = getattr(message, "message_thread_id", None)
+        from_id = getattr(getattr(message, "from_user", None), "id", None)
+        record_auto_index_decision(chat_id, topic_id, from_id, decision, reason)
+    except Exception:
+        pass
+
+
 verify_auto_index_scraper_guard()
+_sync_diag_config()
 
 # Source-based locks to ensure strict sequential processing per channel/topic
 source_locks: dict[str, asyncio.Lock] = {}
@@ -311,6 +339,7 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
         )
         storage_msg_id = storage_msg.message_id
     except Exception as e:
+        _record_diag(message, "COPY_FAILED", str(e))
         logger.error(f"Cannot copy movie message to storage: {e}")
         try:
             await message.reply(f"❌ Videoni Storage kanalga ko'chirib bo'lmadi: {e}")
@@ -329,6 +358,7 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
         })
         if resp.status_code == 400:
             reason_txt = _format_gate_rejection_reason(resp)
+            _record_diag(message, "REJECTED_GATE", reason_txt)
             logger.warning(
                 f"[AUTO_INDEX DECISION] chat={message.chat.id} topic={message.message_thread_id} msg_id={message.message_id} "
                 f"decision=REJECTED_GATE reason={reason_txt}"
@@ -345,6 +375,7 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
             )
             return
         resp.raise_for_status()
+        _record_diag(message, "INDEXED_MOVIE", f"code={movie['code']}")
         await message.reply(f"✅ Kino videosi saqlandi va indekslandi. Kod: `{movie['code']}`", parse_mode="Markdown")
 
         # Smart Notification for Collection/Franchise subscribers
@@ -782,6 +813,7 @@ async def flush_source_batch(source_key: str, bot: Bot, delay: float):
         if decision not in ("INDEX_SERIES", "INDEX_MOVIE"):
             log_fn = logger.warning if decision in ("REJECTED_AMBIGUOUS", "SKIPPED_ERROR") else logger.info
             for msg in messages:
+                _record_diag(msg, decision, reason)
                 log_fn(
                     f"[AUTO_INDEX DECISION] chat={chat_id} topic={topic_id} msg_id={msg.message_id} "
                     f"decision={decision} reason={reason}"
@@ -791,6 +823,7 @@ async def flush_source_batch(source_key: str, bot: Bot, delay: float):
         if decision == "INDEX_MOVIE":
             movie = entity
             for msg in messages:
+                _record_diag(msg, "ROUTED_MOVIE", f"movie id={movie.get('id')}")
                 logger.info(
                     f"[AUTO_INDEX DECISION] chat={chat_id} topic={topic_id} msg_id={msg.message_id} "
                     f"decision=ROUTED_MOVIE reason=topic mapped to movie id={movie.get('id')}"
@@ -942,9 +975,11 @@ async def enqueue_video_message(message: Message, bot: Bot):
     topic_id = message.message_thread_id
 
     verify_auto_index_scraper_guard()
+    _sync_diag_config()
 
     # 0. M4 GUARD: Scraper / userbot account xabarlarini IGNORE qilish
     if is_scraper_account_message(message):
+        _record_diag(message, "IGNORED", "scraper_account")
         logger.info(
             f"[AUTO_INDEX DECISION] chat={chat_id} topic={topic_id} msg_id={message.message_id} "
             f"decision=IGNORED reason=scraper_account"
@@ -955,11 +990,13 @@ async def enqueue_video_message(message: Message, bot: Bot):
     # To'liq qarorlar zanjirini (decision pipeline) bajaramiz, log qilamiz va hech narsa yozmaymiz!
     # Bu AUTO_CONTENT_ENABLED=False bo'lganda ham to'liq ishlaydi.
     if getattr(settings, "AUTO_INDEX_DRY_RUN", True):
-        await evaluate_dry_run_decision(message, bot)
+        dry_dec, dry_rsn = await evaluate_dry_run_decision(message, bot)
+        _record_diag(message, f"DRY_RUN:{dry_dec}", dry_rsn)
         return
 
     # 2. KILL SWITCH: AUTO_CONTENT_ENABLED tekshiruvi (default False: hech narsa qabul qilinmaydi)
     if not getattr(settings, "AUTO_CONTENT_ENABLED", False):
+        _record_diag(message, "IGNORED", "AUTO_CONTENT_ENABLED is False")
         logger.info(
             f"[AUTO_INDEX DECISION] chat={chat_id} topic={topic_id} msg_id={message.message_id} "
             f"decision=IGNORED reason=AUTO_CONTENT_ENABLED is False (kill switch active)"
@@ -971,6 +1008,7 @@ async def enqueue_video_message(message: Message, bot: Bot):
     if isinstance(allowed_chats, str):
         allowed_chats = [int(x.strip()) for x in allowed_chats.split(",") if x.strip()]
     if chat_id not in allowed_chats:
+        _record_diag(message, "IGNORED", "chat_id not in AUTO_INDEX_ALLOWED_CHAT_IDS")
         logger.info(
             f"[AUTO_INDEX DECISION] chat={chat_id} topic={topic_id} msg_id={message.message_id} "
             f"decision=IGNORED reason=chat_id not in AUTO_INDEX_ALLOWED_CHAT_IDS allowlist"
@@ -979,6 +1017,7 @@ async def enqueue_video_message(message: Message, bot: Bot):
 
     # 4. TOPIC_ID MAJBURIY: Faqat topic_id (message_thread_id) mavjud xabarlar qayta ishlanadi (mavzusiz = ignore)
     if topic_id is None:
+        _record_diag(message, "IGNORED", "topic_id is None")
         logger.info(
             f"[AUTO_INDEX DECISION] chat={chat_id} topic=None msg_id={message.message_id} "
             f"decision=IGNORED reason=message has no topic_id (message_thread_id is required)"
@@ -986,6 +1025,7 @@ async def enqueue_video_message(message: Message, bot: Bot):
         return
 
     source_key = f"{chat_id}:{topic_id}"
+    _record_diag(message, "BUFFERED", source_key)
     logger.info(
         f"[AUTO_INDEX DECISION] chat={chat_id} topic={topic_id} msg_id={message.message_id} "
         f"decision=BUFFERED reason=message enqueued into source buffer"
