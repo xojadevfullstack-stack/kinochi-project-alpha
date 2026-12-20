@@ -156,3 +156,23 @@ async def test_process_movie_message_sends_informative_reply():
     assert "MediaPlusOfficialBot?start=5106" in reply_text
     assert kwargs.get("parse_mode") == "HTML"
     assert kwargs.get("disable_web_page_preview") is True
+
+
+@pytest.mark.asyncio
+async def test_throttling_middleware_skips_supergroup_batch_uploads():
+    from middlewares.throttling import ThrottlingMiddleware, _memory_rate_limits
+
+    _memory_rate_limits.clear()
+    mw = ThrottlingMiddleware(limit_per_minute=2)
+    handler = AsyncMock(return_value="ok")
+
+    for i in range(5):
+        msg = MagicMock(spec=Message)
+        msg.from_user = User(id=1990156236, is_bot=False, first_name="XOJA")
+        msg.chat = Chat(id=-1003847632555, type="supergroup")
+        msg.answer = AsyncMock()
+        res = await mw(handler, msg, {})
+        assert res == "ok"
+        msg.answer.assert_not_called()
+
+    assert handler.await_count == 5

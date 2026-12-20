@@ -71,6 +71,11 @@ class ThrottlingMiddleware(BaseMiddleware):
         data: Dict[str, Any]
     ) -> Any:
         global _redis_disabled_until
+        if isinstance(event, Message):
+            chat_type = getattr(getattr(event, "chat", None), "type", None)
+            if isinstance(chat_type, str) and chat_type != "private":
+                return await handler(event, data)
+
         user_id = None
         if isinstance(event, Message):
             user_id = event.from_user.id if event.from_user else None
