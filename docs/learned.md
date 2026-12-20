@@ -1,3 +1,11 @@
+## Pointer-Draggable Desktop Pop-up vs Touch-Dismiss Mobile Sheet
+- Bitta modal komponentida (`DraggableModal`) desktopda (`md+`) sarlavha panelidan `pointer` eventlari bilan erkin sudrab siljitish, mobilda (`<md`) esa faqat tepa tutqich (pill) ga bog'langan pastga surib yopish (`touch` `>= 80px`) ichki skroll bilan to'qnashmasdan qulay UX beradi.
+- Analogy: Kompyuter stolida qog'ozni chetga surib qo'yish va telefonda esa pardani tepasidan ushlab pastga tushirib yopish kabi — har bir qurilma o'z tabiiy harakati bilan ishlaydi.
+
+## MIME + Extension Fallback for Browser Video/Image Uploads
+- Windows va mobil brauzerlar `.mkv` yoki `.webp` kabi fayllarni ko'pincha bo'sh yoki umumiy `application/octet-stream` MIME turi bilan yuboradi; serverda faqat `startswith("video/")` ga qarash haqiqiy video fayllarni rad etadi, shuning uchun `is_allowed_video_upload` kabi MIME + kengaytma tekshiruvi zarur.
+- Analogy: Qutining ustidagi yorliq o'chib ketgan bo'lsa ham ichidagi mahsulot nomini muhridan (`.mkv`, `.mp4`) tanib qabul qilish kabi — ammo ruxsatsiz `.exe` kabi fayllar baribir eshikdan o'tkazilmaydi.
+
 ## Self-Reverting Smart Turbo Scheduling (Adaptive Workload Prioritization)
 - Cheklangan RAM (`512 MB`) da katalog yuklashni tezlashtirish uchun og'ir fon vazifalarini (`FFmpeg` klip kesish va `AI` poster lokalizatsiya) butunlay o'chirish o'rniga tayyor navbat holatiga bog'langan avtomatik rejim (`auto` — tayyor navbat bo'lganda `Turbo`, tugaganda yoki flood ga kirganda darhol normal SMM + backfill ga qaytish) inson esdan chiqarish xatarini yo'q qiladi va xotira to'qnashuvini oldini oladi.
 - Analogy: Yuk mashinasi shaharga kirayotganda vaqtincha barcha yon ko'chalar yopilib faqat asosiy yo'lga yashil chiroq yoqilishi kabi — yuk mashinasi o'tib ketishi bilan svetofor yana odatiy tartibga o'zi qaytadi.
@@ -546,3 +554,8 @@
 ## Bot API Forward-to-Copy File-ID Extraction
 - Concept: **Server-Side Forward+Copy Bridge (`BOT_TOKEN`)** — Bot API da `copyMessage` faqat `message_id` qaytarib `file_id` bermaydi, Userbot esa `2 GB` dan katta (`2.7 GB`) faylni yuklay olmaydi; vaqtincha `forwardMessage` bilan `BOT_TOKEN` ga yaroqli `file_id` ni olib, darhol toza `copyMessage` yuborish va vaqtinchalik forwardni o'chirish har qanday hajmdagi tayyor Telegram videosini zero-upload indekslaydi.
 - Analogy: Omborchi yuk mashinasidagi tayyor qutini qayta qadoqlab tushirmasdan, shtrix-kod skaneriga bir soniya tutib kodni yozib olgach, toza yorliq bilan javonga qo'yishi.
+
+
+## Topic-Scoped Notification Bus (`message_thread_id` Routing)
+- Concept: **Topic-Scoped Alert & Preview Bus** — Worker/SMM/shikoyat xabarlari hamda `SEMI_AUTO` tasdiq kliplarini admin shaxsiy DM'iga (`ADMIN_TELEGRAM_ID`) emas, yagona superguruh (`AUTO_TOPIC_CHAT_ID`) ichidagi alohida `message_thread_id` topiklariga (`smm cliplar=10000`, `Botdagi Hatolar=13514`, `posterlar=9998`) yo'naltirish shaxsiy chatni shovqindan tozalaydi va har bir jarayonni o'z mavzusida saqlaydi.
+- Analogy: Barcha xodimlar hisobot va nosozlik xatlarini boshliqning shaxsiy SMS raqamiga emas, ofisdagi maxsus "SMM bo'limi" va "Texnik xatolar" qutilariga tashlashi.

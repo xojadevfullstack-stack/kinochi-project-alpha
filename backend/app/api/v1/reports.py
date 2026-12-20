@@ -279,6 +279,11 @@ async def create_report(
     )
 
     admin_chat_id = settings.AUTO_TOPIC_CHAT_ID or settings.STORAGE_CHANNEL_ID
+    err_thread_id = (
+        getattr(settings, "BOT_ERRORS_TOPIC_ID", None)
+        if admin_chat_id and settings.AUTO_TOPIC_CHAT_ID and admin_chat_id == settings.AUTO_TOPIC_CHAT_ID
+        else None
+    )
     if admin_chat_id:
         try:
             if detected_file_type == "image" and file_bytes and saved_filename:
@@ -286,19 +291,22 @@ async def create_report(
                     chat_id=admin_chat_id,
                     photo_bytes=file_bytes,
                     filename=saved_filename,
-                    caption=caption
+                    caption=caption,
+                    **({"message_thread_id": err_thread_id} if err_thread_id else {}),
                 )
             elif detected_file_type == "video" and file_bytes and saved_filename:
                 await telegram_client.send_video(
                     chat_id=admin_chat_id,
                     video_bytes=file_bytes,
                     filename=saved_filename,
-                    caption=caption
+                    caption=caption,
+                    **({"message_thread_id": err_thread_id} if err_thread_id else {}),
                 )
             else:
                 await telegram_client.send_message(
                     chat_id=admin_chat_id,
-                    text=caption
+                    text=caption,
+                    **({"message_thread_id": err_thread_id} if err_thread_id else {}),
                 )
         except Exception as tg_err:
             logger.warning(f"Telegramga shikoyat xabarini yuborishda xatolik: {tg_err}")

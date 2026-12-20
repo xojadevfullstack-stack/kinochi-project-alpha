@@ -170,6 +170,8 @@ class Settings(BaseSettings):
     CLOUDFLARE_ENABLE_9B: bool = False
     AUTO_TOPIC_CHAT_ID: int | None = None
     POSTERS_TOPIC_ID: int | None = 9998
+    SMM_CLIPS_TOPIC_ID: int | None = 10000
+    BOT_ERRORS_TOPIC_ID: int | None = 13514
     AUTO_CONTENT_ENABLED: bool = False
     SCRAPER_ENABLED: bool = False
     UZMOVI_BOT_CODE_VERIFIED: bool = True

@@ -245,7 +245,13 @@ class TelegramClient:
                 logger.error(f"Telegram get_video generic error: {str(e)}", exc_info=True)
                 raise HTTPException(status_code=500, detail="Kutilmagan xatolik yuz berdi.")
 
-    async def send_message(self, chat_id: int, text: str, reply_markup: Optional[dict] = None) -> SendMessageResult:
+    async def send_message(
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: Optional[dict] = None,
+        message_thread_id: Optional[int] = None,
+    ) -> SendMessageResult:
         if not self.bot_token:
             logger.error("BOT_TOKEN is missing")
             return SendMessageResult(False, error="BOT_TOKEN is missing")
@@ -260,6 +266,8 @@ class TelegramClient:
                     data["parse_mode"] = parse_mode
                 if reply_markup:
                     data["reply_markup"] = reply_markup
+                if message_thread_id is not None and int(message_thread_id) > 0:
+                    data["message_thread_id"] = int(message_thread_id)
 
                 for attempt in range(3):
                     try:
@@ -766,7 +774,8 @@ class TelegramClient:
         filename: str = "video.mp4",
         caption: Optional[str] = None,
         reply_markup: Optional[dict] = None,
-        parse_mode: str = "HTML"
+        parse_mode: str = "HTML",
+        message_thread_id: Optional[int] = None,
     ) -> bool:
         """Telegram chatiga video yuboradi."""
         if not self.bot_token:
@@ -779,6 +788,8 @@ class TelegramClient:
             data["parse_mode"] = parse_mode
         if caption:
             data["caption"] = caption[:1024]
+        if message_thread_id is not None and int(message_thread_id) > 0:
+            data["message_thread_id"] = str(int(message_thread_id))
         if reply_markup:
             import json
             data["reply_markup"] = json.dumps(reply_markup)

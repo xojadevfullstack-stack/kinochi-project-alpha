@@ -923,6 +923,11 @@ async def process_generating_job(
     await db.flush()
     await db.refresh(job)
 
+    topic_chat = os.getenv("AUTO_TOPIC_CHAT_ID", "").strip()
+    raw_clips_tid = os.getenv("SMM_CLIPS_TOPIC_ID", "10000").strip() or "10000"
+    clips_tid = int(raw_clips_tid) if raw_clips_tid.lstrip("-").isdigit() else 10000
+    topic_routed = bool(topic_chat) and clips_tid > 0 and os.getenv("SMM_ADMIN_DM_PREVIEWS", "").strip() != "1"
+
     try:
         await send_admin_smm_preview(
             job_id=job.id,
@@ -947,6 +952,7 @@ async def process_generating_job(
             caption=job.caption or "",
             start_sec=job.start_sec,
             clip_mode=getattr(job, "clip_mode", "scene") or "scene",
+            mode=cfg.mode if topic_routed else None,
         )
     except Exception as exc:
         logger.warning("SMM topic clip delivery skipped for job #%s: %s", job.id, exc)

@@ -120,6 +120,56 @@ def resolve_admin_telegram_ids(admin_telegram_id: Optional[str] = None) -> List[
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+def _build_smm_preview_markup(
+    job_id: int,
+    mode: Optional[str],
+    admin_panel_url: str = "https://kinochi-project-alpha-qoqf.vercel.app/smm",
+) -> Optional[dict[str, Any]]:
+    """Build inline control keyboard for SEMI_AUTO SMM clips; returns None for FULL_AUTO/unspecified."""
+    if not mode or str(mode).upper() == "FULL_AUTO":
+        return None
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "✅ Navbatga qo'shish", "callback_data": f"smm_approve:{job_id}"},
+                {"text": "🚀 Hozir chiqarish", "callback_data": f"smm_publish:{job_id}"},
+            ],
+            [
+                {"text": "❌ Rad etish", "callback_data": f"smm_reject:{job_id}"},
+                {"text": "🔄 Qayta kesish", "callback_data": f"smm_recut:{job_id}"},
+                {"text": "🎛 Admin Panel (/smm)", "url": admin_panel_url},
+            ],
+        ]
+    }
+
+
+def _resolve_smm_clips_topic() -> Optional[Tuple[str, int]]:
+    """Return (chat_id, topic_id) for 'smm cliplar' when AUTO_TOPIC_CHAT_ID is active."""
+    if os.getenv("SMM_ADMIN_DM_PREVIEWS", "").strip() == "1":
+        return None
+    chat_raw = os.getenv("AUTO_TOPIC_CHAT_ID", "").strip()
+    if not chat_raw:
+        return None
+    raw_tid = os.getenv("SMM_CLIPS_TOPIC_ID", "10000").strip() or "10000"
+    tid = int(raw_tid) if raw_tid.lstrip("-").isdigit() else 10000
+    return (chat_raw, tid) if tid > 0 else None
+
+
+def _resolve_bot_errors_topic() -> Optional[Tuple[int | str, int]]:
+    """Return (chat_id, topic_id) for Botdagi Hatolar when AUTO_TOPIC_CHAT_ID is active."""
+    if os.getenv("ALLOW_ADMIN_DM_ALERTS", "").strip() == "1":
+        return None
+    chat_raw = os.getenv("AUTO_TOPIC_CHAT_ID", "").strip()
+    if not chat_raw:
+        return None
+    raw_tid = os.getenv("BOT_ERRORS_TOPIC_ID", "13514").strip() or "13514"
+    tid = int(raw_tid) if raw_tid.lstrip("-").isdigit() else 13514
+    if tid <= 0:
+        return None
+    chat_val: int | str = int(chat_raw) if chat_raw.lstrip("-").isdigit() else chat_raw
+    return chat_val, tid
+
+
 async def send_admin_smm_preview(
     job_id: int,
     title: str,
@@ -133,7 +183,9 @@ async def send_admin_smm_preview(
     admin_panel_url: str = "https://kinochi-project-alpha-qoqf.vercel.app/smm",
     clip_number: Optional[int] = None,
 ) -> bool:
-    """Send generated clip to admin Telegram ID(s): with control buttons in SEMI_AUTO, plain preview in FULL_AUTO."""
+    """Suppress admin DM previews when 'smm cliplar' topic routing is active; fallback to DM otherwise."""
+    if _resolve_smm_clips_topic():
+        return True
     token = (bot_token if bot_token is not None else os.getenv("BOT_TOKEN", "")).strip()
     targets = resolve_admin_telegram_ids(admin_telegram_id)
     if not token or not targets or not os.path.exists(video_path):
@@ -145,24 +197,7 @@ async def send_admin_smm_preview(
     display_num = clip_number if clip_number and int(clip_number) > 0 else job_id
     header = f"{badge} (#{display_num})\n📌 <b>{safe_title}</b> | Kod: <b>#{movie_code}</b> | ⏱ {int(start_sec)}s\n\n"
     full_caption = f"{header}{caption or ''}".strip()
-
-    markup = (
-        {
-            "inline_keyboard": [
-                [
-                    {"text": "✅ Navbatga qo'shish", "callback_data": f"smm_approve:{job_id}"},
-                    {"text": "🚀 Hozir chiqarish", "callback_data": f"smm_publish:{job_id}"},
-                ],
-                [
-                    {"text": "❌ Rad etish", "callback_data": f"smm_reject:{job_id}"},
-                    {"text": "🔄 Qayta kesish", "callback_data": f"smm_recut:{job_id}"},
-                    {"text": "🎛 Admin Panel (/smm)", "url": admin_panel_url},
-                ],
-            ]
-        }
-        if is_semi
-        else None
-    )
+    markup = _build_smm_preview_markup(job_id, mode=mode, admin_panel_url=admin_panel_url)
 
     any_sent = False
     for chat_id in targets:
@@ -189,8 +224,10 @@ async def send_smm_topic_clip(
     topic_id: Optional[int] = None,
     bot_token: Optional[str] = None,
     clip_number: Optional[int] = None,
+    mode: Optional[str] = None,
+    admin_panel_url: str = "https://kinochi-project-alpha-qoqf.vercel.app/smm",
 ) -> bool:
-    """Archive/mirror generated clip to the 'smm cliplar' forum topic in the source supergroup."""
+    """Deliver generated clip to the 'smm cliplar' forum topic (with approval buttons when SEMI_AUTO)."""
     token = (bot_token if bot_token is not None else os.getenv("BOT_TOKEN", "")).strip()
     chat = str(topic_chat_id if topic_chat_id is not None else os.getenv("AUTO_TOPIC_CHAT_ID", "")).strip()
     if topic_id is not None:
@@ -206,11 +243,13 @@ async def send_smm_topic_clip(
     display_num = clip_number if clip_number and int(clip_number) > 0 else job_id
     header = f"🎬 <b>Yangi SMM Klipp (#{display_num})</b> | <code>{safe_mode}</code>\n📌 <b>{safe_title}</b> | Kod: <b>#{movie_code}</b> | ⏱ {int(start_sec)}s\n\n"
     full_caption = f"{header}{caption or ''}".strip()
+    markup = _build_smm_preview_markup(job_id, mode=mode, admin_panel_url=admin_panel_url)
     ok, _, _ = await _post_telegram_video(
         bot_token=token,
         chat_id=chat,
         video_path=video_path,
         caption=full_caption,
+        reply_markup=markup,
         message_thread_id=tid,
     )
     return ok
@@ -226,21 +265,25 @@ async def send_admin_alert(
     admin_telegram_id: Optional[str] = None,
     cooldown_sec: int = 3600,
 ) -> bool:
-    """Send a rate-limited plain/HTML Telegram alert to the admin on token, session, or worker errors."""
+    """Send rate-limited Telegram alert to 'Botdagi Hatolar' topic (fallback DM only if supergroup unset)."""
     import time
 
     now = time.monotonic()
     if _ALERT_COOLDOWN.get(alert_key, 0.0) > now:
         return False
     bot_token = os.getenv("BOT_TOKEN", "").strip()
-    target_chat = (admin_telegram_id or os.getenv("ADMIN_TELEGRAM_ID") or "").strip()
+    topic_target = _resolve_bot_errors_topic()
+    target_chat: int | str = topic_target[0] if topic_target else (admin_telegram_id or os.getenv("ADMIN_TELEGRAM_ID") or "").strip()
     if not bot_token or not target_chat:
         return False
+    payload: dict[str, Any] = {"chat_id": target_chat, "text": text[:3800], "parse_mode": "HTML"}
+    if topic_target:
+        payload["message_thread_id"] = topic_target[1]
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(
                 f"https://api.telegram.org/bot{bot_token}/sendMessage",
-                json={"chat_id": target_chat, "text": text[:3800], "parse_mode": "HTML"},
+                json=payload,
             )
         if resp.status_code == 200 and resp.json().get("ok"):
             _ALERT_COOLDOWN[alert_key] = now + max(60, int(cooldown_sec))
