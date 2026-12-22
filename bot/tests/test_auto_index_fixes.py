@@ -176,3 +176,44 @@ async def test_throttling_middleware_skips_supergroup_batch_uploads():
         msg.answer.assert_not_called()
 
     assert handler.await_count == 5
+
+
+@pytest.mark.asyncio
+async def test_process_movie_message_reply_failure_does_not_emit_link_error():
+    msg = MagicMock(spec=Message)
+    msg.message_id = 14623
+    msg.message_thread_id = 14587
+    msg.chat = Chat(id=-1003847632555, type="supergroup")
+    msg.video = MagicMock(file_id="vid_1056", file_name="wardriver.mp4", duration=5637)
+    msg.document = None
+    # First reply raises transient TLS reset, retry succeeds
+    msg.reply = AsyncMock(side_effect=[RuntimeError("Connection reset by peer"), None])
+
+    storage_msg = MagicMock(message_id=8496)
+    resp_200 = MagicMock()
+    resp_200.status_code = 200
+    resp_200.raise_for_status = MagicMock()
+    resp_200.json.return_value = {}
+
+    bot = MagicMock()
+    bot.get_me = AsyncMock(return_value=MagicMock(username="MediaPlusOfficialBot"))
+
+    movie = {
+        "id": 1056,
+        "title": "Million dollarlik tuzoq",
+        "code": "L48BQH",
+        "short_code": "5127",
+        "release_year": 2026,
+        "translations": [],
+    }
+    with patch.object(settings, "STORAGE_CHANNEL_ID", -1003762157591), \
+         patch.object(settings, "AUTO_INDEX_DRY_RUN", False), \
+         patch("handlers.auto_index.safe_copy_message_with_retry", AsyncMock(return_value=storage_msg)), \
+         patch("handlers.auto_index.api_client.client.post", AsyncMock(return_value=resp_200)), \
+         patch("handlers.auto_index.api_client.get_movie_franchise_context", AsyncMock(return_value=None)), \
+         patch("handlers.auto_index.asyncio.sleep", AsyncMock()):
+        await process_movie_message(msg, bot, movie)
+
+    replies = [c.args[0] for c in msg.reply.call_args_list]
+    assert not any("videoni ulashda xatolik" in text for text in replies)
+    assert any("Kino videosi saqlandi va indekslandi" in text for text in replies)

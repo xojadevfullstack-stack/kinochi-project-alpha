@@ -207,6 +207,20 @@ async def _resolve_bot_username(bot: Bot | None) -> str:
     return cfg_uname
 
 
+async def _send_indexed_reply(message: Message, text: str) -> None:
+    """Send confirmation reply after DB linking succeeded; never trigger false link-error alerts."""
+    for attempt in range(2):
+        try:
+            await message.reply(text, parse_mode="HTML", disable_web_page_preview=True)
+            return
+        except Exception as err:
+            if attempt == 0:
+                logger.warning(f"Confirmation reply failed once, retrying: {err}")
+                await asyncio.sleep(1.0)
+            else:
+                logger.warning(f"Confirmation reply failed after retry (item already linked): {err}")
+
+
 def build_movie_indexed_reply(
     movie: dict,
     storage_msg_id: int,
@@ -458,6 +472,7 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
 
     # Link video to movie
     video_duration = getattr(message.video, "duration", None) if message.video else None
+    link_ok = False
     try:
         resp = await api_client.client.post(f"/movies/{movie['id']}/link-video", json={
             "message_id": storage_msg_id,
@@ -490,33 +505,39 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
                 movie = {**movie, **linked}
         except Exception:
             pass
-        _record_diag(message, "INDEXED_MOVIE", f"code={movie.get('short_code') or movie.get('code')}")
-        bot_uname = await _resolve_bot_username(bot)
-        reply_html = build_movie_indexed_reply(
-            movie=movie,
-            storage_msg_id=storage_msg_id,
-            duration_sec=video_duration,
-            bot_username=bot_uname,
-            website_url=getattr(settings, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
-        )
-        await message.reply(reply_html, parse_mode="HTML", disable_web_page_preview=True)
-
-        # Smart Notification for Collection/Franchise subscribers
-        try:
-            franchise = await api_client.get_movie_franchise_context(movie.get("code", ""))
-            if franchise and franchise.get("collection_id"):
-                await api_client.notify_collection_new_item(
-                    collection_id=franchise["collection_id"],
-                    movie_id=movie.get("id")
-                )
-        except Exception as col_notif_err:
-            logger.debug(f"Collection subscriber notification skipped: {col_notif_err}")
+        link_ok = True
     except Exception as e:
         logger.error(f"Error linking video for movie {movie['id']}: {e}")
         try:
             await message.reply(f"❌ Kino bazaga qo'shildi, lekin videoni ulashda xatolik yuz berdi: {e}")
         except Exception as reply_err:
             logger.debug(f"Xabar yuborishda xatolik: {reply_err}")
+        return
+
+    if not link_ok:
+        return
+
+    _record_diag(message, "INDEXED_MOVIE", f"code={movie.get('short_code') or movie.get('code')}")
+    bot_uname = await _resolve_bot_username(bot)
+    reply_html = build_movie_indexed_reply(
+        movie=movie,
+        storage_msg_id=storage_msg_id,
+        duration_sec=video_duration,
+        bot_username=bot_uname,
+        website_url=getattr(settings, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
+    )
+    await _send_indexed_reply(message, reply_html)
+
+    # Smart Notification for Collection/Franchise subscribers
+    try:
+        franchise = await api_client.get_movie_franchise_context(movie.get("code", ""))
+        if franchise and franchise.get("collection_id"):
+            await api_client.notify_collection_new_item(
+                collection_id=franchise["collection_id"],
+                movie_id=movie.get("id")
+            )
+    except Exception as col_notif_err:
+        logger.debug(f"Collection subscriber notification skipped: {col_notif_err}")
 
 
 async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
@@ -732,6 +753,7 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
 
         # Link video to reserved episode
         video_duration = getattr(msg.video, "duration", None) if msg.video else None
+        ep_link_ok = False
         try:
             resp = await api_client.client.post(f"/series/episodes/{ep_id}/link-video", json={
                 "message_id": storage_msg_id,
@@ -757,6 +779,15 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
                 )
                 continue
             resp.raise_for_status()
+            ep_link_ok = True
+        except Exception as e:
+            logger.error(f"Error linking video for episode {ep_id}: {e}")
+            try:
+                await msg.reply(f"❌ <b>{ep_num}-qism</b> videosini ulashda xatolik yuz berdi: {e}", parse_mode="HTML")
+            except Exception as reply_err:
+                logger.debug(f"Xabar yuborishda xatolik: {reply_err}")
+
+        if ep_link_ok:
             logger.info(
                 f"[ORDER_AUDIT] msg_id={msg.message_id} | "
                 f"db_write_ts={time.time():.3f} | "
@@ -776,7 +807,7 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
                 bot_username=bot_uname,
                 website_url=getattr(settings, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
             )
-            await msg.reply(ep_reply, parse_mode="HTML", disable_web_page_preview=True)
+            await _send_indexed_reply(msg, ep_reply)
             if not is_update:
                 # Obunachilarga yangi qism chiqqani haqida bildirishnoma yuborish
                 try:
@@ -788,12 +819,6 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
                     )
                 except Exception as notify_err:
                     logger.warning(f"Failed to notify subscribers: {notify_err}")
-        except Exception as e:
-            logger.error(f"Error linking video for episode {ep_id}: {e}")
-            try:
-                await msg.reply(f"❌ <b>{ep_num}-qism</b> videosini ulashda xatolik yuz berdi: {e}", parse_mode="HTML")
-            except Exception as reply_err:
-                logger.debug(f"Xabar yuborishda xatolik: {reply_err}")
 
         # Throttle between consecutive copies to stay within Telegram rate limits (~20 msgs/min)
         if idx < len(messages) - 1:
