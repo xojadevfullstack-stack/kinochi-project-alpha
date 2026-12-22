@@ -217,3 +217,31 @@ async def test_process_movie_message_reply_failure_does_not_emit_link_error():
     replies = [c.args[0] for c in msg.reply.call_args_list]
     assert not any("videoni ulashda xatolik" in text for text in replies)
     assert any("Kino videosi saqlandi va indekslandi" in text for text in replies)
+
+
+@pytest.mark.asyncio
+async def test_enqueue_video_message_ignores_donor_already_indexed_topic_messages():
+    from handlers.auto_index import enqueue_video_message, source_batches
+
+    source_batches.clear()
+    msg = MagicMock(spec=Message)
+    msg.message_id = 555
+    msg.message_thread_id = 14688
+    msg.chat = Chat(id=-1003847632555, type="supergroup")
+    msg.from_user = MagicMock(id=1990156236)
+    msg.sender_chat = None
+    msg.caption = "📺 Ko'rkam yigitlar (1-mavsum, 5-qism)\n✅ Bazaga avtomatik indekslandi"
+    msg.text = None
+    msg.video = MagicMock(file_id="vid_5")
+    msg.document = None
+
+    with (
+        patch.object(settings, "AUTO_INDEX_ALLOWED_CHAT_IDS", [-1003847632555]),
+        patch.object(settings, "SCRAPER_ACCOUNT_IDS", [8258801367]),
+        patch.object(settings, "AUTO_INDEX_DRY_RUN", False),
+        patch.object(settings, "AUTO_CONTENT_ENABLED", True),
+    ):
+        await enqueue_video_message(msg, MagicMock())
+
+    assert "-1003847632555:14688" not in source_batches
+

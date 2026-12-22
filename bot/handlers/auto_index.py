@@ -80,6 +80,12 @@ def is_scraper_account_message(message: Message, settings_obj=None) -> bool:
     return False
 
 
+def is_donor_indexed_topic_message(message: Message) -> bool:
+    """Ignore archive videos posted into topics by the donor parser (already indexed in DB)."""
+    body = (getattr(message, "caption", None) or getattr(message, "text", None) or "").lower()
+    return "bazaga avtomatik indekslandi" in body
+
+
 def _sync_diag_config() -> None:
     try:
         from app.core.bot_status import set_auto_index_config
@@ -1008,12 +1014,14 @@ async def evaluate_dry_run_decision(message: Message, bot: Bot | None = None) ->
 
     verify_auto_index_scraper_guard()
 
-    # 0. M4 Guard: Ignore messages from scraper/userbot accounts
+    # 0. M4 Guard: Ignore messages from scraper/userbot accounts or already-indexed donor posts
     if is_scraper_account_message(message):
         decision = "IGNORED"
         reason = "scraper_account"
         logger.info(f"[AUTO_INDEX][DRY_RUN] {chat_str} {topic_str} {decision} {reason}")
         return decision, reason
+    if is_donor_indexed_topic_message(message):
+        return "IGNORED", "donor_already_indexed"
 
     # 1. Allowlist check
     allowed_chats = getattr(settings, "AUTO_INDEX_ALLOWED_CHAT_IDS", []) or []
@@ -1125,13 +1133,16 @@ async def enqueue_video_message(message: Message, bot: Bot):
     verify_auto_index_scraper_guard()
     _sync_diag_config()
 
-    # 0. M4 GUARD: Scraper / userbot account xabarlarini IGNORE qilish
+    # 0. M4 GUARD: Scraper / userbot account va allaqachon indekslangan donor xabarlarini IGNORE qilish
     if is_scraper_account_message(message):
         _record_diag(message, "IGNORED", "scraper_account")
         logger.info(
             f"[AUTO_INDEX DECISION] chat={chat_id} topic={topic_id} msg_id={message.message_id} "
             f"decision=IGNORED reason=scraper_account"
         )
+        return
+    if is_donor_indexed_topic_message(message):
+        _record_diag(message, "IGNORED", "donor_already_indexed")
         return
 
     # 1. DRY-RUN TEKSHIRUVI: Agar AUTO_INDEX_DRY_RUN True bo'lsa (default True):

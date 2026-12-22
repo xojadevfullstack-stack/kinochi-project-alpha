@@ -394,7 +394,8 @@ async def _ensure_and_send_topic(
                     break
         if topic_id:
             peer = await client.get_input_entity(topic_chat)
-            sent_topic = await client.send_file(peer, file=media_to_send, caption=caption, reply_to=topic_id, supports_streaming=True, parse_mode="html")
+            topic_caption = caption if "bazaga avtomatik indekslandi" in (caption or "").lower() else f"{caption}\n✅ <i>Bazaga avtomatik indekslandi</i>"
+            sent_topic = await client.send_file(peer, file=media_to_send, caption=topic_caption, reply_to=topic_id, supports_streaming=True, parse_mode="html")
             if code_label and getattr(sent_topic, "id", None):
                 try:
                     await client.send_message(
@@ -659,6 +660,19 @@ async def _publish_forwarded_series_episode(
     return series_id, True
 
 
+def _record_donor_msg_failure(
+    donor_key: int, mid: int, first_error_mid: int | None, max_err_retries: int
+) -> int | None:
+    """Hold cursor for up to max_err_retries - 1 transient attempts, then advance to avoid endless loops."""
+    fkey = (donor_key, mid)
+    fcnt = _DONOR_MSG_FAIL_COUNTS.get(fkey, 0) + 1
+    _DONOR_MSG_FAIL_COUNTS[fkey] = fcnt
+    if fcnt < max_err_retries:
+        return mid if first_error_mid is None else first_error_mid
+    _DONOR_MSG_FAIL_COUNTS.pop(fkey, None)
+    return first_error_mid
+
+
 async def scan_donor_channel_with_client(
     client: Any,
     donor: Any,
@@ -711,6 +725,8 @@ async def scan_donor_channel_with_client(
     max_msg_id = int(donor.newest_message_id or 0)
     min_msg_id = int(donor.oldest_message_id or 0)
     first_error_mid: int | None = None
+    donor_key = int(getattr(donor, "id", 0) or 0)
+    max_err_retries = max(1, int(os.getenv("DONOR_ERROR_MAX_RETRIES", "2") or "2"))
 
     for m in msgs:
         mid = int(getattr(m, "id", 0) or 0)
@@ -765,7 +781,7 @@ async def scan_donor_channel_with_client(
                     media_type="tv",
                 )
                 matched_id = getattr(pre_dup, "matched_id", None)
-                if getattr(pre_dup, "is_duplicate", False) and matched_id and getattr(pre_dup, "match_type", None) != "possible_duplicate":
+                if getattr(pre_dup, "is_duplicate", False) and matched_id and getattr(pre_dup, "match_type", None) in ("tmdb_id", "exact_slug"):
                     meta = {
                         "existing_series_id": int(matched_id),
                         "tmdb_id": int(matched_id),
@@ -833,16 +849,17 @@ async def scan_donor_channel_with_client(
             try:
                 series_id, created_ep = await _publish_forwarded_series_episode(client, m, parsed, meta, f"tg:{donor.channel_ref}")
                 if created_ep:
+                    _DONOR_MSG_FAIL_COUNTS.pop((donor_key, mid), None)
                     forwarded += 1
                     donor.total_forwarded = int(donor.total_forwarded or 0) + 1
                     items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "series_id": series_id, "status": "forwarded"})
                 else:
+                    _DONOR_MSG_FAIL_COUNTS.pop((donor_key, mid), None)
                     skipped += 1
                     items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "series_id": series_id, "status": "already_exists"})
             except Exception as exc:
                 errors += 1
-                if first_error_mid is None:
-                    first_error_mid = mid
+                first_error_mid = _record_donor_msg_failure(donor_key, mid, first_error_mid, max_err_retries)
                 items_out.append({"msg_id": mid, "title": parsed["title"], "status": f"error:{str(exc)[:120]}"})
             continue
 
@@ -853,14 +870,14 @@ async def scan_donor_channel_with_client(
 
         try:
             movie_id = await _publish_forwarded_movie(client, m, parsed, meta, f"tg:{donor.channel_ref}")
+            _DONOR_MSG_FAIL_COUNTS.pop((donor_key, mid), None)
             seen_movie_tmdb_ids.add(int(tmdb_id))
             forwarded += 1
             donor.total_forwarded = int(donor.total_forwarded or 0) + 1
             items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "movie_id": movie_id, "status": "forwarded"})
         except Exception as exc:
             errors += 1
-            if first_error_mid is None:
-                first_error_mid = mid
+            first_error_mid = _record_donor_msg_failure(donor_key, mid, first_error_mid, max_err_retries)
             items_out.append({"msg_id": mid, "title": parsed["title"], "status": f"error:{str(exc)[:120]}"})
 
     if not dry_run:
@@ -900,6 +917,7 @@ async def scan_donor_channel_by_id(donor_id: int, *, limit: int = 15, dry_run: b
 
 
 _DONOR_COOLDOWN_UNTIL: dict[int, float] = {}
+_DONOR_MSG_FAIL_COUNTS: dict[tuple[int, int], int] = {}
 _TASHKENT_TZ = timezone(timedelta(hours=5))
 
 
