@@ -547,7 +547,10 @@ async def _publish_forwarded_series_episode(
         repo = SeriesRepository(db)
         svc = SeriesService(repo, telegram_client)
         series_row = None
-        if tmdb_id:
+        existing_sid = meta.get("existing_series_id")
+        if existing_sid:
+            series_row = await db.get(SeriesModel, int(existing_sid))
+        if series_row is None and tmdb_id:
             series_row = (await db.execute(sa_select(SeriesModel).where(SeriesModel.tmdb_id == tmdb_id).limit(1))).scalar_one_or_none()
         if series_row is None:
             created = await svc.create_series(
@@ -707,6 +710,7 @@ async def scan_donor_channel_with_client(
     seen_movie_tmdb_ids: set[int] = set()
     max_msg_id = int(donor.newest_message_id or 0)
     min_msg_id = int(donor.oldest_message_id or 0)
+    first_error_mid: int | None = None
 
     for m in msgs:
         mid = int(getattr(m, "id", 0) or 0)
@@ -753,13 +757,30 @@ async def scan_donor_channel_with_client(
         if cache_key in meta_cache:
             meta = meta_cache[cache_key]
         else:
-            meta = await enrich_movie_smart(
-                parsed["title"],
-                parsed.get("year"),
-                caption=parsed.get("raw_text"),
-                media_type=enrich_media_type,
-                source_genres=parsed.get("source_genres"),
-            )
+            meta = None
+            if tmdb_kind == "tv":
+                pre_dup = await dup_checker.check(
+                    title=parsed["title"],
+                    year=parsed.get("year"),
+                    media_type="tv",
+                )
+                matched_id = getattr(pre_dup, "matched_id", None)
+                if getattr(pre_dup, "is_duplicate", False) and matched_id and getattr(pre_dup, "match_type", None) != "possible_duplicate":
+                    meta = {
+                        "existing_series_id": int(matched_id),
+                        "tmdb_id": int(matched_id),
+                        "title": getattr(pre_dup, "matched_title", None) or parsed["title"],
+                        "release_year": getattr(pre_dup, "matched_year", None) or parsed.get("year"),
+                        "tmdb_content_type": "series",
+                    }
+            if meta is None:
+                meta = await enrich_movie_smart(
+                    parsed["title"],
+                    parsed.get("year"),
+                    caption=parsed.get("raw_text"),
+                    media_type=enrich_media_type,
+                    source_genres=parsed.get("source_genres"),
+                )
             if meta:
                 meta_cache[cache_key] = meta
         tmdb_id = (meta or {}).get("tmdb_id")
@@ -820,6 +841,8 @@ async def scan_donor_channel_with_client(
                     items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "series_id": series_id, "status": "already_exists"})
             except Exception as exc:
                 errors += 1
+                if first_error_mid is None:
+                    first_error_mid = mid
                 items_out.append({"msg_id": mid, "title": parsed["title"], "status": f"error:{str(exc)[:120]}"})
             continue
 
@@ -836,11 +859,14 @@ async def scan_donor_channel_with_client(
             items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "movie_id": movie_id, "status": "forwarded"})
         except Exception as exc:
             errors += 1
+            if first_error_mid is None:
+                first_error_mid = mid
             items_out.append({"msg_id": mid, "title": parsed["title"], "status": f"error:{str(exc)[:120]}"})
 
     if not dry_run:
-        if max_msg_id > int(donor.newest_message_id or 0):
-            donor.newest_message_id = max_msg_id
+        commit_max_id = (first_error_mid - 1) if first_error_mid is not None else max_msg_id
+        if commit_max_id > int(donor.newest_message_id or 0):
+            donor.newest_message_id = commit_max_id
         if min_msg_id > 0 and (int(donor.oldest_message_id or 0) == 0 or min_msg_id < int(donor.oldest_message_id or 0)):
             donor.oldest_message_id = min_msg_id
     donor.last_status = "ready"

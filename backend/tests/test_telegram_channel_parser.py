@@ -600,4 +600,74 @@ async def test_ensure_and_send_topic_posts_indexed_confirmation_reply():
     assert "s_1196" in client.send_message.await_args.args[1]
 
 
+@pytest.mark.asyncio
+async def test_existing_db_series_skips_tmdb_and_cursor_stops_before_error():
+    from app.infrastructure.db.models.donor_channel import DonorChannelModel
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = DonorChannelModel(
+        id=9,
+        channel_ref="ser_chan",
+        media_type_hint="series",
+        forwards_allowed=True,
+        newest_message_id=4080,
+    )
+    entity = SimpleNamespace(id=9911, title="Series Chan", noforwards=False)
+    m_ep5 = SimpleNamespace(
+        id=4081,
+        text="🎬 Ko'rkam yigitlar\n📂 5-qism",
+        file=SimpleNamespace(name="ep5.mp4", mime_type="video/mp4", size=250_000_000, duration=3600),
+        media=object(),
+        video=object(),
+    )
+    m_ep6 = SimpleNamespace(
+        id=4082,
+        text="🎬 Ko'rkam yigitlar\n📂 6-qism",
+        file=SimpleNamespace(name="ep6.mp4", mime_type="video/mp4", size=200_000_000, duration=3400),
+        media=object(),
+        video=object(),
+    )
+
+    async def _fake_iter(*args, **kwargs):
+        for m in (m_ep5, m_ep6):
+            yield m
+
+    client = MagicMock()
+    client.get_entity = AsyncMock(return_value=entity)
+    client.iter_messages = _fake_iter
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(
+        return_value=SimpleNamespace(
+            is_duplicate=True,
+            match_type="exact_title",
+            matched_id=1196,
+            matched_title="Ko'rkam yigitlar",
+            matched_year=2016,
+            reason="exists",
+        )
+    )
+
+    seen_pub = []
+
+    async def _fake_pub(_c, m, _p, meta, _src):
+        seen_pub.append((m.id, meta.get("existing_series_id")))
+        if m.id == 4081:
+            raise RuntimeError("transient_vision_error")
+        return 1196, True
+
+    with (
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", new=AsyncMock()) as mock_enrich,
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=_fake_pub),
+    ):
+        res = await scan_donor_channel_with_client(client, donor, db=None, dup_checker=fake_dup, limit=5, dry_run=False)
+
+    mock_enrich.assert_not_awaited()
+    assert seen_pub == [(4081, 1196), (4082, 1196)]
+    assert res["errors"] == 1
+    assert res["forwarded"] == 1
+    assert donor.newest_message_id == 4080
+    assert "transient_vision_error" in (donor.last_error or "")
+
+
+
 
