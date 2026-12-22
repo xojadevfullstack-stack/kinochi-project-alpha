@@ -6,7 +6,7 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any
 
 from scraper.smart_enricher import enrich_movie_smart
 from scraper.title_cleaner import clean_scraped_title
@@ -14,9 +14,18 @@ from scraper.title_cleaner import clean_scraped_title
 logger = logging.getLogger(__name__)
 
 _TRASH_RE = re.compile(
-    r"\b(?:treyler|trailer|tizer|teaser|anons|tez\s+kunda|obuna\s+bo['ʻ`]ling|reklama|camrip|hdts|telesync)\b",
+    r"\b(?:treyler|trailer|tizer|teaser|anons|tez\s+kunda|obuna\s+bo['ʻ`]ling|reklama|трейлер|тизер|анонс)\b",
     re.IGNORECASE,
 )
+_BAD_RIP_RE = re.compile(
+    r"(?<![A-Za-z0-9'’ʻ`])(?:camrip|hdcam|hdts|telesync|telecine|dvdscr|screener|cam|ts)(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_UZ_SUPERLATIVE_ENG_RE = re.compile(
+    r"\beng\s+(?:sara|yaxshi|yangi|zo['ʻ`’]?r|mashhur|so['ʻ`’]?nggi|katta|kulgili|qiziq|ko['ʻ`’]?p|baland|chiroyli)\b",
+    re.IGNORECASE,
+)
+_LANG_LINE_RE = re.compile(r"(?:Til|Тил|Язык|Audio|Озвучка)\s*[:\-]\s*(.+)", re.IGNORECASE)
 _SEASON_RE = re.compile(
     r"(?:(\d{1,2})\s*[-_]?\s*(?:mavsum|fasl|season|сезон)|(?<![A-Za-z0-9])S(\d{1,2})(?=E\d|[^A-Za-z0-9]|$))",
     re.IGNORECASE,
@@ -32,6 +41,32 @@ _ONLY_EP_RE = re.compile(
     r"^\s*(?:\d+\s*[-_,.\s]*(?:fasl|mavsum|season|сезон)\s*)?(?:\d+\s*[-_,.\s]*(?:qism|seriya|серия|қисм|кисм|ep(?:isode)?)|S\d+E\d+)\s*$",
     re.IGNORECASE,
 )
+_ANIME_TAG_RE = re.compile(r"(?:^|[\s#|/(\[])(?:anime|аниме)\b", re.IGNORECASE)
+_DORAMA_TAG_RE = re.compile(r"(?:^|[\s#|/(\[])(?:dorama|дорама)\b", re.IGNORECASE)
+_CARTOON_TAG_RE = re.compile(
+    r"(?:^|[\s#|/(\[])(?:multfilm|multserial|multik|мультфильм|мультсериал|animatsiya|анимация|cartoon)\b",
+    re.IGNORECASE,
+)
+_CATEGORY_GENRE_HINTS: dict[str, str] = {
+    "anime": "Anime",
+    "multfilm": "Multfilm, Animatsiya",
+    "dorama": "Dorama",
+}
+
+
+def _detect_category_hint(raw_text: str, media_type_hint: str) -> str | None:
+    hint = (media_type_hint or "auto").strip().lower()
+    if hint == "cartoon":
+        return "multfilm"
+    if hint in ("anime", "dorama", "multfilm"):
+        return hint
+    if _ANIME_TAG_RE.search(raw_text or ""):
+        return "anime"
+    if _DORAMA_TAG_RE.search(raw_text or ""):
+        return "dorama"
+    if _CARTOON_TAG_RE.search(raw_text or ""):
+        return "multfilm"
+    return None
 
 
 def _strip_channel_noise(raw: str) -> str:
@@ -44,13 +79,29 @@ def _strip_channel_noise(raw: str) -> str:
 
 
 def _detect_language(raw: str) -> str:
-    low = (raw or "").lower()
-    if "rus" in low or "рус" in low:
-        return "Ruscha"
-    if "eng" in low or "ingliz" in low:
-        return "Inglizcha"
-    if "sub" in low or "титр" in low:
+    cleaned = re.sub(r"@[A-Za-z0-9_]+|https?://\S+", " ", raw or "")
+    m_line = _LANG_LINE_RE.search(cleaned)
+    if m_line:
+        line_val = m_line.group(1).lower()
+        if re.search(r"\b(?:subtitr(?:li|da)?|subtitles?|sub|субтитр(?:ы|и)?|титр)\b", line_val):
+            return "Subtitr"
+        if re.search(r"\b(?:o['ʻ`’]?zbek(?:cha| tilida)?|uzbek(?:cha)?|uzb|ўзбек(?:ча)?|узб)\b", line_val):
+            return "O'zbekcha"
+        if re.search(r"\b(?:rus(?:cha| tilida|skiy)?|рус(?:ский|ская|ча)?|дубляж|russian)\b", line_val):
+            return "Ruscha"
+        if re.search(r"\b(?:ingliz(?:cha| tilida)?|english|eng|инглиз(?:ча)?)\b", line_val):
+            return "Inglizcha"
+
+    normalized = _UZ_SUPERLATIVE_ENG_RE.sub(" ", cleaned)
+    normalized = re.sub(r"[_.\[\]()|/\\]+", " ", normalized).lower()
+    if re.search(r"\b(?:subtitr(?:li|da)?|subtitles?|субтитр(?:ы|и)?)\b", normalized):
         return "Subtitr"
+    if re.search(r"\b(?:o['ʻ`’]?zbek(?:cha| tilida)?|uzbek(?:cha)?|uzb|ўзбек(?:ча)?)\b", normalized):
+        return "O'zbekcha"
+    if re.search(r"\b(?:rus(?:cha| tilida|skiy)?|рус(?:ский|ская|ча)?|дубляж|озвучка)\b", normalized):
+        return "Ruscha"
+    if re.search(r"\b(?:ingliz(?:cha| tilida)?|english|eng|инглиз(?:ча)?)\b", normalized):
+        return "Inglizcha"
     return "O'zbekcha"
 
 
@@ -66,8 +117,12 @@ def parse_channel_video_post(
     """Parse caption + filename metadata from a Telegram channel video post."""
     raw_text = (text or "").strip()
     raw_file = (filename or "").strip()
+    file_stem = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", raw_file)
     combined = f"{raw_text}\n{raw_file}".strip()
+    rip_check_text = re.sub(r"@[A-Za-z0-9_]+|https?://\S+", " ", f"{raw_text}\n{file_stem}")
 
+    if _BAD_RIP_RE.search(rip_check_text):
+        return {"skip_reason": "camrip_or_ts"}
     if (duration_sec and duration_sec < 120) or (_TRASH_RE.search(combined) and (not duration_sec or duration_sec < 2400)):
         return {"skip_reason": "trash_or_trailer"}
 
@@ -76,12 +131,12 @@ def parse_channel_video_post(
     season_num = int(season_m.group(1) or season_m.group(2)) if season_m else None
     ep_num = int(ep_m.group(1) or ep_m.group(2)) if ep_m else None
 
-    if media_type_hint != "auto":
+    is_episodic = season_num is not None or ep_num is not None
+    if media_type_hint in ("movie", "series"):
         mtype = media_type_hint
-    elif season_num is not None or ep_num is not None:
-        mtype = "series"
     else:
-        mtype = "movie"
+        mtype = "series" if is_episodic else "movie"
+    category_hint = _detect_category_hint(combined, media_type_hint)
 
     if mtype == "movie" and duration_sec and duration_sec < 2400:
         return {"skip_reason": "too_short_for_movie"}
@@ -128,6 +183,9 @@ def parse_channel_video_post(
         "title": final_title,
         "year": year,
         "media_type": mtype,
+        "category_hint": category_hint,
+        "source_genres": _CATEGORY_GENRE_HINTS.get(category_hint) if category_hint else None,
+        "raw_text": raw_text,
         "season_number": season_num or (1 if ep_num is not None else None),
         "episode_number": ep_num,
         "quality": quality,
@@ -664,12 +722,24 @@ async def scan_donor_channel_with_client(
             items_out.append({"msg_id": mid, "status": parsed.get("skip_reason") or "no_title"})
             continue
 
-        tmdb_kind = "tv" if parsed["media_type"] in ("series", "dorama", "anime") else "movie"
-        cache_key = (parsed["title"].strip().lower(), parsed.get("year"), tmdb_kind)
+        tmdb_kind = "tv" if parsed["media_type"] == "series" else "movie"
+        cat_hint = parsed.get("category_hint")
+        enrich_media_type = (
+            (cat_hint if cat_hint in ("anime", "dorama") else "series")
+            if tmdb_kind == "tv"
+            else ("multfilm" if cat_hint == "multfilm" else "movie")
+        )
+        cache_key = (parsed["title"].strip().lower(), parsed.get("year"), tmdb_kind, cat_hint or "")
         if cache_key in meta_cache:
             meta = meta_cache[cache_key]
         else:
-            meta = await enrich_movie_smart(parsed["title"], parsed.get("year"), content_type=tmdb_kind)
+            meta = await enrich_movie_smart(
+                parsed["title"],
+                parsed.get("year"),
+                caption=parsed.get("raw_text"),
+                media_type=enrich_media_type,
+                source_genres=parsed.get("source_genres"),
+            )
             if meta:
                 meta_cache[cache_key] = meta
         tmdb_id = (meta or {}).get("tmdb_id")

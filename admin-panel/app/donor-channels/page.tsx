@@ -34,7 +34,7 @@ type ScanResult = {
 };
 
 const MEDIA_HINTS = [
-  { value: "auto", label: "Avto (Kino & Serial)" },
+  { value: "auto", label: "Avto (Barchasi: Kino, Serial, Anime, Multfilm, Dorama)" },
   { value: "movie", label: "Faqat Kino" },
   { value: "series", label: "Faqat Serial" },
   { value: "anime", label: "Anime" },
@@ -266,7 +266,9 @@ export default function DonorChannelsPage() {
                 </div>
 
                 <div className="flex flex-wrap gap-2 text-[11px] text-text-secondary">
-                  <span className="px-2 py-0.5 rounded bg-white/5">Turi: {d.media_type_hint}</span>
+                  <span className="px-2 py-0.5 rounded bg-white/5">
+                    Turi: {d.media_type_hint === "auto" ? "Avto (Barchasi)" : d.media_type_hint}
+                  </span>
                   {d.min_year && <span className="px-2 py-0.5 rounded bg-white/5">Min yil: {d.min_year}</span>}
                   <span className="px-2 py-0.5 rounded bg-white/5">Forward: {d.total_forwarded}</span>
                   <span className="px-2 py-0.5 rounded bg-white/5">Kursor: {d.newest_message_id}</span>

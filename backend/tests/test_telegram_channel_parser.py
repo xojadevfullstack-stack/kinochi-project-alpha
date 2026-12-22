@@ -128,7 +128,7 @@ async def test_scan_blocks_runtime_mismatch_and_possible_duplicate():
     fake_dup = MagicMock()
     fake_dup.check = AsyncMock(side_effect=_fake_dup)
 
-    async def _fake_enrich(title, year=None, content_type="movie"):
+    async def _fake_enrich(title, year=None, **kwargs):
         if "Duna" in title:
             return {"tmdb_id": 693134, "title": "Dune: Part Two", "release_year": 2024, "runtime": 166}
         return {"tmdb_id": 558449, "title": "Gladiator II", "release_year": 2024, "runtime": 148}
@@ -384,3 +384,184 @@ async def test_scan_donor_channel_respects_noforwards_and_dry_run():
     assert res_dry["forwarded"] == 1
     assert res_dry["items"][0]["status"] == "dry_run_ready"
     assert res_dry["items"][0]["tmdb_id"] == 558449
+
+
+def test_parse_channel_video_post_auto_detects_all_media_categories():
+    from scraper.telegram_channel_parser import parse_channel_video_post
+
+    anime_movie = parse_channel_video_post(
+        text="🎬 Nomi: Sening isming (2016)\n#anime\n📼 1080p",
+        duration_sec=6360,
+        media_type_hint="auto",
+    )
+    assert anime_movie["skip_reason"] is None
+    assert anime_movie["media_type"] == "movie"
+    assert anime_movie["category_hint"] == "anime"
+
+    anime_ep = parse_channel_video_post(
+        text="Naruto: Shippuden 1-fasl 5-qism\n#anime",
+        duration_sec=1440,
+        media_type_hint="auto",
+    )
+    assert anime_ep["skip_reason"] is None
+    assert anime_ep["media_type"] == "series"
+    assert anime_ep["category_hint"] == "anime"
+    assert anime_ep["episode_number"] == 5
+
+    cartoon_movie = parse_channel_video_post(
+        text="Shrek (2001)\n#multfilm\n📼 720p",
+        duration_sec=5400,
+        media_type_hint="auto",
+    )
+    assert cartoon_movie["skip_reason"] is None
+    assert cartoon_movie["media_type"] == "movie"
+    assert cartoon_movie["category_hint"] == "multfilm"
+
+    cartoon_ep = parse_channel_video_post(
+        text="Avatar: Aang 2-qism #multfilm",
+        duration_sec=1380,
+        media_type_hint="auto",
+    )
+    assert cartoon_ep["skip_reason"] is None
+    assert cartoon_ep["media_type"] == "series"
+    assert cartoon_ep["category_hint"] == "multfilm"
+
+    dorama_ep = parse_channel_video_post(
+        text="Ko'rkam yigitlar 1-fasl 1-qism\n#dorama",
+        duration_sec=3600,
+        media_type_hint="auto",
+    )
+    assert dorama_ep["skip_reason"] is None
+    assert dorama_ep["media_type"] == "series"
+    assert dorama_ep["category_hint"] == "dorama"
+
+
+@pytest.mark.asyncio
+async def test_scan_donor_auto_mode_enriches_movies_series_anime_cartoons_and_doramas():
+    from app.infrastructure.db.models.donor_channel import DonorChannelModel
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = DonorChannelModel(
+        id=5,
+        channel_ref="mixed_auto_chan",
+        media_type_hint="auto",
+        forwards_allowed=True,
+        newest_message_id=200,
+    )
+    entity = SimpleNamespace(id=777666, title="Mixed Media", noforwards=False)
+    msgs = [
+        SimpleNamespace(
+            id=201,
+            text="🎬 Nomi: Sening isming (2016)\n#anime",
+            file=SimpleNamespace(name="your_name_1080p.mp4", mime_type="video/mp4", size=800_000_000, duration=6360),
+            media=object(),
+            video=object(),
+        ),
+        SimpleNamespace(
+            id=202,
+            text="Naruto: Shippuden 1-fasl 5-qism #anime",
+            file=SimpleNamespace(name="naruto_s01e05.mp4", mime_type="video/mp4", size=250_000_000, duration=1440),
+            media=object(),
+            video=object(),
+        ),
+        SimpleNamespace(
+            id=203,
+            text="Shrek (2001) #multfilm",
+            file=SimpleNamespace(name="shrek_2001.mp4", mime_type="video/mp4", size=700_000_000, duration=5400),
+            media=object(),
+            video=object(),
+        ),
+    ]
+
+    async def _fake_iter(*args, **kwargs):
+        for m in msgs:
+            yield m
+
+    client = MagicMock()
+    client.get_entity = AsyncMock(return_value=entity)
+    client.iter_messages = _fake_iter
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(return_value=SimpleNamespace(is_duplicate=False, match_type=None, reason=""))
+    fake_dup.refresh_cache = AsyncMock()
+
+    enrich_calls = []
+
+    async def _fake_enrich(title, year=None, **kwargs):
+        enrich_calls.append({"title": title, "year": year, **kwargs})
+        if "Naruto" in title:
+            return {"tmdb_id": 31910, "title": "Naruto: Shippuden", "release_year": 2007, "tmdb_content_type": "series"}
+        if "Shrek" in title:
+            return {"tmdb_id": 808, "title": "Shrek", "release_year": 2001, "runtime": 90, "tmdb_content_type": "movie"}
+        return {"tmdb_id": 372058, "title": "Sening isming", "release_year": 2016, "runtime": 106, "tmdb_content_type": "movie"}
+
+    with patch("scraper.telegram_channel_parser.enrich_movie_smart", new=_fake_enrich):
+        res = await scan_donor_channel_with_client(client, donor, db=None, dup_checker=fake_dup, limit=10, dry_run=True)
+
+    assert res["forwarded"] == 3
+    by_title = {c["title"]: c for c in enrich_calls}
+    assert by_title["Sening isming"]["media_type"] == "movie"
+    assert by_title["Sening isming"]["source_genres"] == "Anime"
+    assert "#anime" in by_title["Sening isming"]["caption"]
+    assert by_title["Naruto: Shippuden"]["media_type"] == "anime"
+    assert by_title["Shrek"]["media_type"] == "multfilm"
+    assert "Multfilm" in by_title["Shrek"]["source_genres"]
+
+
+def test_parse_language_and_ts_camrip_filters_on_mixed_captions():
+    from scraper.telegram_channel_parser import parse_channel_video_post
+
+    # False-positive traps in Uzbek captions: "Eng sara", "@kinorus", "subscribe"
+    uz_traps = parse_channel_video_post(
+        text="🔥 Eng sara kinolar faqat bizda!\n🎬 Nomi: Qasoskorlar (2025)\nSubscribe @kinorus",
+        duration_sec=6200,
+    )
+    assert uz_traps["skip_reason"] is None
+    assert uz_traps["language"] == "O'zbekcha"
+
+    # Explicit Til: line must override noisy channel handles
+    uz_explicit = parse_channel_video_post(
+        text="🎬 Nomi: Matritsa (1999)\n🔊 Til: O'zbek tilida\n@rus_english_films",
+        duration_sec=8100,
+    )
+    assert uz_explicit["language"] == "O'zbekcha"
+
+    # Real Russian, English, Subtitle signals
+    ru_post = parse_channel_video_post(
+        text="🎬 Nomi: Сияние (1980)\n🔊 Til: Ruscha (Дубляж)",
+        duration_sec=8600,
+    )
+    assert ru_post["language"] == "Ruscha"
+
+    en_post = parse_channel_video_post(
+        text="🎬 Dune 2 (2024) [ENG] 1080p",
+        duration_sec=9900,
+    )
+    assert en_post["language"] == "Inglizcha"
+
+    sub_post = parse_channel_video_post(
+        text="🎬 Ovoz shakli (2016) Subtitr 1080p",
+        duration_sec=7800,
+    )
+    assert sub_post["language"] == "Subtitr"
+
+    # Full-length (95+ min) TS / CAMRip must still be rejected
+    full_ts = parse_channel_video_post(
+        text="🎬 Yangi kino (2026) TS 720p",
+        duration_sec=5700,
+    )
+    assert full_ts["skip_reason"] == "camrip_or_ts"
+
+    full_cam = parse_channel_video_post(
+        text="🎬 Premyera (2026) CAMRip",
+        duration_sec=6400,
+    )
+    assert full_cam["skip_reason"] == "camrip_or_ts"
+
+    # Channel CTA ("obuna bo'ling") on a full 90-min clean movie must NOT reject it
+    clean_with_cta = parse_channel_video_post(
+        text="🎬 Toza kino (2025) 1080p\nKanalga obuna bo'ling!",
+        duration_sec=5400,
+    )
+    assert clean_with_cta["skip_reason"] is None
+
+
