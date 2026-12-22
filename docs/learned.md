@@ -592,3 +592,13 @@
 ## Asyncpg Naive/Aware Datetime Parity & Bounded Hydration Budget
 - Concept: **Column-Matched UTC Naive Bound & Flush-Scoped Probe Budget** — PostgreSQL'da `TIMESTAMP WITHOUT TIME ZONE` (`movies.updated_at`, `series.updated_at`) ustunlariga `tzinfo=timezone.utc` li `datetime` yuborilganda `asyncpg` mijoz tomonida `DataError` (`can't subtract offset-naive and offset-aware datetimes`) chiqaradi (SQLite testlari esa buni o'tkazib yuboradi); shuningdek paketli dayjest flushida Storage tekshiruvini (`CHANNEL_DIGEST_HYDRATE_LIMIT`) byudjetlash yuzlab eski qismlar birdan Telegram API (`429`) limitini urishini to'xtatadi.
 - Analogy: Devordagi oddiy soat (tzsiz) bilan GMT soatni to'g'ridan-to'g'ri ayirib bo'lmagani kabi, PostgreSQL ustuniga mos soat formati (`replace(tzinfo=None)`) beriladi va ombor ro'yxatini chiqarishda bir yurishda hamma `300` ta qutini emas, faqat byudjetdagi `10` tasini ochib ko'riladi.
+
+
+## Double SWR Cache Staleness & Cursor-Based Channel Parsing
+- Concept: **Zero-Stale Frontend Fetch (`cache: "no-store"`) + Cascaded `cache:pages:*` Invalidation + Dual-Cursor Telethon Channel Scanner** — Next.js `fetchApi` dagi `next: { revalidate: 60 }` va backend `/pages/home-bundle` ichida `cache:pages:*` ning mutatsiyalarda tozalanmasligi foydalanuvchini yangiliklarni ko‘rish uchun sahifani `1` marta yangilashga majbur qiladi; Telegram kanallaridan universal parse qilishda esa `newest_message_id` (yangi postlar) va `oldest_message_id` (arxiv) kursorlari hamda `noforwards` tekshiruvi yuklab olmasdan xavfsiz forward olishni ta'minlaydi.
+- Analogy: Do‘kon oynasidagi "Bugungi yangi mollar" taxtasini kechagi suratda qoldirib, faqat ikkinchi marta kirgan xaridorga yangisini ko‘rsatish o‘rniga, omborga har yangi tovar tushganda oynadagi taxtani darhol yangilab qo‘yish.
+
+
+## Presentation-Layer Decoupling (Public UI vs Internal Metadata)
+- Concept: **Presentation-Layer Decoupling** — Ma'lumotlar bazasi va scraper izolyatsiyasida zarur bo'lgan texnik maydonlarni (`source_type`, `custom_source_name`) o'chirmasdan, faqat foydalanuvchi ko'radigan taqdimot qatlamidan (Bot caption va Vebsayt UI badge) olib tashlash tashqi brending sizishini to'xtatib, admin/moder boshqaruvini saqlab qoladi.
+- Analogy: Restoran oshxonasida mahsulot qutisida qaysi yetkazib beruvchidan kelgani yozib qo'yiladi, lekin mijoz dasturxoniga qo'yiladigan taomdan begona ombor yorlig'i olib tashlanadi.

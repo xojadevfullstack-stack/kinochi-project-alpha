@@ -5,7 +5,6 @@ import Link from "next/link";
 import { CatalogItem } from "@/lib/api/catalog";
 import { isAdultContent } from "@/lib/adult";
 import AdultPoster from "@/components/AdultPoster";
-import SourceBadge from "@/components/SourceBadge";
 import { isLowEndDevice } from "@/lib/lowEnd";
 
 export default function MovieCard({
@@ -223,19 +222,6 @@ export default function MovieCard({
             </div>
           )}
         </div>
-
-        {/* Bottom Left: Source badge */}
-        {item.source_type && (
-          <div className="absolute bottom-2.5 left-2.5 z-10 pointer-events-none">
-            <SourceBadge
-              sourceType={item.source_type}
-              customSourceName={item.custom_source_name}
-              customSourceLogo={item.custom_source_logo}
-              size="sm"
-              className="px-2 py-0.5 bg-black/80 backdrop-blur-md rounded-md text-[10px] font-bold tracking-wider border border-white/15 flex items-center gap-1 shadow-sm text-white"
-            />
-          </div>
-        )}
 
         {/* Bottom Right: ONLY real 18+ badge when applicable */}
         {is18Plus && (

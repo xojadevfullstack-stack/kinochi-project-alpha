@@ -16,7 +16,6 @@ import { isAdultContent } from "@/lib/adult";
 import AdultPoster from "@/components/AdultPoster";
 import HeroTrailerBackdrop from "@/components/media/HeroTrailerBackdrop";
 import { BreadcrumbTitle } from "@/components/BreadcrumbContext";
-import SourceBadge from "@/components/SourceBadge";
 import MediaViewTracker from "@/components/media/MediaViewTracker";
 import OnboardingSpotlight, { TourStep } from "@/components/OnboardingSpotlight";
 
@@ -238,13 +237,6 @@ export default async function SeriesDetailsPage({ params }: Props) {
                 <span className="material-symbols-outlined text-[14px] text-emerald-400">hd</span>
                 <span>{qualityBadgeText}</span>
               </div>
-
-              {/* Source Branding Badge */}
-              <SourceBadge 
-                sourceType={series.source_type} 
-                customSourceName={series.custom_source_name} 
-                customSourceLogo={series.custom_source_logo} 
-              />
 
               {is18Plus && (
                 <div className="inline-flex items-center gap-1.5 h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg bg-red-600/20 backdrop-blur-md border border-red-500/40 text-red-200 text-xs font-black tracking-wide shadow-sm shadow-red-950/40">

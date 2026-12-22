@@ -35,20 +35,6 @@ async def send_movie_info(bot: Bot, chat_id: int, movie: dict, edit_message_id: 
     else:
         caption += f"💜 <b>Kinochi:</b> Yangi\n"
 
-    # Manba brendingi (Source branding)
-    src_type = (movie.get("source_type") or "").lower()
-    custom_src = movie.get("custom_source_name")
-    if custom_src:
-        caption += f"🏷️ <b>Manba:</b> {html.escape(custom_src)}\n"
-    elif src_type == "uzmovi":
-        caption += "🏷️ <b>Manba:</b> UzMovi\n"
-    elif src_type == "asilmedia":
-        caption += "🏷️ <b>Manba:</b> AsilMedia\n"
-    elif src_type == "anitoob":
-        caption += "🏷️ <b>Manba:</b> AniToob\n"
-    elif src_type == "animeelar":
-        caption += "🏷️ <b>Manba:</b> Animeelar\n"
-
     caption += f"\n📝 <b>Tavsif:</b> {desc}"
     
     # Cap description length to avoid Telegram limits
@@ -179,20 +165,6 @@ async def send_series_info(bot: Bot, chat_id: int, series: dict, edit_message_id
         caption += f"💜 <b>Kinochi:</b> {kinochi_rating:.1f} / 10 ({kinochi_votes} ta ovoz)\n"
     else:
         caption += f"💜 <b>Kinochi:</b> Yangi\n"
-
-    # Manba brendingi (Source branding)
-    src_type = (series.get("source_type") or "").lower()
-    custom_src = series.get("custom_source_name")
-    if custom_src:
-        caption += f"🏷️ <b>Manba:</b> {html.escape(custom_src)}\n"
-    elif src_type == "uzmovi":
-        caption += "🏷️ <b>Manba:</b> UzMovi\n"
-    elif src_type == "asilmedia":
-        caption += "🏷️ <b>Manba:</b> AsilMedia\n"
-    elif src_type == "anitoob":
-        caption += "🏷️ <b>Manba:</b> AniToob\n"
-    elif src_type == "animeelar":
-        caption += "🏷️ <b>Manba:</b> Animeelar\n"
 
     caption += f"\n📝 <b>Tavsif:</b> {desc}\n\n📚 <b>Fasllar:</b> Quyidan faslni tanlang:"
     
