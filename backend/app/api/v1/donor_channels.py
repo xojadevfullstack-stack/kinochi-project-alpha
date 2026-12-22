@@ -1,6 +1,7 @@
 """API v1 — Telegram Donor Channels CRUD, Probe & Scan endpoints."""
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime, timezone
 from typing import Literal
@@ -96,6 +97,16 @@ class DonorChannelListResponse(BaseModel):
 
 class DonorChannelProbeResponse(DonorChannelResponse):
     sample_videos: int = 0
+    queued_for_worker: bool = False
+    message: str | None = None
+
+
+def _has_local_telethon_session() -> bool:
+    role = os.getenv("SERVICE_ROLE", "").strip().lower()
+    if role in {"api", "api_bot"}:
+        return False
+    sess = (os.getenv("CATALOG_TELEGRAM_STRING_SESSION") or os.getenv("TELEGRAM_STRING_SESSION") or "").strip()
+    return bool(sess)
 
 
 async def _probe_donor_channel_remote(channel_ref: str) -> dict:
@@ -196,6 +207,16 @@ async def probe_donor_channel_endpoint(
     if not row:
         raise HTTPException(status_code=404, detail="Donor kanal topilmadi")
 
+    if not _has_local_telethon_session():
+        row.last_status = "probe_requested"
+        row.last_error = None
+        await db.commit()
+        await db.refresh(row)
+        resp = DonorChannelProbeResponse.model_validate(row)
+        resp.queued_for_worker = True
+        resp.message = "Tekshirish so'rovi Render B ishchisiga navbatga qo'yildi (1–3 daqiqada yangilanadi)."
+        return resp
+
     try:
         info = await _probe_donor_channel_remote(row.channel_ref)
         row.telegram_chat_id = info.get("telegram_chat_id") or row.telegram_chat_id
@@ -230,4 +251,26 @@ async def scan_donor_channel_endpoint(
     row = await db.get(DonorChannelModel, donor_id)
     if not row:
         raise HTTPException(status_code=404, detail="Donor kanal topilmadi")
-    return await _scan_donor_channel_remote(donor_id, limit=limit, dry_run=dry_run)
+    if not _has_local_telethon_session():
+        req_status = "dry_run_requested" if dry_run else "scan_requested"
+        row.last_status = req_status
+        row.last_error = None
+        await db.commit()
+        return {
+            "forwards_allowed": row.forwards_allowed,
+            "status": req_status,
+            "queued_for_worker": True,
+            "scanned": 0,
+            "forwarded": 0,
+            "skipped": 0,
+            "errors": 0,
+            "items": [],
+            "message": "Skanerlash so'rovi Render B ishchisiga yuborildi (1–3 daqiqa ichida bajariladi).",
+        }
+    try:
+        return await _scan_donor_channel_remote(donor_id, limit=limit, dry_run=dry_run)
+    except Exception as exc:
+        row.last_status = "error"
+        row.last_error = str(exc)[:500]
+        await db.commit()
+        raise HTTPException(status_code=400, detail=f"Skanerlashda xato: {exc}")

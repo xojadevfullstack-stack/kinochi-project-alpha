@@ -817,6 +817,64 @@ async def _count_today_donor_published(db: Any) -> int:
     return int(m_cnt) + int(ep_cnt)
 
 
+async def process_donor_channel_requests() -> int:
+    """Execute explicit admin UI probe/scan requests queued in DB on Render B worker."""
+    from sqlalchemy import select as sa_select
+    from app.core.quota_budget import ensure_render_memory_headroom, get_render_media_lock, trim_process_memory
+    from app.infrastructure.db.models.donor_channel import DonorChannelModel
+    from app.infrastructure.db.session import async_session_factory
+    from scraper.catalog_worker import _build_telethon_client
+
+    async with async_session_factory() as db:
+        req_rows = (
+            await db.execute(
+                sa_select(DonorChannelModel)
+                .where(DonorChannelModel.last_status.in_(("probe_requested", "scan_requested", "dry_run_requested")))
+                .order_by(DonorChannelModel.updated_at.asc())
+                .limit(2)
+            )
+        ).scalars().all()
+        if not req_rows:
+            return 0
+        mem_ok, _ = ensure_render_memory_headroom()
+        if not mem_ok:
+            return 0
+        client = _build_telethon_client()
+        await client.connect()
+        done = 0
+        try:
+            if not await client.is_user_authorized():
+                return 0
+            for d in req_rows:
+                mode = d.last_status
+                try:
+                    if mode == "probe_requested":
+                        ent = await _resolve_telethon_entity(client, d.channel_ref)
+                        d.forwards_allowed = not bool(getattr(ent, "noforwards", False))
+                        raw_id = int(getattr(ent, "id", 0) or 0)
+                        if raw_id:
+                            d.telegram_chat_id = raw_id if raw_id < 0 else int(f"-100{raw_id}")
+                        if getattr(ent, "title", None):
+                            d.title = ent.title
+                        d.last_status = "ready" if d.forwards_allowed else "noforwards"
+                        d.last_probed_at = datetime.now(timezone.utc)
+                        await db.commit()
+                    else:
+                        async with get_render_media_lock():
+                            await scan_donor_channel_with_client(
+                                client, d, db=db, limit=3, dry_run=(mode == "dry_run_requested")
+                            )
+                    done += 1
+                except Exception as req_err:
+                    d.last_status = "error"
+                    d.last_error = str(req_err)[:500]
+                    await db.commit()
+            return done
+        finally:
+            await client.disconnect()
+            trim_process_memory()
+
+
 async def run_donor_channels_tick(*, limit_per_channel: int = 2) -> dict[str, Any]:
     """Render-safe bounded donor channel tick with memory lock, headroom, daily cap, and FloodWait cooldown."""
     if not is_render_donor_auto_enabled():

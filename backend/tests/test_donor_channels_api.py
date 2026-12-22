@@ -102,3 +102,33 @@ async def test_donor_channels_crud_probe_and_scan():
                 await s.execute(delete(DonorChannelModel).where(DonorChannelModel.id == created_id))
                 await s.commit()
         app.dependency_overrides.pop(get_current_admin, None)
+
+
+@pytest.mark.asyncio
+async def test_scan_returns_400_or_queues_gracefully_instead_of_500_when_session_missing(monkeypatch):
+    app.dependency_overrides[get_current_admin] = lambda: {"role": "admin", "id": 1}
+    monkeypatch.delenv("CATALOG_TELEGRAM_STRING_SESSION", raising=False)
+    monkeypatch.delenv("TELEGRAM_STRING_SESSION", raising=False)
+    created_id = None
+    try:
+        async with db_session_mod.async_session_factory() as s:
+            await s.execute(delete(DonorChannelModel).where(DonorChannelModel.channel_ref == "no_sess_chan"))
+            await s.commit()
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            r_c = await client.post("/api/v1/donor-channels", json={"channel_ref": "@no_sess_chan"})
+            assert r_c.status_code == 201
+            created_id = r_c.json()["id"]
+
+            r_scan = await client.post(f"/api/v1/donor-channels/{created_id}/scan?limit=10&dry_run=false")
+            assert r_scan.status_code == 200
+            body = r_scan.json()
+            assert body["queued_for_worker"] is True
+            assert body["status"] == "scan_requested"
+    finally:
+        if created_id is not None:
+            async with db_session_mod.async_session_factory() as s:
+                await s.execute(delete(DonorChannelModel).where(DonorChannelModel.id == created_id))
+                await s.commit()
+        app.dependency_overrides.pop(get_current_admin, None)

@@ -105,8 +105,10 @@ export default function DonorChannelsPage() {
     try {
       const res = await fetchApi(`/donor-channels/${id}/probe`, { method: "POST" });
       setNotice({
-        type: res.forwards_allowed ? "ok" : "err",
-        text: `${res.title || res.channel_ref}: ${res.forwards_allowed ? "Forward ochiq ✅" : "Forward taqiqlangan 🔒"} · Oxirgi 25 postda ${res.sample_videos ?? 0} ta video`,
+        type: res.queued_for_worker ? "ok" : res.forwards_allowed ? "ok" : "err",
+        text: res.queued_for_worker
+          ? (res.message || "Tekshirish Render B ishchisiga navbatga yuborildi.")
+          : `${res.title || res.channel_ref}: ${res.forwards_allowed ? "Forward ochiq ✅" : "Forward taqiqlangan 🔒"} · Oxirgi 25 postda ${res.sample_videos ?? 0} ta video`,
       });
       await loadChannels();
     } catch (e: any) {
@@ -123,11 +125,15 @@ export default function DonorChannelsPage() {
     try {
       const limit = dryRun ? 15 : 10;
       const res = await fetchApi(`/donor-channels/${id}/scan?limit=${limit}&dry_run=${dryRun}`, { method: "POST" });
-      setScanResult({ donorId: id, dryRun, ...res });
-      setNotice({
-        type: res.errors > 0 ? "err" : "ok",
-        text: `${dryRun ? "Dry-run test" : "Forward skan"}: ${res.scanned} video tekshirildi, ${res.forwarded} ta ${dryRun ? "tayyor" : "yuklandi"}, ${res.skipped} ta o'tkazildi.`,
-      });
+      if (res.queued_for_worker) {
+        setNotice({ type: "ok", text: res.message || "Skanerlash Render B ishchisiga navbatga yuborildi." });
+      } else {
+        setScanResult({ donorId: id, dryRun, ...res });
+        setNotice({
+          type: res.errors > 0 ? "err" : "ok",
+          text: `${dryRun ? "Dry-run test" : "Forward skan"}: ${res.scanned} video tekshirildi, ${res.forwarded} ta ${dryRun ? "tayyor" : "yuklandi"}, ${res.skipped} ta o'tkazildi.`,
+        });
+      }
       await loadChannels();
     } catch (e: any) {
       setNotice({ type: "err", text: e.message || "Skanerlash xatosi" });
