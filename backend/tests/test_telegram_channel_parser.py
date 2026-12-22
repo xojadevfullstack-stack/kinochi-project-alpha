@@ -688,6 +688,96 @@ async def test_existing_db_series_skips_tmdb_and_cursor_stops_before_error():
         assert donor.newest_message_id == 4082
 
 
+@pytest.mark.asyncio
+async def test_scan_window_respects_max_forward_and_formats_dash_title_and_skip_summary():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=22,
+        title="-",
+        channel_ref="kinozoneuzru",
+        media_type_hint="movie",
+        min_year=None,
+        newest_message_id=461,
+        oldest_message_id=440,
+        total_forwarded=3,
+        forwards_allowed=True,
+    )
+    entity = SimpleNamespace(id=9922, title="-", noforwards=False)
+    m_439_txt = SimpleNamespace(id=434, text="Reklama", file=None, media=None, video=None)
+    m_438_big = SimpleNamespace(
+        id=435,
+        text="Big Film (2024)",
+        file=SimpleNamespace(name="big.mp4", mime_type="video/mp4", size=2200 * 1024 * 1024, duration=5400),
+        media=object(),
+        video=object(),
+    )
+    m_437_a = SimpleNamespace(
+        id=436,
+        text="Alpha Film (2024)",
+        file=SimpleNamespace(name="a.mp4", mime_type="video/mp4", size=700_000_000, duration=5400),
+        media=object(),
+        video=object(),
+    )
+    m_436_b = SimpleNamespace(
+        id=437,
+        text="Beta Film (2024)",
+        file=SimpleNamespace(name="b.mp4", mime_type="video/mp4", size=700_000_000, duration=5400),
+        media=object(),
+        video=object(),
+    )
+    m_435_c = SimpleNamespace(
+        id=438,
+        text="Gamma Film (2024)",
+        file=SimpleNamespace(name="c.mp4", mime_type="video/mp4", size=700_000_000, duration=5400),
+        media=object(),
+        video=object(),
+    )
+
+    async def _fake_iter(_ent, **kw):
+        if "min_id" in kw:
+            return
+        for m in (m_439_txt, m_438_big, m_437_a, m_436_b, m_435_c):
+            yield m
+
+    client = MagicMock()
+    client.get_entity = AsyncMock(return_value=entity)
+    client.iter_messages = _fake_iter
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(
+        return_value=SimpleNamespace(is_duplicate=False, match_type=None, matched_id=None)
+    )
+    pub_titles = []
+
+    async def _fake_pub_movie(_c, m, parsed, meta, _src, **_kw):
+        pub_titles.append(parsed["title"])
+        return 1000 + m.id
+
+    enrich_map = {
+        "Alpha": {"tmdb_id": 101, "title": "Alpha", "release_year": 2024, "runtime": 90, "tmdb_content_type": "movie"},
+        "Beta": {"tmdb_id": 102, "title": "Beta", "release_year": 2024, "runtime": 90, "tmdb_content_type": "movie"},
+        "Gamma": {"tmdb_id": 103, "title": "Gamma", "release_year": 2024, "runtime": 90, "tmdb_content_type": "movie"},
+    }
+
+    with (
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", new=AsyncMock(side_effect=lambda t, *_a, **_k: enrich_map.get(t))),
+        patch("scraper.telegram_channel_parser._publish_forwarded_movie", new=_fake_pub_movie),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()) as mock_rep,
+    ):
+        res = await scan_donor_channel_with_client(
+            client, donor, db=None, dup_checker=fake_dup, limit=10, max_forward=2, dry_run=False
+        )
+        assert res["forwarded"] == 2
+        assert res["skipped"] == 1
+        assert len(pub_titles) == 2
+        # Broke early in backfill -> oldest cursor must NOT skip unprocessed 437/436/435 gaps
+        assert donor.oldest_message_id == 440
+        idle_call = mock_rep.await_args_list[-1].kwargs
+        assert "@kinozoneuzru" in (idle_call.get("last_summary") or "")
+        assert "(-)" not in (idle_call.get("last_summary") or "")
+        assert ">2GB: 1" in (idle_call.get("last_summary") or "")
+
+
 
 
 

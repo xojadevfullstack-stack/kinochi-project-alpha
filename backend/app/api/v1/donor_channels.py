@@ -138,22 +138,36 @@ async def _read_live_activity_from_redis() -> dict[str, Any] | None:
     return cached if isinstance(cached, dict) else None
 
 
+def _clean_channel_label(title: Any, channel_ref: Any) -> str | None:
+    t = str(title or "").strip()
+    ref = str(channel_ref or "").strip()
+    if t and re.search(r"[A-Za-z0-9\u0400-\u04FF]", t):
+        return t
+    if ref:
+        return ref if ref.startswith(("http", "@", "-")) else f"@{ref}"
+    return None
+
+
 def _format_live_activity(payload: dict[str, Any], now_ts: float) -> dict[str, Any]:
     upd = float(payload.get("updated_at") or 0)
     is_fresh = upd > 0 and (now_ts - upd) <= 150
     state = "running" if (payload.get("state") == "running" and is_fresh) else "idle"
     started = float(payload.get("started_at") or upd or now_ts)
+    ch_label = _clean_channel_label(payload.get("channel_title"), payload.get("channel_ref"))
+    summary = payload.get("last_summary")
+    if isinstance(summary, str) and "(-)" in summary and ch_label:
+        summary = summary.replace("(-)", f"({ch_label})")
     return {
         "state": state,
         "donor_id": payload.get("donor_id"),
         "channel_ref": payload.get("channel_ref"),
-        "channel_title": payload.get("channel_title"),
+        "channel_title": ch_label,
         "title": payload.get("title") if state == "running" else None,
         "media_type": payload.get("media_type") if state == "running" else None,
         "stage": payload.get("stage") if state == "running" else "Keyingi avtomatik tik kutilmoqda",
         "progress_pct": int(payload.get("progress_pct") or 0) if state == "running" else 0,
         "elapsed_sec": max(0, int(now_ts - started)) if state == "running" else 0,
-        "last_summary": payload.get("last_summary"),
+        "last_summary": summary,
         "updated_at": upd or None,
     }
 

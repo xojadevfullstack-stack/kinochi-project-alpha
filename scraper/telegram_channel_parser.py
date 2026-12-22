@@ -413,6 +413,48 @@ async def _ensure_and_send_topic(
     return None, None
 
 
+def _donor_display_label(donor: Any) -> str:
+    """Return readable donor channel title or @username fallback (rejecting placeholder '-' titles)."""
+    t = str(getattr(donor, "title", None) or "").strip()
+    ref = str(getattr(donor, "channel_ref", None) or "").strip()
+    if t and re.search(r"[A-Za-z0-9\u0400-\u04FF]", t):
+        return t
+    if ref:
+        return ref if ref.startswith(("http", "@", "-")) else f"@{ref}"
+    return "Donor kanal"
+
+
+_SKIP_REASON_LABELS: dict[str, str] = {
+    "already_exists": "dublikat",
+    "already_exists_in_batch": "dublikat",
+    "possible_duplicate": "dublikat",
+    "skipped_over_2gb": ">2GB",
+    "camrip_or_ts": "sifatsiz/TS",
+    "trailer_or_ad": "treyler",
+    "missing_tmdb": "TMDb topilmadi",
+    "year_below_min": "yil mos emas",
+    "no_title": "nom yo'q",
+    "runtime_mismatch": "davomiylik mos emas",
+    "tmdb_type_mismatch": "tur mos emas",
+    "series_no_episode_number": "qism raqami yo'q",
+}
+
+
+def _format_skip_summary(ch_label: str, scanned: int, forwarded: int, skipped: int, items_out: list[dict[str, Any]]) -> str:
+    if scanned == 0:
+        return f"Oxirgi tik ({ch_label}): yangi video topilmadi"
+    reason_counts: dict[str, int] = {}
+    for it in items_out:
+        st = str(it.get("status") or "")
+        if st in ("forwarded", "dry_run_ready") or st.startswith("error:"):
+            continue
+        lbl = _SKIP_REASON_LABELS.get(st, st or "boshqa")
+        reason_counts[lbl] = reason_counts.get(lbl, 0) + 1
+    reasons_str = ", ".join(f"{k}: {v}" for k, v in list(reason_counts.items())[:3])
+    base = f"Oxirgi tik ({ch_label}): {scanned} tekshirildi, {forwarded} yuklandi, {skipped} o'tkazildi"
+    return f"{base} ({reasons_str})" if reasons_str else base
+
+
 async def report_donor_live_activity(
     *,
     state: str,
@@ -434,7 +476,7 @@ async def report_donor_live_activity(
             "state": state,
             "donor_id": donor_id,
             "channel_ref": getattr(donor, "channel_ref", None),
-            "channel_title": getattr(donor, "title", None) or getattr(donor, "channel_ref", None),
+            "channel_title": _donor_display_label(donor) if donor is not None else None,
             "title": title,
             "media_type": media_type,
             "stage": stage,
@@ -744,6 +786,7 @@ async def scan_donor_channel_with_client(
     db: Any = None,
     dup_checker: Any = None,
     limit: int = 15,
+    max_forward: int | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Scan one donor channel via Telethon client and forward-ingest new valid media."""
@@ -776,12 +819,15 @@ async def scan_donor_channel_with_client(
     msgs: list[Any] = []
     async for m in client.iter_messages(entity, **iter_kwargs):
         msgs.append(m)
+    is_backfill = False
     if not msgs and (donor.oldest_message_id or 0) > 1:
+        is_backfill = True
         async for m in client.iter_messages(entity, limit=max(1, min(50, limit)), max_id=int(donor.oldest_message_id)):
             msgs.append(m)
     msgs.sort(key=lambda m: int(getattr(m, "id", 0)))
 
     scanned = forwarded = skipped = errors = 0
+    broke_early = False
     items_out: list[dict[str, Any]] = []
     prev_series: dict[str, Any] | None = None
     meta_cache: dict[tuple[str, int | None, str], dict[str, Any]] = {}
@@ -799,7 +845,7 @@ async def scan_donor_channel_with_client(
         await report_donor_live_activity(
             state="running",
             donor=donor,
-            title=title or getattr(donor, "title", None) or donor.channel_ref,
+            title=title or _donor_display_label(donor),
             media_type=mtype or getattr(donor, "media_type_hint", "auto"),
             stage=stage,
             progress_pct=pct,
@@ -809,6 +855,9 @@ async def scan_donor_channel_with_client(
     await _progress("Kanal o'qilmoqda...", 15)
 
     for m in msgs:
+        if max_forward is not None and forwarded >= max_forward:
+            broke_early = True
+            break
         mid = int(getattr(m, "id", 0) or 0)
         if mid > max_msg_id:
             max_msg_id = mid
@@ -969,7 +1018,11 @@ async def scan_donor_channel_with_client(
         commit_max_id = (first_error_mid - 1) if first_error_mid is not None else max_msg_id
         if commit_max_id > int(donor.newest_message_id or 0):
             donor.newest_message_id = commit_max_id
-        if min_msg_id > 0 and (int(donor.oldest_message_id or 0) == 0 or min_msg_id < int(donor.oldest_message_id or 0)):
+        if (
+            min_msg_id > 0
+            and (not is_backfill or (not broke_early and first_error_mid is None))
+            and (int(donor.oldest_message_id or 0) == 0 or min_msg_id < int(donor.oldest_message_id or 0))
+        ):
             donor.oldest_message_id = min_msg_id
     donor.last_status = "ready"
     err_msgs = [str(it.get("status")) for it in items_out if str(it.get("status") or "").startswith("error:")]
@@ -978,13 +1031,13 @@ async def scan_donor_channel_with_client(
     if db is not None:
         await db.commit()
     if not dry_run:
-        ch_label = getattr(donor, "title", None) or donor.channel_ref
+        ch_label = _donor_display_label(donor)
         await report_donor_live_activity(
             state="idle",
             donor=donor,
             stage="Keyingi avtomatik tik kutilmoqda",
             progress_pct=0,
-            last_summary=f"Oxirgi tik ({ch_label}): {scanned} tekshirildi, {forwarded} yuklandi, {skipped} o'tkazildi",
+            last_summary=_format_skip_summary(ch_label, scanned, forwarded, skipped, items_out),
         )
 
     return {"forwards_allowed": True, "status": "ready", "scanned": scanned, "forwarded": forwarded, "skipped": skipped, "errors": errors, "items": items_out}
@@ -1149,7 +1202,9 @@ async def run_donor_channels_tick(*, limit_per_channel: int = 2) -> dict[str, An
             if not await client.is_user_authorized():
                 return {"channels": 0, "skipped": "unauthorized"}
             async with get_render_media_lock():
-                res = await scan_donor_channel_with_client(client, target, db=db, limit=bounded_lim, dry_run=False)
+                res = await scan_donor_channel_with_client(
+                    client, target, db=db, limit=10, max_forward=bounded_lim, dry_run=False
+                )
             return {"channels": 1, "forwarded": int(res.get("forwarded") or 0), "channel": target.channel_ref}
         except FloodWaitError as fw:
             wait_sec = min(3600, max(60, int(getattr(fw, "seconds", 300) or 300)))

@@ -40,6 +40,7 @@ interface DonorActivityInfo {
   stage?: string | null;
   progress_pct: number;
   last_summary?: string | null;
+  updated_at?: number | null;
 }
 
 interface DashboardStats {
@@ -473,6 +474,9 @@ export default function Dashboard() {
             {stats.donor_activity.last_summary && (
               <span className="text-text-secondary truncate max-w-full">
                 {stats.donor_activity.last_summary}
+                {stats.donor_activity.updated_at
+                  ? ` · ${Math.max(1, Math.floor((Date.now() / 1000 - stats.donor_activity.updated_at) / 60))} daq oldin`
+                  : ""}
               </span>
             )}
           </div>

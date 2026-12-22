@@ -33,6 +33,7 @@ type DonorLiveActivity = {
   progress_pct: number;
   elapsed_sec: number;
   last_summary?: string | null;
+  updated_at?: number | null;
 };
 
 type ScanResult = {
@@ -231,7 +232,12 @@ export default function DonorChannelsPage() {
           />
         </div>
         {activity?.last_summary && (
-          <p className="text-xs text-text-secondary">{activity.last_summary}</p>
+          <p className="text-xs text-text-secondary">
+            {activity.last_summary}
+            {activity.updated_at
+              ? ` · ${Math.max(1, Math.floor((Date.now() / 1000 - activity.updated_at) / 60))} daq oldin`
+              : ""}
+          </p>
         )}
       </div>
 
