@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   normalizeTmdbId,
+  normalizeOptionalDuration,
   filterDuplicateResults,
   mergeTmdbDetails,
   parseOptionalInt,
@@ -149,4 +150,14 @@ test("validateMovieFormClient enforces admission gate rules before submit", () =
   });
   assert.equal(valid.valid, true);
   assert.deepEqual(valid.errors, {});
+});
+
+test("normalizeOptionalDuration returns positive int or null instead of dummy 120", () => {
+  assert.equal(normalizeOptionalDuration(null), null);
+  assert.equal(normalizeOptionalDuration(undefined), null);
+  assert.equal(normalizeOptionalDuration(""), null);
+  assert.equal(normalizeOptionalDuration(0), null);
+  assert.equal(normalizeOptionalDuration(-10), null);
+  assert.equal(normalizeOptionalDuration(95), 95);
+  assert.equal(normalizeOptionalDuration("101"), 101);
 });

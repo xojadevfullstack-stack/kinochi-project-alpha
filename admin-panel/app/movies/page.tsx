@@ -6,6 +6,7 @@ import { fetchApi } from "@/lib/api";
 import VideoUploadModal from "@/components/VideoUploadModal";
 import MovieFormModal, { MovieFormState } from "@/components/MovieFormModal";
 import QuickCollectionModal from "@/components/QuickCollectionModal";
+import { normalizeOptionalDuration } from "@/lib/tmdbFormHelpers.mjs";
 
 type Category = { id: number; name: string };
 type PageItem = { id: number; title: string };
@@ -44,7 +45,7 @@ const makeEmptyForm = (): MovieFormState => ({
   genres: "",
   tmdb_id: null,
   release_year: new Date().getFullYear(),
-  duration_minutes: 120,
+  duration_minutes: null,
   poster_url: "",
   trailer_url: "",
   director: "",
@@ -203,7 +204,7 @@ function MoviesPageContent() {
       genres: m.genres || "",
       tmdb_id: m.tmdb_id || null,
       release_year: m.release_year ?? new Date().getFullYear(),
-      duration_minutes: m.runtime || m.duration_minutes || 120,
+      duration_minutes: normalizeOptionalDuration(m.runtime ?? m.duration_minutes),
       poster_url: m.poster_url || "",
       trailer_url: m.trailer_url || "",
       director: m.director || "",

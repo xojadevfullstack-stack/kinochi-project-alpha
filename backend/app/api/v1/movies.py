@@ -563,6 +563,7 @@ async def update_movie(
 ):
     """Update a movie (Admin only)."""
     data = movie_in.model_dump(exclude_unset=True)
+    data.pop("duration_minutes", None)
     
     has_source_id = "source_id" in movie_in.model_fields_set
     source_id = data.pop("source_id", None)
@@ -825,7 +826,10 @@ async def link_movie_video(
     }
     if request.duration is not None:
         gate_payload["duration"] = request.duration
-        gate_payload["runtime"] = movie_model.runtime
+        # Only enforce TMDb runtime tolerance when the movie actually has a TMDb ID;
+        # manual movies without TMDb should not be blocked by a fallback/legacy runtime.
+        if getattr(movie_model, "tmdb_id", None):
+            gate_payload["runtime"] = movie_model.runtime
     is_valid, defects = final_check("movie", gate_payload, allow_replace=is_replace)
     if not is_valid:
         logger.warning(f"Admission gate final_check failed for movie {movie_id}: {defects}")

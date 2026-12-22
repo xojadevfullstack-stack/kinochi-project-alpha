@@ -193,6 +193,7 @@ async def test_link_movie_video_endpoint_gate_rejection_runtime_mismatch():
         mock_movie = MagicMock(spec=MovieModel)
         mock_movie.id = 1
         mock_movie.title = "Kino Runtime Test"
+        mock_movie.tmdb_id = 1083968
         mock_movie.runtime = 120
         mock_movie.translations = []
         mock_session.get.return_value = mock_movie
@@ -215,6 +216,56 @@ async def test_link_movie_video_endpoint_gate_rejection_runtime_mismatch():
             codes = [d["code"] for d in data["detail"]["defects"]]
             assert "runtime_mismatch" in codes
             assert mock_session.commit.called
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+        app.dependency_overrides.pop(get_admin_or_bot, None)
+
+
+@pytest.mark.asyncio
+async def test_link_movie_video_skips_runtime_check_without_tmdb_id():
+    """TMDb ID bo'lmagan qo'lda kiritilgan kinoda soxta default runtime (120) sabab rad etilmasligi kerak."""
+    mock_session = AsyncMock(spec=AsyncSession)
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    app.dependency_overrides[get_admin_or_bot] = lambda: {"role": "admin"}
+
+    try:
+        mock_movie = MagicMock(spec=MovieModel)
+        mock_movie.id = 1056
+        mock_movie.title = "Million dollarlik tuzoq"
+        mock_movie.tmdb_id = None
+        mock_movie.runtime = 120
+        mock_movie.translations = []
+        mock_session.get.return_value = mock_movie
+
+        res_rej = MagicMock()
+        res_rej.scalar_one_or_none.return_value = None
+        mock_session.execute.return_value = res_rej
+
+        from app.domain.movies.entities import Movie
+        mock_updated = Movie(
+            id=1056,
+            title="Million dollarlik tuzoq",
+            code="L48BQH",
+            short_code="5127",
+            publish_status="published",
+            translations=[],
+            categories=[],
+            pages=[],
+        )
+
+        with patch("app.application.movies.service.MovieService.link_movie_video_from_message", new=AsyncMock(return_value=mock_updated)):
+            with patch("app.core.channel_announcer.maybe_enqueue_channel_announcement", new=AsyncMock()):
+                with patch("app.core.channel_digest.maybe_enqueue_channel_digest", new=AsyncMock()):
+                    with patch("app.api.v1.movies.delete_cache_pattern", new=AsyncMock()):
+                        transport = ASGITransport(app=app)
+                        async with AsyncClient(transport=transport, base_url="http://test") as client:
+                            resp = await client.post("/api/v1/movies/1056/link-video", json={
+                                "message_id": 8500,
+                                "language": "O'zbekcha",
+                                "telegram_file_id": "file_manual_94m",
+                                "duration": 5640,  # 94 daqiqa (120 defaultdan 26 daq farq, lekin tmdb_id=None)
+                            })
+                            assert resp.status_code == status.HTTP_200_OK
     finally:
         app.dependency_overrides.pop(get_db_session, None)
         app.dependency_overrides.pop(get_admin_or_bot, None)

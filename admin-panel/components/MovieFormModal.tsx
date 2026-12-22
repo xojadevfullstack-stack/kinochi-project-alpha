@@ -9,6 +9,7 @@ import {
   mergeTmdbDetails,
   parseOptionalInt,
   parseOptionalFloat,
+  normalizeOptionalDuration,
   validateMovieFormClient,
 } from "@/lib/tmdbFormHelpers.mjs";
 import { inferAutoTaxonomy } from "@/lib/operatorHelpers.mjs";
@@ -241,7 +242,7 @@ export default function MovieFormModal({
 
     const currentYear = new Date().getFullYear();
     const cleanYear = form.release_year ?? currentYear;
-    const cleanDuration = form.duration_minutes && form.duration_minutes > 0 ? form.duration_minutes : 120;
+    const cleanDuration = normalizeOptionalDuration(form.duration_minutes);
     const rawRating = form.imdb_rating ?? 0;
     const cleanRating = Math.min(10, Math.max(0, Math.round(rawRating * 10) / 10));
 

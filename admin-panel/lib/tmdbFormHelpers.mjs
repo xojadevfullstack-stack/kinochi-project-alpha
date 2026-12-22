@@ -120,6 +120,17 @@ export function parseOptionalInt(value) {
 }
 
 /**
+ * Normalize an optional movie duration in minutes into a positive integer or null.
+ * Avoids defaulting manual movies to a dummy 120-minute runtime.
+ * @param {string | number | null | undefined} value
+ * @returns {number | null}
+ */
+export function normalizeOptionalDuration(value) {
+  const parsed = parseOptionalInt(value);
+  return parsed !== null && parsed > 0 ? parsed : null;
+}
+
+/**
  * Parse a decimal number (supports comma or dot) cleanly; returns null if empty.
  * @param {string | number | null | undefined} value
  * @returns {number | null}
