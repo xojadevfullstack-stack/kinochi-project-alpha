@@ -261,3 +261,25 @@ async def test_movie_service_create_movie_persists_multilingual_fields(search_db
         assert created.title_ru == "Стальной алхимик"
         assert created.title_en == "Fullmetal Alchemist"
         assert created.search_aliases == "Metal alximik | Stalnoy alximik"
+
+
+@pytest.mark.asyncio
+async def test_search_matches_uzbek_apostrophe_titles_without_aliases(search_db):
+    from app.domain.series.entities import SeriesCreate
+    from app.infrastructure.db.repositories.series_repository import SeriesRepository
+
+    async with search_db() as session:
+        repo = SeriesRepository(session)
+        await repo.create_series(
+            SeriesCreate(
+                title="Ko'rkam yigitlar",
+                original_title="화랑",
+                publish_status="published",
+                search_aliases=None,
+            )
+        )
+        await session.commit()
+        items, total = await repo.search_series(title_query="korkam", publish_status="published")
+        assert total == 1
+        assert items[0].title == "Ko'rkam yigitlar"
+

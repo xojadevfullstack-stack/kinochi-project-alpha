@@ -139,12 +139,27 @@ def build_multilingual_title_conditions(model: Any, query_text: str) -> list[Any
     if word_wildcard != patterns[0]:
         patterns.append(word_wildcard)
 
+    stripped_q = re.sub(r"['ʻ’`´\u02bb\u02bc]", "", clean_q)
+    stripped_words = [w for w in re.split(r"[\s\-_:]+", stripped_q) if w]
+    stripped_patterns = [f"%{stripped_q}%"]
+    if stripped_words:
+        sw = f"%{'%'.join(stripped_words)}%"
+        if sw not in stripped_patterns:
+            stripped_patterns.append(sw)
+
     conditions: list[Any] = []
     for attr in ("title", "original_title", "title_ru", "title_en", "search_aliases"):
         col = getattr(model, attr, None)
         if col is not None:
             for pat in patterns:
                 conditions.append(col.ilike(pat))
+            norm_col = func.replace(
+                func.replace(func.replace(func.replace(col, "'", ""), "ʻ", ""), "’", ""),
+                "`",
+                "",
+            )
+            for pat in stripped_patterns:
+                conditions.append(norm_col.ilike(pat))
     return conditions
 
 

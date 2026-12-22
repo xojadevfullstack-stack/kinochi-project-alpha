@@ -565,3 +565,39 @@ def test_parse_language_and_ts_camrip_filters_on_mixed_captions():
     assert clean_with_cta["skip_reason"] is None
 
 
+def test_runtime_preflight_matches_final_check_10_percent_and_topic_confirmation():
+    from scraper.telegram_channel_parser import _is_movie_runtime_compatible
+
+    # 90m vs 105m (diff=15m > 10.5m) must be rejected BEFORE storage upload
+    assert _is_movie_runtime_compatible(90, 105) is False
+    assert _is_movie_runtime_compatible(144, 144) is True
+
+
+@pytest.mark.asyncio
+async def test_ensure_and_send_topic_posts_indexed_confirmation_reply():
+    from scraper.telegram_channel_parser import _ensure_and_send_topic
+
+    client = MagicMock()
+    client.get_input_entity = AsyncMock(return_value="peer")
+    client.send_file = AsyncMock(return_value=SimpleNamespace(id=7771))
+    client.send_message = AsyncMock(return_value=SimpleNamespace(id=7772))
+
+    chat_id, tid = await _ensure_and_send_topic(
+        client,
+        "Ko'rkam yigitlar",
+        2016,
+        "media_obj",
+        "📺 <b>Ko'rkam yigitlar</b> (1-mavsum, 3-qism)",
+        existing_chat_id=-1003847632555,
+        existing_topic_id=14688,
+        is_series=True,
+        code_label="s_1196",
+    )
+    assert (chat_id, tid) == (-1003847632555, 14688)
+    client.send_message.assert_awaited_once()
+    msg_kw = client.send_message.await_args.kwargs
+    assert msg_kw["reply_to"] == 7771
+    assert "s_1196" in client.send_message.await_args.args[1]
+
+
+

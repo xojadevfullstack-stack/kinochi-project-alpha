@@ -200,8 +200,8 @@ def parse_channel_video_post(
 def _is_movie_runtime_compatible(duration_min: int | None, tmdb_runtime_min: int | None) -> bool:
     if not duration_min or not tmdb_runtime_min or duration_min <= 0 or tmdb_runtime_min <= 0:
         return True
-    tol = max(12, round(float(tmdb_runtime_min) * 0.15))
-    return abs(int(duration_min) - int(tmdb_runtime_min)) <= tol
+    tol = max(float(tmdb_runtime_min) * 0.10, 5.0)
+    return abs(float(duration_min) - float(tmdb_runtime_min)) <= tol
 
 
 def resolve_series_post_context(parsed: dict[str, Any], prev_series_ctx: dict[str, Any] | None) -> dict[str, Any]:
@@ -372,6 +372,7 @@ async def _ensure_and_send_topic(
     existing_chat_id: int | None = None,
     existing_topic_id: int | None = None,
     is_series: bool = False,
+    code_label: str | None = None,
 ) -> tuple[int | None, int | None]:
     from scraper.config import AUTO_TOPIC_CHAT_ID
 
@@ -393,7 +394,17 @@ async def _ensure_and_send_topic(
                     break
         if topic_id:
             peer = await client.get_input_entity(topic_chat)
-            await client.send_file(peer, file=media_to_send, caption=caption, reply_to=topic_id, supports_streaming=True, parse_mode="html")
+            sent_topic = await client.send_file(peer, file=media_to_send, caption=caption, reply_to=topic_id, supports_streaming=True, parse_mode="html")
+            if code_label and getattr(sent_topic, "id", None):
+                try:
+                    await client.send_message(
+                        peer,
+                        f"✅ <b>Bazaga va saytga indekslandi!</b>\n🔑 <b>Kod:</b> <code>{code_label}</code>",
+                        reply_to=sent_topic.id,
+                        parse_mode="html",
+                    )
+                except Exception:
+                    pass
             return topic_chat, int(topic_id)
     except Exception as exc:
         logger.debug("Donor topic forward skipped: %s", exc)
@@ -437,6 +448,7 @@ async def _publish_forwarded_movie(client: Any, msg: Any, parsed: dict[str, Any]
             original_title=meta.get("original_title"),
             title_ru=meta.get("title_ru"),
             title_en=meta.get("title_en"),
+            search_aliases=meta.get("search_aliases"),
             description=meta.get("description"),
             imdb_rating=meta.get("imdb_rating"),
             tmdb_rating=meta.get("tmdb_rating"),
@@ -466,7 +478,10 @@ async def _publish_forwarded_movie(client: Any, msg: Any, parsed: dict[str, Any]
         await maybe_enqueue_channel_digest(db, media_type="movie", media_id=movie.id)
         await db.commit()
 
-        t_chat_id, t_topic_id = await _ensure_and_send_topic(client, title, year, media_to_send, caption)
+        m_code = getattr(m_obj, "code", None) or getattr(movie, "code", None)
+        t_chat_id, t_topic_id = await _ensure_and_send_topic(
+            client, title, year, media_to_send, caption, code_label=m_code
+        )
         if t_chat_id and t_topic_id:
             m_upd = await db.get(MovieModel, movie.id)
             if m_upd:
@@ -539,6 +554,9 @@ async def _publish_forwarded_series_episode(
                 SeriesCreate(
                     title=title,
                     original_title=meta.get("original_title"),
+                    title_ru=meta.get("title_ru"),
+                    title_en=meta.get("title_en"),
+                    search_aliases=meta.get("search_aliases"),
                     description=meta.get("description"),
                     poster_url=meta.get("poster_url"),
                     release_year=year,
@@ -553,6 +571,7 @@ async def _publish_forwarded_series_episode(
             series_id = int(created.id)
         else:
             series_id = int(series_row.id)
+            title = series_row.title or title
 
         season = (
             await db.execute(
@@ -624,6 +643,7 @@ async def _publish_forwarded_series_episode(
             existing_chat_id=getattr(src_obj, "chat_id", None),
             existing_topic_id=getattr(src_obj, "topic_id", None),
             is_series=True,
+            code_label=f"s_{series_id}",
         )
         if t_chat and t_tid and src_obj is None and series_obj is not None:
             src_obj = SourceModel(name=title, type="superguruh", chat_id=t_chat, topic_id=t_tid)
@@ -824,6 +844,8 @@ async def scan_donor_channel_with_client(
         if min_msg_id > 0 and (int(donor.oldest_message_id or 0) == 0 or min_msg_id < int(donor.oldest_message_id or 0)):
             donor.oldest_message_id = min_msg_id
     donor.last_status = "ready"
+    err_msgs = [str(it.get("status")) for it in items_out if str(it.get("status") or "").startswith("error:")]
+    donor.last_error = ("; ".join(err_msgs)[:500] if err_msgs else None)
     donor.last_scanned_at = datetime.now(timezone.utc)
     if db is not None:
         await db.commit()
