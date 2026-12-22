@@ -253,3 +253,98 @@ async def test_backfill_translation_media_meta_populates_missing_size_and_qualit
             assert ep.translations[0].quality == "1080p"
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sync_today_published_for_digest_uses_naive_utc_for_movie_and_series_updated_at():
+    from app.core.channel_digest import _sync_today_published_for_digest
+
+    captured_params: list[tuple[str, list[datetime]]] = []
+
+    class _FakeResult:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return []
+
+        def scalar_one_or_none(self):
+            return None
+
+    class _FakeSession:
+        async def execute(self, stmt):
+            sql = str(stmt)
+            dt_vals = [v for v in stmt.compile().params.values() if isinstance(v, datetime)]
+            captured_params.append((sql, dt_vals))
+            return _FakeResult()
+
+    now = datetime(2026, 12, 22, 19, 10, tzinfo=timezone.utc)
+    await _sync_today_published_for_digest(_FakeSession(), now)
+
+    updated_at_queries = [vals for sql, vals in captured_params if "updated_at" in sql]
+    assert len(updated_at_queries) == 2
+    for vals in updated_at_queries:
+        assert vals and all(dt.tzinfo is None for dt in vals)
+
+
+@pytest.mark.asyncio
+async def test_flush_due_channel_digest_caps_storage_hydration_calls(monkeypatch):
+    from app.core.channel_digest import enqueue_channel_digest, flush_due_channel_digest
+
+    monkeypatch.setenv("CHANNEL_DIGEST_HYDRATE_LIMIT", "3")
+    monkeypatch.setenv("STORAGE_CHANNEL_ID", "-1003762157591")
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as db:
+            db.add(SmmSettingsModel(id=1, bot_username="@MediaPlusOfficialBot", telegram_channel_id="-100999888"))
+            s = SeriesModel(title="Ko'p qismli serial", release_year=2025, source_type="anitoob", publish_status="published")
+            db.add(s)
+            await db.flush()
+            sn = SeasonModel(series_id=s.id, season_number=1)
+            db.add(sn)
+            await db.flush()
+            for ep_num in range(1, 13):
+                ep = EpisodeModel(season_id=sn.id, episode_number=ep_num, code=f"KP{ep_num}", display_code=f"S1-CH{ep_num}")
+                ep.translations.append(
+                    EpisodeTranslationModel(
+                        language="O'zbekcha",
+                        telegram_file_id=f"fid_{ep_num}",
+                        storage_channel_message_id=9000 + ep_num,
+                    )
+                )
+                db.add(ep)
+            await db.flush()
+            for ep_num in range(1, 13):
+                await enqueue_channel_digest(
+                    db,
+                    media_type="series",
+                    media_id=s.id,
+                    season_number=1,
+                    episode_number=ep_num,
+                    now_utc=datetime(2026, 12, 22, 18, 0, tzinfo=timezone.utc),
+                )
+            await db.commit()
+
+            inspect_mock = AsyncMock(return_value=(500_000_000, "720p"))
+            with (
+                patch("app.core.channel_digest._inspect_storage_video_meta", new=inspect_mock),
+                patch("app.core.channel_digest._send_digest_telegram_message", new=AsyncMock(return_value=(True, 5151, None))),
+            ):
+                sent_batches = await flush_due_channel_digest(
+                    db,
+                    bot_token="123:test",
+                    force=True,
+                    now_utc=datetime(2026, 12, 22, 18, 30, tzinfo=timezone.utc),
+                )
+                await db.commit()
+
+            assert sent_batches == 1
+            assert inspect_mock.await_count <= 3
+    finally:
+        await engine.dispose()
+

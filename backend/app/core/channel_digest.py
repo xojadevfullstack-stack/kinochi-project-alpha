@@ -210,13 +210,15 @@ async def maybe_enqueue_channel_digest(
 
 async def _sync_today_published_for_digest(db: AsyncSession, now_utc: datetime) -> None:
     day_start = _tashkent_day_start_utc(now_utc)
+    # movies.updated_at / series.updated_at are TIMESTAMP WITHOUT TIME ZONE (asyncpg rejects aware datetimes).
+    day_start_naive = day_start.replace(tzinfo=None)
     day_movies = (
-        await db.execute(select(MovieModel.id).where(MovieModel.publish_status == "published", MovieModel.is_18_plus.is_(False), MovieModel.updated_at >= day_start))
+        await db.execute(select(MovieModel.id).where(MovieModel.publish_status == "published", MovieModel.is_18_plus.is_(False), MovieModel.updated_at >= day_start_naive))
     ).scalars().all()
     for mid in day_movies:
         await enqueue_channel_digest(db, media_type="movie", media_id=mid, now_utc=now_utc)
     day_series = (
-        await db.execute(select(SeriesModel.id).where(SeriesModel.publish_status == "published", SeriesModel.is_18_plus.is_(False), SeriesModel.updated_at >= day_start))
+        await db.execute(select(SeriesModel.id).where(SeriesModel.publish_status == "published", SeriesModel.is_18_plus.is_(False), SeriesModel.updated_at >= day_start_naive))
     ).scalars().all()
     for sid in day_series:
         already_today = (
@@ -336,14 +338,27 @@ async def _inspect_storage_video_meta(*, bot_token: str, storage_chat_id: str, m
                 pass
 
 
-async def _hydrate_translation_meta(tr: Any, *, bot_token: str, storage_chat_id: str) -> bool:
+async def _hydrate_translation_meta(
+    tr: Any,
+    *,
+    bot_token: str,
+    storage_chat_id: str,
+    hydrate_budget: Optional[list[int]] = None,
+) -> bool:
     changed = False
     if not getattr(tr, "quality", None):
         parsed = extract_quality_label(None, getattr(tr, "language", None))
         if parsed:
             tr.quality = parsed
             changed = True
-    if getattr(tr, "storage_channel_message_id", None) and (not getattr(tr, "file_size_bytes", None) or not getattr(tr, "quality", None)):
+    can_probe = hydrate_budget is None or hydrate_budget[0] > 0
+    if (
+        can_probe
+        and getattr(tr, "storage_channel_message_id", None)
+        and (not getattr(tr, "file_size_bytes", None) or not getattr(tr, "quality", None))
+    ):
+        if hydrate_budget is not None:
+            hydrate_budget[0] -= 1
         sz, q = await _inspect_storage_video_meta(
             bot_token=bot_token,
             storage_chat_id=storage_chat_id,
@@ -400,7 +415,14 @@ async def backfill_translation_media_meta(
     return stats
 
 
-async def _load_digest_view(db: AsyncSession, entry: ChannelDigestEntryModel, *, bot_token: str = "", storage_chat_id: str = "") -> Optional[DigestItemView]:
+async def _load_digest_view(
+    db: AsyncSession,
+    entry: ChannelDigestEntryModel,
+    *,
+    bot_token: str = "",
+    storage_chat_id: str = "",
+    hydrate_budget: Optional[list[int]] = None,
+) -> Optional[DigestItemView]:
     if entry.media_type == "movie":
         m = (await db.execute(select(MovieModel).options(selectinload(MovieModel.pages), selectinload(MovieModel.categories), selectinload(MovieModel.translations)).where(MovieModel.id == entry.media_id))).scalar_one_or_none()
         if not m or m.publish_status != "published" or m.is_18_plus:
@@ -412,7 +434,7 @@ async def _load_digest_view(db: AsyncSession, entry: ChannelDigestEntryModel, *,
         if bot_token and storage_chat_id:
             for t in trs:
                 if not getattr(t, "file_size_bytes", None) or not getattr(t, "quality", None):
-                    await _hydrate_translation_meta(t, bot_token=bot_token, storage_chat_id=storage_chat_id)
+                    await _hydrate_translation_meta(t, bot_token=bot_token, storage_chat_id=storage_chat_id, hydrate_budget=hydrate_budget)
         quals = sorted({q for t in trs if (q := extract_quality_label(getattr(t, "quality", None), t.language))})
         sz = sum(int(t.file_size_bytes) for t in trs if getattr(t, "file_size_bytes", None))
         return DigestItemView(
@@ -432,7 +454,7 @@ async def _load_digest_view(db: AsyncSession, entry: ChannelDigestEntryModel, *,
             for ep in target_eps:
                 for t in (ep.translations or []):
                     if not getattr(t, "file_size_bytes", None) or not getattr(t, "quality", None):
-                        await _hydrate_translation_meta(t, bot_token=bot_token, storage_chat_id=storage_chat_id)
+                        await _hydrate_translation_meta(t, bot_token=bot_token, storage_chat_id=storage_chat_id, hydrate_budget=hydrate_budget)
         quals = sorted({q for ep in target_eps for t in (ep.translations or []) if (q := extract_quality_label(getattr(t, "quality", None), t.language))})
         sizes = [int(t.file_size_bytes) for ep in target_eps for t in (ep.translations or []) if getattr(t, "file_size_bytes", None)]
         durs = [int(ep.duration) for ep in target_eps if getattr(ep, "duration", None)]
@@ -471,10 +493,12 @@ async def flush_due_channel_digest(
         return 0
 
     s_cid = str(os.getenv("STORAGE_CHANNEL_ID", "") or getattr(settings, "STORAGE_CHANNEL_ID", "")).strip()
+    raw_h_lim = os.getenv("CHANNEL_DIGEST_HYDRATE_LIMIT", "").strip()
+    hydrate_budget = [max(0, int(raw_h_lim)) if raw_h_lim.isdigit() else 10]
     views: list[DigestItemView] = []
     valid_entries: list[ChannelDigestEntryModel] = []
     for ent in pending:
-        v = await _load_digest_view(db, ent, bot_token=tok, storage_chat_id=s_cid)
+        v = await _load_digest_view(db, ent, bot_token=tok, storage_chat_id=s_cid, hydrate_budget=hydrate_budget)
         if v is None:
             ent.status = "skipped"
             continue

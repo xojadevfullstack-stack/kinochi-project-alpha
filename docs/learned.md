@@ -587,3 +587,8 @@
 ## Sentinel Default Elimination & Post-Commit Reply Isolation
 - Concept: **Nullable Form Defaults & Post-Commit Reply Isolation** — Qo‘lda qo‘shilgan media formasida noma’lum davomiylikka `120` kabi soxta default bermasdan `null` saqlash hamda bazaga muvaffaqiyatli yozilgandan keyingi Telegram javob xatini (`_send_indexed_reply`) bog‘lash xato tutqichidan ajratish yolg‘on rad etish va yolg‘on xatolik xabarlarining oldini oladi.
 - Analogy: Shifokor bo‘yi o‘lchanmagan bemor varaqasiga sukut bo‘yicha `175 sm` yozib qo‘ymaydi, kassa cheki muvaffaqiyatli kesilgandan keyin printer qog‘ozi tiqilib qolsa esa "to‘lov bekor qilindi" deb xato chiqarmaydi.
+
+
+## Asyncpg Naive/Aware Datetime Parity & Bounded Hydration Budget
+- Concept: **Column-Matched UTC Naive Bound & Flush-Scoped Probe Budget** — PostgreSQL'da `TIMESTAMP WITHOUT TIME ZONE` (`movies.updated_at`, `series.updated_at`) ustunlariga `tzinfo=timezone.utc` li `datetime` yuborilganda `asyncpg` mijoz tomonida `DataError` (`can't subtract offset-naive and offset-aware datetimes`) chiqaradi (SQLite testlari esa buni o'tkazib yuboradi); shuningdek paketli dayjest flushida Storage tekshiruvini (`CHANNEL_DIGEST_HYDRATE_LIMIT`) byudjetlash yuzlab eski qismlar birdan Telegram API (`429`) limitini urishini to'xtatadi.
+- Analogy: Devordagi oddiy soat (tzsiz) bilan GMT soatni to'g'ridan-to'g'ri ayirib bo'lmagani kabi, PostgreSQL ustuniga mos soat formati (`replace(tzinfo=None)`) beriladi va ombor ro'yxatini chiqarishda bir yurishda hamma `300` ta qutini emas, faqat byudjetdagi `10` tasini ochib ko'riladi.
