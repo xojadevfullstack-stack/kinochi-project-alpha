@@ -180,3 +180,59 @@ async def test_donor_live_activity_endpoint_and_dashboard_integration():
                 assert r_stale.json()["state"] == "idle"
     finally:
         app.dependency_overrides.pop(get_current_admin, None)
+
+
+@pytest.mark.asyncio
+async def test_donor_live_activity_falls_back_to_db_when_redis_unavailable():
+    import json
+    import time
+
+    app.dependency_overrides[get_current_admin] = lambda: {"role": "admin", "id": 1}
+    created_id = None
+    now_ts = time.time()
+    try:
+        async with db_session_mod.async_session_factory() as s:
+            await s.execute(delete(DonorChannelModel).where(DonorChannelModel.channel_ref == "db_live_chan"))
+            row = DonorChannelModel(
+                title="DB Live Kanal",
+                channel_ref="db_live_chan",
+                live_activity=json.dumps({
+                    "state": "running",
+                    "donor_id": 1,
+                    "channel_ref": "db_live_chan",
+                    "channel_title": "DB Live Kanal",
+                    "title": "Qora Ritsar",
+                    "media_type": "movie",
+                    "stage": "Storage ga uzatilmoqda",
+                    "progress_pct": 55,
+                    "started_at": now_ts - 10,
+                    "updated_at": now_ts - 2,
+                    "last_summary": "Oxirgi tik: 2 ta yuklandi",
+                }),
+            )
+            s.add(row)
+            await s.commit()
+            await s.refresh(row)
+            created_id = row.id
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            with patch("app.api.v1.donor_channels._read_live_activity_from_redis", new=AsyncMock(return_value=None)):
+                r_act = await client.get("/api/v1/donor-channels/activity")
+                assert r_act.status_code == 200, r_act.text
+                act = r_act.json()
+                assert act["state"] == "running"
+                assert act["title"] == "Qora Ritsar"
+                assert act["progress_pct"] == 55
+
+                r_dash = await client.get("/api/v1/statistics/dashboard")
+                assert r_dash.status_code == 200, r_dash.text
+                dash = r_dash.json()
+                assert dash["donor_activity"]["state"] == "running"
+                assert dash["donor_activity"]["title"] == "Qora Ritsar"
+    finally:
+        if created_id is not None:
+            async with db_session_mod.async_session_factory() as s:
+                await s.execute(delete(DonorChannelModel).where(DonorChannelModel.id == created_id))
+                await s.commit()
+        app.dependency_overrides.pop(get_current_admin, None)

@@ -31,6 +31,17 @@ interface ActiveUploadItem {
   progress_pct?: number | null;
 }
 
+interface DonorActivityInfo {
+  state: "running" | "idle";
+  donor_id?: number | null;
+  channel_ref?: string | null;
+  channel_title?: string | null;
+  title?: string | null;
+  stage?: string | null;
+  progress_pct: number;
+  last_summary?: string | null;
+}
+
 interface DashboardStats {
   total_users: number;
   new_users_today: number;
@@ -39,6 +50,7 @@ interface DashboardStats {
   total_catalog?: number;
   media_breakdown?: MediaBreakdownItem[];
   active_uploads?: ActiveUploadItem[];
+  donor_activity?: DonorActivityInfo | null;
   recent_items: RecentItem[];
 }
 
@@ -60,11 +72,17 @@ export default function Dashboard() {
     }
   };
 
+  const hasLiveUpload = Boolean((stats?.active_uploads || []).length > 0 || stats?.donor_activity?.state === "running");
+
   useEffect(() => {
     loadStats();
-    const timer = setInterval(() => loadStats(true), 15000);
-    return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const ms = hasLiveUpload ? 8000 : 15000;
+    const timer = setInterval(() => loadStats(true), ms);
+    return () => clearInterval(timer);
+  }, [hasLiveUpload]);
 
   const formatDate = (dateStr: string) => {
     try {
@@ -391,7 +409,7 @@ export default function Dashboard() {
             </h3>
           </div>
           <span className="text-[11px] font-sans text-text-secondary">
-            Har 15s da avtomatik yangilanadi
+            Har {hasLiveUpload ? "8s" : "15s"} da avtomatik yangilanadi
           </span>
         </div>
         {(stats?.active_uploads || []).length === 0 ? (
@@ -440,6 +458,23 @@ export default function Dashboard() {
                 </div>
               );
             })}
+          </div>
+        )}
+        {stats?.donor_activity && !(stats?.active_uploads || []).some((u) => u.is_donor) && (
+          <div className="mt-3 pt-3 border-t border-white/5 flex flex-wrap items-center justify-between gap-2 text-xs font-sans">
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-bold text-[10px] uppercase tracking-wider">
+                📡 Donor
+              </span>
+              <span className="text-text-secondary">
+                {stats.donor_activity.stage || "Keyingi avtomatik tik kutilmoqda"}
+              </span>
+            </div>
+            {stats.donor_activity.last_summary && (
+              <span className="text-text-secondary truncate max-w-full">
+                {stats.donor_activity.last_summary}
+              </span>
+            )}
           </div>
         )}
       </section>
@@ -586,7 +621,7 @@ export default function Dashboard() {
                           Kino
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 font-medium text-[#F5C518]">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-cyan-400">
                           <span className="material-symbols-outlined text-[16px]">tv</span>
                           Serial
                         </span>
@@ -598,7 +633,7 @@ export default function Dashboard() {
                           item.status === "Faol"
                             ? "bg-[#0072d7]/20 text-[#0072d7]"
                             : item.status === "Jarayonda"
-                            ? "bg-[#F5C518]/20 text-[#F5C518]"
+                            ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
                             : "bg-emerald-500/20 text-emerald-400"
                         }`}
                       >

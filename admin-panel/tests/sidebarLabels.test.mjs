@@ -25,6 +25,7 @@ test("Donor Kanallar admin page supports CRUD, probe, dry-run/live scan with Cin
 
   const dashSrc = fs.readFileSync(path.join(adminDir, "app", "page.tsx"), "utf8");
   assert.match(dashSrc, /is_donor/);
+  assert.match(dashSrc, /donor_activity/);
   assert.match(dashSrc, /bg-cyan-/);
-  assert.doesNotMatch(dashSrc, /rating-gold|amber-/);
+  assert.doesNotMatch(dashSrc, /rating-gold|amber-|#F5C518/i);
 });

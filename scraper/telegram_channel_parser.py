@@ -1,6 +1,7 @@
 """Universal Telegram Donor Channel Parser (Forward-Only, Zero-Download)."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -423,28 +424,38 @@ async def report_donor_live_activity(
     started_at: float | None = None,
     last_summary: str | None = None,
 ) -> None:
-    """Publish ephemeral live progress of the donor worker to shared Redis cache (fail-open)."""
+    """Publish ephemeral live progress of the donor worker to Redis and Postgres donor_channels.live_activity."""
     try:
         from app.core.cache import set_cache
 
         now_ts = time.time()
-        await set_cache(
-            "donor:live_activity",
-            {
-                "state": state,
-                "donor_id": getattr(donor, "id", None),
-                "channel_ref": getattr(donor, "channel_ref", None),
-                "channel_title": getattr(donor, "title", None) or getattr(donor, "channel_ref", None),
-                "title": title,
-                "media_type": media_type,
-                "stage": stage,
-                "progress_pct": max(0, min(100, int(progress_pct))),
-                "started_at": started_at or now_ts,
-                "updated_at": now_ts,
-                "last_summary": last_summary,
-            },
-            ttl_seconds=180,
-        )
+        donor_id = getattr(donor, "id", None)
+        payload = {
+            "state": state,
+            "donor_id": donor_id,
+            "channel_ref": getattr(donor, "channel_ref", None),
+            "channel_title": getattr(donor, "title", None) or getattr(donor, "channel_ref", None),
+            "title": title,
+            "media_type": media_type,
+            "stage": stage,
+            "progress_pct": max(0, min(100, int(progress_pct))),
+            "started_at": started_at or now_ts,
+            "updated_at": now_ts,
+            "last_summary": last_summary,
+        }
+        await set_cache("donor:live_activity", payload, ttl_seconds=180)
+        if donor_id:
+            from sqlalchemy import update as sa_update
+            from app.infrastructure.db.models.donor_channel import DonorChannelModel
+            from app.infrastructure.db.session import async_session_factory
+
+            async with async_session_factory() as s_act:
+                await s_act.execute(
+                    sa_update(DonorChannelModel)
+                    .where(DonorChannelModel.id == int(donor_id))
+                    .values(live_activity=json.dumps(payload, ensure_ascii=False))
+                )
+                await s_act.commit()
     except Exception:
         pass
 

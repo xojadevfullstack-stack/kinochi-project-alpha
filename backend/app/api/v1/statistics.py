@@ -7,7 +7,7 @@ from sqlalchemy import select, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db_session, get_current_admin
-from app.api.v1.donor_channels import get_donor_live_activity
+from app.api.v1.donor_channels import DonorLiveActivityResponse, get_donor_live_activity
 from app.api.limiter import limiter
 from app.core.analytics import get_analytics_overview, record_media_view
 from app.core.cache import get_cache, set_cache
@@ -57,6 +57,7 @@ class DashboardStatsResponse(BaseModel):
     total_catalog: int = 0
     media_breakdown: List[MediaBreakdownItem] = []
     active_uploads: List[ActiveUploadItem] = []
+    donor_activity: DonorLiveActivityResponse | None = None
     recent_items: List[RecentContentItem]
 
 
@@ -186,6 +187,7 @@ async def get_dashboard_statistics(
         total_catalog=total_catalog,
         media_breakdown=media_breakdown,
         active_uploads=active_uploads,
+        donor_activity=DonorLiveActivityResponse(**donor_act),
         recent_items=recent_items,
     )
 
