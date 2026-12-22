@@ -222,9 +222,6 @@ async def test_scan_blocks_tv_matched_to_movie_tmdb_and_caches_series_meta():
 
 @pytest.mark.asyncio
 async def test_publish_forwarded_series_episode_creates_and_publishes_cleanly():
-    import app.infrastructure.db.session as db_session_mod
-    from sqlalchemy import delete
-    from app.infrastructure.db.models.series import SeriesModel
     from scraper.telegram_channel_parser import _publish_forwarded_series_episode
 
     client = MagicMock()
@@ -667,7 +664,7 @@ async def test_existing_db_series_skips_tmdb_and_cursor_stops_before_error():
 
     seen_pub = []
 
-    async def _fake_pub(_c, m, _p, meta, _src):
+    async def _fake_pub(_c, m, _p, meta, _src, **_kw):
         seen_pub.append((m.id, meta.get("existing_series_id")))
         if m.id == 4081:
             raise RuntimeError("transient_vision_error")

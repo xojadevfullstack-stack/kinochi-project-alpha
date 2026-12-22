@@ -26,6 +26,9 @@ interface ActiveUploadItem {
   media_type: string;
   source: string;
   elapsed_sec: number;
+  is_donor?: boolean;
+  stage?: string | null;
+  progress_pct?: number | null;
 }
 
 interface DashboardStats {
@@ -405,25 +408,32 @@ export default function Dashboard() {
                 multfilm: "Multfilm",
                 anime: "Anime",
               };
-              const pct = Math.min(92, Math.max(18, Math.round((up.elapsed_sec / 120) * 100)));
+              const pct = up.progress_pct
+                ? Math.min(98, Math.max(12, up.progress_pct))
+                : Math.min(92, Math.max(18, Math.round((up.elapsed_sec / 120) * 100)));
+              const isDonor = Boolean(up.is_donor);
               return (
-                <div key={`${up.title}-${i}`} className="bg-white/[0.03] border border-white/5 rounded-xl p-3">
+                <div key={`${up.title}-${i}`} className={`bg-white/[0.03] border rounded-xl p-3 ${isDonor ? "border-cyan-500/30" : "border-white/5"}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[10px] font-sans uppercase tracking-wider font-bold px-2 py-0.5 rounded-full bg-[#E50914]/15 text-[#E50914] border border-[#E50914]/30">
-                        {typeLabels[up.media_type] || up.media_type}
+                      <span className={`text-[10px] font-sans uppercase tracking-wider font-bold px-2 py-0.5 rounded-full border ${
+                        isDonor
+                          ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                          : "bg-[#E50914]/15 text-[#E50914] border-[#E50914]/30"
+                      }`}>
+                        {isDonor ? `📡 Donor · ${typeLabels[up.media_type] || up.media_type}` : (typeLabels[up.media_type] || up.media_type)}
                       </span>
                       <span className="font-sans text-sm font-semibold text-text-primary truncate">
                         {up.title}
                       </span>
                     </div>
                     <span className="text-xs font-sans text-text-secondary">
-                      {up.source} • {up.elapsed_sec}s
+                      {isDonor && up.stage ? `${up.stage} • ` : ""}{up.source} • {up.elapsed_sec}s · {pct}%
                     </span>
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[#E50914] transition-all duration-500"
+                      className={`h-full rounded-full transition-all duration-500 ${isDonor ? "bg-cyan-400" : "bg-[#E50914]"}`}
                       style={{ width: `${pct}%` }}
                     />
                   </div>

@@ -22,6 +22,19 @@ type DonorChannel = {
   last_scanned_at: string | null;
 };
 
+type DonorLiveActivity = {
+  state: "running" | "idle";
+  donor_id?: number | null;
+  channel_ref?: string | null;
+  channel_title?: string | null;
+  title?: string | null;
+  media_type?: string | null;
+  stage?: string | null;
+  progress_pct: number;
+  elapsed_sec: number;
+  last_summary?: string | null;
+};
+
 type ScanResult = {
   donorId: number;
   dryRun: boolean;
@@ -44,6 +57,7 @@ const MEDIA_HINTS = [
 
 export default function DonorChannelsPage() {
   const [items, setItems] = useState<DonorChannel[]>([]);
+  const [activity, setActivity] = useState<DonorLiveActivity | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -59,8 +73,12 @@ export default function DonorChannelsPage() {
 
   const loadChannels = async () => {
     try {
-      const data = await fetchApi("/donor-channels");
+      const [data, act] = await Promise.all([
+        fetchApi("/donor-channels"),
+        fetchApi("/donor-channels/activity").catch(() => null),
+      ]);
       setItems(Array.isArray(data?.items) ? data.items : []);
+      if (act) setActivity(act);
     } catch (e: any) {
       setNotice({ type: "err", text: e.message || "Donor kanallarni yuklashda xatolik" });
     } finally {
@@ -70,7 +88,9 @@ export default function DonorChannelsPage() {
 
   useEffect(() => {
     loadChannels();
-  }, []);
+    const timer = setInterval(loadChannels, activity?.state === "running" ? 8000 : 15000);
+    return () => clearInterval(timer);
+  }, [activity?.state]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -180,6 +200,40 @@ export default function DonorChannelsPage() {
           {notice.text}
         </div>
       )}
+
+      <div className={`metric-card p-4 sm:p-5 rounded-2xl mb-6 border ${activity?.state === "running" ? "border-cyan-500/40" : "border-white/10"}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${activity?.state === "running" ? "bg-cyan-400 animate-pulse" : "bg-emerald-400/70"}`} />
+            <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+              📡 Donor Jarayon
+            </span>
+            <h2 className="text-sm sm:text-base font-bold text-text-primary truncate">
+              {activity?.state === "running"
+                ? `${activity.channel_title || activity.channel_ref || "Kanal"}: ${activity.title || "Media tekshirilmoqda"}`
+                : (activity?.stage || "Keyingi avtomatik tik kutilmoqda")}
+            </h2>
+          </div>
+          <span className="text-[11px] text-text-secondary">
+            {activity?.state === "running"
+              ? `${activity.stage || "Ishlanmoqda"} · ${activity.elapsed_sec}s · ${activity.progress_pct}%`
+              : "Har 15s da jonli yangilanadi"}
+          </span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden mb-2">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${
+              activity?.state === "running"
+                ? "bg-gradient-to-r from-cyan-500 to-teal-400"
+                : "bg-cyan-500/25"
+            }`}
+            style={{ width: `${activity?.state === "running" ? Math.max(12, Math.min(98, activity.progress_pct || 18)) : 100}%` }}
+          />
+        </div>
+        {activity?.last_summary && (
+          <p className="text-xs text-text-secondary">{activity.last_summary}</p>
+        )}
+      </div>
 
       <form onSubmit={handleAdd} className="metric-card p-4 sm:p-6 rounded-2xl mb-6 grid grid-cols-1 md:grid-cols-12 gap-3">
         <input

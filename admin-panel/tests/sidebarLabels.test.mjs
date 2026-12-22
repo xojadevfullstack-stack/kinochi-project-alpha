@@ -17,7 +17,14 @@ test("Sidebar labels /channels as Majburiy Obuna instead of Doner Kanallar and l
 test("Donor Kanallar admin page supports CRUD, probe, dry-run/live scan with Cinematic Red UI", () => {
   const pageSrc = fs.readFileSync(path.join(adminDir, "app", "donor-channels", "page.tsx"), "utf8");
   assert.match(pageSrc, /\/donor-channels/);
+  assert.match(pageSrc, /\/donor-channels\/activity/);
   assert.match(pageSrc, /\/probe/);
   assert.match(pageSrc, /\/scan/);
+  assert.match(pageSrc, /bg-cyan-/);
   assert.doesNotMatch(pageSrc, /rating-gold|amber-/);
+
+  const dashSrc = fs.readFileSync(path.join(adminDir, "app", "page.tsx"), "utf8");
+  assert.match(dashSrc, /is_donor/);
+  assert.match(dashSrc, /bg-cyan-/);
+  assert.doesNotMatch(dashSrc, /rating-gold|amber-/);
 });

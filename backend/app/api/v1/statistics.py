@@ -7,6 +7,7 @@ from sqlalchemy import select, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db_session, get_current_admin
+from app.api.v1.donor_channels import get_donor_live_activity
 from app.api.limiter import limiter
 from app.core.analytics import get_analytics_overview, record_media_view
 from app.core.cache import get_cache, set_cache
@@ -43,6 +44,9 @@ class ActiveUploadItem(BaseModel):
     media_type: str
     source: str
     elapsed_sec: int = 0
+    is_donor: bool = False
+    stage: str | None = None
+    progress_pct: int | None = None
 
 
 class DashboardStatsResponse(BaseModel):
@@ -102,6 +106,20 @@ async def get_dashboard_statistics(
         )
         for r in active_rows
     ]
+    donor_act = await get_donor_live_activity(session)
+    if donor_act.get("state") == "running":
+        active_uploads.insert(
+            0,
+            ActiveUploadItem(
+                title=str(donor_act.get("title") or donor_act.get("channel_title") or "Donor media"),
+                media_type=str(donor_act.get("media_type") or "movie"),
+                source=f"donor:{donor_act.get('channel_ref') or 'kanal'}",
+                elapsed_sec=int(donor_act.get("elapsed_sec") or 0),
+                is_donor=True,
+                stage=donor_act.get("stage"),
+                progress_pct=int(donor_act.get("progress_pct") or 20),
+            ),
+        )
 
     today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=None)
     new_users_today = (await session.execute(

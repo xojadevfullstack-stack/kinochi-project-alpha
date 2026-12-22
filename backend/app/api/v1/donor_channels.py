@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -12,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin, get_db_session
+from app.core.cache import get_cache
 from app.infrastructure.db.models.donor_channel import DonorChannelModel
 
 router = APIRouter(prefix="/donor-channels", tags=["donor-channels"])
@@ -101,6 +103,67 @@ class DonorChannelProbeResponse(DonorChannelResponse):
     message: str | None = None
 
 
+class DonorLiveActivityResponse(BaseModel):
+    state: Literal["running", "idle"] = "idle"
+    donor_id: int | None = None
+    channel_ref: str | None = None
+    channel_title: str | None = None
+    title: str | None = None
+    media_type: str | None = None
+    stage: str | None = None
+    progress_pct: int = 0
+    elapsed_sec: int = 0
+    last_summary: str | None = None
+    updated_at: float | None = None
+
+
+DONOR_ACTIVITY_CACHE_KEY = "donor:live_activity"
+
+
+async def get_donor_live_activity(db: AsyncSession) -> dict[str, Any]:
+    """Return live donor worker status from shared Redis cache with stale guard and DB summary fallback."""
+    cached = await get_cache(DONOR_ACTIVITY_CACHE_KEY)
+    now_ts = time.time()
+    if isinstance(cached, dict):
+        upd = float(cached.get("updated_at") or 0)
+        is_fresh = upd > 0 and (now_ts - upd) <= 150
+        state = "running" if (cached.get("state") == "running" and is_fresh) else "idle"
+        started = float(cached.get("started_at") or upd or now_ts)
+        return {
+            "state": state,
+            "donor_id": cached.get("donor_id"),
+            "channel_ref": cached.get("channel_ref"),
+            "channel_title": cached.get("channel_title"),
+            "title": cached.get("title") if state == "running" else None,
+            "media_type": cached.get("media_type") if state == "running" else None,
+            "stage": cached.get("stage") if state == "running" else "Keyingi avtomatik tik kutilmoqda",
+            "progress_pct": int(cached.get("progress_pct") or 0) if state == "running" else 0,
+            "elapsed_sec": max(0, int(now_ts - started)) if state == "running" else 0,
+            "last_summary": cached.get("last_summary"),
+            "updated_at": upd or None,
+        }
+
+    latest = (
+        await db.execute(select(DonorChannelModel).order_by(DonorChannelModel.last_scanned_at.desc().nullslast()).limit(1))
+    ).scalar_one_or_none()
+    summary = None
+    if latest and latest.last_scanned_at:
+        summary = f"Oxirgi skan: {latest.title or latest.channel_ref} (jami {latest.total_forwarded} ta)"
+    return {
+        "state": "idle",
+        "donor_id": getattr(latest, "id", None),
+        "channel_ref": getattr(latest, "channel_ref", None),
+        "channel_title": getattr(latest, "title", None) or getattr(latest, "channel_ref", None),
+        "title": None,
+        "media_type": None,
+        "stage": "Keyingi avtomatik tik kutilmoqda",
+        "progress_pct": 0,
+        "elapsed_sec": 0,
+        "last_summary": summary,
+        "updated_at": None,
+    }
+
+
 def _has_local_telethon_session() -> bool:
     role = os.getenv("SERVICE_ROLE", "").strip().lower()
     if role in {"api", "api_bot"}:
@@ -128,6 +191,14 @@ async def list_donor_channels(
 ):
     rows = (await db.execute(select(DonorChannelModel).order_by(DonorChannelModel.id.desc()))).scalars().all()
     return {"items": rows, "total": len(rows)}
+
+
+@router.get("/activity", response_model=DonorLiveActivityResponse)
+async def get_donor_activity(
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    return await get_donor_live_activity(db)
 
 
 @router.post("", response_model=DonorChannelResponse, status_code=status.HTTP_201_CREATED)

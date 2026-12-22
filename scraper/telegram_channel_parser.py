@@ -412,7 +412,46 @@ async def _ensure_and_send_topic(
     return None, None
 
 
-async def _publish_forwarded_movie(client: Any, msg: Any, parsed: dict[str, Any], meta: dict[str, Any], source_name: str) -> int:
+async def report_donor_live_activity(
+    *,
+    state: str,
+    donor: Any = None,
+    title: str | None = None,
+    media_type: str | None = None,
+    stage: str | None = None,
+    progress_pct: int = 0,
+    started_at: float | None = None,
+    last_summary: str | None = None,
+) -> None:
+    """Publish ephemeral live progress of the donor worker to shared Redis cache (fail-open)."""
+    try:
+        from app.core.cache import set_cache
+
+        now_ts = time.time()
+        await set_cache(
+            "donor:live_activity",
+            {
+                "state": state,
+                "donor_id": getattr(donor, "id", None),
+                "channel_ref": getattr(donor, "channel_ref", None),
+                "channel_title": getattr(donor, "title", None) or getattr(donor, "channel_ref", None),
+                "title": title,
+                "media_type": media_type,
+                "stage": stage,
+                "progress_pct": max(0, min(100, int(progress_pct))),
+                "started_at": started_at or now_ts,
+                "updated_at": now_ts,
+                "last_summary": last_summary,
+            },
+            ttl_seconds=180,
+        )
+    except Exception:
+        pass
+
+
+async def _publish_forwarded_movie(
+    client: Any, msg: Any, parsed: dict[str, Any], meta: dict[str, Any], source_name: str, progress_cb: Any = None
+) -> int:
     from telethon.utils import pack_bot_file_id
     from app.application.movies.service import MovieService
     from app.core.admission_gate import promote_to_published
@@ -432,12 +471,16 @@ async def _publish_forwarded_movie(client: Any, msg: Any, parsed: dict[str, Any]
     year = meta.get("release_year") or parsed.get("year")
     caption = f"🎬 <b>{title}</b>" + (f" ({year})" if year else "")
     peer = await client.get_input_entity(storage_id)
+    if progress_cb:
+        await progress_cb("Storage ga uzatilmoqda", 55, title, "movie")
     sent = await client.send_file(peer, file=media_to_send, caption=caption, supports_streaming=True, parse_mode="html")
     bot_file_id = pack_bot_file_id(sent.media)
 
     async with async_session_factory() as db:
         try:
             await _run_post_upload_gates(db, kind="movie", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta)
+            if progress_cb:
+                await progress_cb("Vision kadr tekshiruvi", 78, title, "movie")
             await _verify_vision_match(client, sent, title, kind="movie")
         except Exception:
             await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
@@ -480,6 +523,8 @@ async def _publish_forwarded_movie(client: Any, msg: Any, parsed: dict[str, Any]
         await db.commit()
 
         m_code = getattr(m_obj, "code", None) or getattr(movie, "code", None)
+        if progress_cb:
+            await progress_cb("Topic va saytga saqlanmoqda", 94, title, "movie")
         t_chat_id, t_topic_id = await _ensure_and_send_topic(
             client, title, year, media_to_send, caption, code_label=m_code
         )
@@ -518,6 +563,7 @@ async def _publish_forwarded_series_episode(
     parsed: dict[str, Any],
     meta: dict[str, Any],
     source_name: str,
+    progress_cb: Any = None,
 ) -> tuple[int, bool]:
     """Publish a forwarded episode into existing or newly created Series + Season; returns (series_id, created_ep)."""
     from sqlalchemy import select as sa_select
@@ -603,12 +649,17 @@ async def _publish_forwarded_series_episode(
 
         media_to_send = getattr(msg.media, "document", msg.media) if hasattr(msg, "media") and msg.media else msg
         caption = f"📺 <b>{title}</b> ({s_num}-mavsum, {ep_num}-qism)"
+        ep_label = f"{title} ({s_num}-mavsum, {ep_num}-qism)"
+        if progress_cb:
+            await progress_cb("Storage ga uzatilmoqda", 55, ep_label, "series")
         peer = await client.get_input_entity(storage_id)
         sent = await client.send_file(peer, file=media_to_send, caption=caption, supports_streaming=True, parse_mode="html")
         bot_file_id = pack_bot_file_id(sent.media)
 
         try:
             await _run_post_upload_gates(db, kind="episode", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta)
+            if progress_cb:
+                await progress_cb("Vision kadr tekshiruvi", 78, ep_label, "series")
             await _verify_vision_match(client, sent, title, kind="episode", season_number=s_num, episode_number=ep_num)
         except Exception:
             await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
@@ -638,6 +689,8 @@ async def _publish_forwarded_series_episode(
         series_obj = await db.get(SeriesModel, series_id)
         src_id = getattr(series_obj, "source_id", None)
         src_obj = await db.get(SourceModel, src_id) if src_id else None
+        if progress_cb:
+            await progress_cb("Topic va saytga saqlanmoqda", 94, ep_label, "series")
         t_chat, t_tid = await _ensure_and_send_topic(
             client,
             title,
@@ -727,6 +780,22 @@ async def scan_donor_channel_with_client(
     first_error_mid: int | None = None
     donor_key = int(getattr(donor, "id", 0) or 0)
     max_err_retries = max(1, int(os.getenv("DONOR_ERROR_MAX_RETRIES", "2") or "2"))
+    scan_started_ts = time.time()
+
+    async def _progress(stage: str, pct: int, title: str | None = None, mtype: str | None = None) -> None:
+        if dry_run:
+            return
+        await report_donor_live_activity(
+            state="running",
+            donor=donor,
+            title=title or getattr(donor, "title", None) or donor.channel_ref,
+            media_type=mtype or getattr(donor, "media_type_hint", "auto"),
+            stage=stage,
+            progress_pct=pct,
+            started_at=scan_started_ts,
+        )
+
+    await _progress("Kanal o'qilmoqda...", 15)
 
     for m in msgs:
         mid = int(getattr(m, "id", 0) or 0)
@@ -763,6 +832,7 @@ async def scan_donor_channel_with_client(
             continue
 
         tmdb_kind = "tv" if parsed["media_type"] == "series" else "movie"
+        await _progress("TMDb ma'lumot qidirilmoqda", 35, parsed["title"], parsed.get("category_hint") or parsed["media_type"])
         cat_hint = parsed.get("category_hint")
         enrich_media_type = (
             (cat_hint if cat_hint in ("anime", "dorama") else "series")
@@ -847,7 +917,9 @@ async def scan_donor_channel_with_client(
                 items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "episode": parsed["episode_number"], "status": "dry_run_ready"})
                 continue
             try:
-                series_id, created_ep = await _publish_forwarded_series_episode(client, m, parsed, meta, f"tg:{donor.channel_ref}")
+                series_id, created_ep = await _publish_forwarded_series_episode(
+                    client, m, parsed, meta, f"tg:{donor.channel_ref}", progress_cb=_progress
+                )
                 if created_ep:
                     _DONOR_MSG_FAIL_COUNTS.pop((donor_key, mid), None)
                     forwarded += 1
@@ -869,7 +941,9 @@ async def scan_donor_channel_with_client(
             continue
 
         try:
-            movie_id = await _publish_forwarded_movie(client, m, parsed, meta, f"tg:{donor.channel_ref}")
+            movie_id = await _publish_forwarded_movie(
+                client, m, parsed, meta, f"tg:{donor.channel_ref}", progress_cb=_progress
+            )
             _DONOR_MSG_FAIL_COUNTS.pop((donor_key, mid), None)
             seen_movie_tmdb_ids.add(int(tmdb_id))
             forwarded += 1
@@ -892,6 +966,15 @@ async def scan_donor_channel_with_client(
     donor.last_scanned_at = datetime.now(timezone.utc)
     if db is not None:
         await db.commit()
+    if not dry_run:
+        ch_label = getattr(donor, "title", None) or donor.channel_ref
+        await report_donor_live_activity(
+            state="idle",
+            donor=donor,
+            stage="Keyingi avtomatik tik kutilmoqda",
+            progress_pct=0,
+            last_summary=f"Oxirgi tik ({ch_label}): {scanned} tekshirildi, {forwarded} yuklandi, {skipped} o'tkazildi",
+        )
 
     return {"forwards_allowed": True, "status": "ready", "scanned": scanned, "forwarded": forwarded, "skipped": skipped, "errors": errors, "items": items_out}
 

@@ -132,3 +132,51 @@ async def test_scan_returns_400_or_queues_gracefully_instead_of_500_when_session
                 await s.execute(delete(DonorChannelModel).where(DonorChannelModel.id == created_id))
                 await s.commit()
         app.dependency_overrides.pop(get_current_admin, None)
+
+
+@pytest.mark.asyncio
+async def test_donor_live_activity_endpoint_and_dashboard_integration():
+    import time
+
+    app.dependency_overrides[get_current_admin] = lambda: {"role": "admin", "id": 1}
+    now_ts = time.time()
+    live_payload = {
+        "state": "running",
+        "donor_id": 2,
+        "channel_ref": "kinozoneuzru",
+        "channel_title": "KinoZone",
+        "title": "Yovvoyi sakkizlik",
+        "media_type": "movie",
+        "stage": "Vision kadr tekshiruvi",
+        "progress_pct": 78,
+        "started_at": now_ts - 22,
+        "updated_at": now_ts - 3,
+        "last_summary": "Oxirgi tik: 1 ta yuklandi",
+    }
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            with patch("app.api.v1.donor_channels.get_cache", new=AsyncMock(return_value=live_payload)):
+                r_act = await client.get("/api/v1/donor-channels/activity")
+                assert r_act.status_code == 200, r_act.text
+                act = r_act.json()
+                assert act["state"] == "running"
+                assert act["title"] == "Yovvoyi sakkizlik"
+                assert act["stage"] == "Vision kadr tekshiruvi"
+                assert act["progress_pct"] == 78
+                assert act["elapsed_sec"] >= 20
+
+                r_dash = await client.get("/api/v1/statistics/dashboard")
+                assert r_dash.status_code == 200, r_dash.text
+                donor_items = [u for u in r_dash.json().get("active_uploads", []) if u.get("is_donor")]
+                assert len(donor_items) == 1
+                assert donor_items[0]["title"] == "Yovvoyi sakkizlik"
+                assert donor_items[0]["progress_pct"] == 78
+
+            stale_payload = {**live_payload, "updated_at": now_ts - 240}
+            with patch("app.api.v1.donor_channels.get_cache", new=AsyncMock(return_value=stale_payload)):
+                r_stale = await client.get("/api/v1/donor-channels/activity")
+                assert r_stale.status_code == 200
+                assert r_stale.json()["state"] == "idle"
+    finally:
+        app.dependency_overrides.pop(get_current_admin, None)
