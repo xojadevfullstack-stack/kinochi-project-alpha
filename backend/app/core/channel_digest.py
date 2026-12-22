@@ -89,7 +89,7 @@ def should_flush_digest(
     pending_count: int,
     oldest_created_at: Optional[datetime],
     now_utc: Optional[datetime] = None,
-    batch_size: int = 12,
+    batch_size: int = 6,
     interval_hours: int = 4,
     eod_hour: int = 22,
     force: bool = False,
@@ -249,9 +249,9 @@ def _format_item_line(idx: int, item: DigestItemView) -> str:
     return f"<b>{idx}.</b> {icon} <b>{html.escape(item.title)}</b>{yr}{ep_txt}\n   └ {' · '.join(meta)}"
 
 
-def _build_button_text(item: DigestItemView) -> str:
+def _build_button_text(idx: int, item: DigestItemView) -> str:
     icon = _KIND_ICON.get(item.content_kind, "🎬")
-    raw = f"{icon} {item.title.strip()}"
+    raw = f"{icon} {idx}. {item.title.strip()}"
     return raw if len(raw) <= 34 else raw[:31].rstrip() + "…"
 
 
@@ -259,7 +259,7 @@ def build_digest_batches(
     items: list[DigestItemView],
     *,
     bot_username: str,
-    max_items_per_msg: int = 9,
+    max_items_per_msg: int = 6,
     max_chars: int = 960,
 ) -> list[tuple[str, dict[str, Any], list[DigestItemView]]]:
     if not items:
@@ -294,13 +294,13 @@ def build_digest_batches(
         body = "\n\n".join(_format_item_line(i, it) for i, it in group)
         text = f"{head}\n\n{body}{footer}"
         cols = resolve_digest_button_columns(len(group))
-        btns = [{"text": _build_button_text(it), "url": f"https://t.me/{clean_bot}?start={it.start_payload}"} for _, it in group]
+        btns = [{"text": _build_button_text(i, it), "url": f"https://t.me/{clean_bot}?start={it.start_payload}"} for i, it in group]
         keyboard = [btns[i : i + cols] for i in range(0, len(btns), cols)]
         out.append((text, {"inline_keyboard": keyboard}, [it for _, it in group]))
     return out
 
 
-def build_digest_messages(items: list[DigestItemView], *, bot_username: str, max_items_per_msg: int = 9, max_chars: int = 960) -> list[tuple[str, dict[str, Any]]]:
+def build_digest_messages(items: list[DigestItemView], *, bot_username: str, max_items_per_msg: int = 6, max_chars: int = 960) -> list[tuple[str, dict[str, Any]]]:
     return [(txt, mk) for txt, mk, _ in build_digest_batches(items, bot_username=bot_username, max_items_per_msg=max_items_per_msg, max_chars=max_chars)]
 
 
@@ -523,7 +523,7 @@ async def flush_due_channel_digest(
     pending = list((await db.execute(select(ChannelDigestEntryModel).where(ChannelDigestEntryModel.status == "pending").order_by(ChannelDigestEntryModel.created_at.asc(), ChannelDigestEntryModel.id.asc()))).scalars().all())
     if not pending:
         return 0
-    batch_sz = int(os.getenv("CHANNEL_DIGEST_BATCH_SIZE", "12") or 12)
+    batch_sz = int(os.getenv("CHANNEL_DIGEST_BATCH_SIZE", "6") or 6)
     interval_h = int(os.getenv("CHANNEL_DIGEST_INTERVAL_HOURS", "4") or 4)
     if not should_flush_digest(pending_count=len(pending), oldest_created_at=pending[0].created_at, now_utc=now, batch_size=batch_sz, interval_hours=interval_h, force=force):
         return 0
@@ -544,7 +544,7 @@ async def flush_due_channel_digest(
         await db.flush()
         return 0
 
-    from app.core.channel_digest_visuals import build_digest_banner_bytes, fetch_digest_poster_images
+    from app.core.channel_digest_visuals import build_digest_banner_bytes, fetch_digest_poster_entries
 
     sent_msg_ids: list[int] = []
     sent_entries: list[ChannelDigestEntryModel] = []
@@ -553,22 +553,27 @@ async def flush_due_channel_digest(
     batches = build_digest_batches(views, bot_username=b_user)
     for b_idx, (text, markup, chunk_views) in enumerate(batches, start=1):
         chunk_count = len(chunk_views)
-        poster_urls = [v.poster_url for v in chunk_views if v.poster_url]
-        poster_imgs = await fetch_digest_poster_images(poster_urls, max_count=9)
+        poster_entries = await fetch_digest_poster_entries(
+            [(offset + j + 1, v.title, v.poster_url) for j, v in enumerate(chunk_views)],
+            max_count=6,
+        )
         part_tag = f" • {b_idx}/{len(batches)}" if len(batches) > 1 else ""
         banner_bytes = build_digest_banner_bytes(
-            poster_bytes_list=poster_imgs,
+            poster_bytes_list=[raw for _, _, raw in poster_entries],
+            titles=[t for _, t, _ in poster_entries],
+            numbers=[n for n, _, _ in poster_entries],
             total_count=chunk_count,
             headline=f"Yangi premyeralar{part_tag}",
             subtitle=b_user,
         )
+        first_url = next((v.poster_url for v in chunk_views if v.poster_url), None)
         ok, msg_id, _ = await _send_digest_telegram_message(
             bot_token=tok,
             chat_id=cid,
             text=text,
             reply_markup=markup,
             photo_bytes=banner_bytes,
-            poster_url=poster_urls[0] if poster_urls else None,
+            poster_url=first_url,
         )
         if not ok:
             break

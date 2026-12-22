@@ -65,8 +65,8 @@ def test_should_flush_digest_batch_rules():
     base = datetime(2026, 12, 20, 7, 0, tzinfo=timezone.utc)  # 12:00 Tashkent
     assert should_flush_digest(pending_count=0, oldest_created_at=base, now_utc=base) is False
     assert should_flush_digest(pending_count=5, oldest_created_at=base, now_utc=base + timedelta(hours=2)) is False
-    # Trigger 1: >= 12 items
-    assert should_flush_digest(pending_count=12, oldest_created_at=base, now_utc=base + timedelta(minutes=30)) is True
+    # Trigger 1: >= 6 items (3x2 symmetric studio batch)
+    assert should_flush_digest(pending_count=6, oldest_created_at=base, now_utc=base + timedelta(minutes=30)) is True
     # Trigger 2: >= 4 hours elapsed
     assert should_flush_digest(pending_count=3, oldest_created_at=base, now_utc=base + timedelta(hours=4)) is True
     # Trigger 3: >= 22:00 Tashkent (17:00 UTC) leftover flush
@@ -104,13 +104,13 @@ def test_build_digest_messages_adaptive_columns_and_chunking():
     ]
 
     messages = build_digest_messages(items, bot_username="@MediaPlusOfficialBot")
-    assert len(messages) >= 3
+    assert len(messages) >= 5
     all_buttons = []
     for text, markup in messages:
         assert len(text) <= 1024
         rows = markup["inline_keyboard"]
         flat = [btn for row in rows for btn in row]
-        assert len(flat) <= 100
+        assert len(flat) <= 6
         assert all(1 <= len(row) <= 2 for row in rows)
         all_buttons.extend(flat)
 
@@ -121,7 +121,7 @@ def test_build_digest_messages_adaptive_columns_and_chunking():
     assert "1.40 GB" in messages[0][0]
     assert all_buttons[0]["url"] == "https://t.me/MediaPlusOfficialBot?start=s_1"
     assert all_buttons[1]["url"] == "https://t.me/MediaPlusOfficialBot?start=m_5001"
-    assert all_buttons[1]["text"] == "🎬 Test Film 2"
+    assert all_buttons[1]["text"] == "🎬 2. Test Film 2"
     assert "5001" not in all_buttons[1]["text"]
 
 
@@ -256,27 +256,28 @@ async def test_backfill_translation_media_meta_populates_missing_size_and_qualit
         await engine.dispose()
 
 
-def test_build_digest_banner_bytes_renders_9_poster_collage():
+def test_build_digest_banner_bytes_renders_6_card_3x2_studio_grid():
     import io
     from PIL import Image
     from app.core.channel_digest_visuals import build_digest_banner_bytes
 
     sample_posters: list[bytes] = []
-    for i in range(9):
-        img = Image.new("RGB", (300, 450), (30 + i * 20, 40 + i * 10, 80 + i * 12))
+    for i in range(6):
+        img = Image.new("RGB", (300, 450), (30 + i * 25, 40 + i * 15, 80 + i * 12))
         buf = io.BytesIO()
         img.save(buf, format="JPEG")
         sample_posters.append(buf.getvalue())
 
     out = build_digest_banner_bytes(
         poster_bytes_list=sample_posters,
-        total_count=9,
-        headline="Bugungi yangi kinolar",
+        titles=[f"Kino {i + 1}" for i in range(6)],
+        total_count=6,
+        headline="Bugungi yangi premyeralar",
         subtitle="MediaPlusOfficialBot",
     )
     assert out is not None
     rendered = Image.open(io.BytesIO(out))
-    assert rendered.size == (1280, 760)
+    assert rendered.size == (1080, 950)
     assert rendered.format == "JPEG"
 
 
