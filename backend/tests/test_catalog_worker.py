@@ -341,3 +341,62 @@ async def test_refresh_forward_queues_if_empty_scans_series_dorama_and_multfilm_
         assert token in as_joined
 
 
+@pytest.mark.asyncio
+async def test_donor_channels_and_requests_run_independently_of_asilmedia_flood_wait(monkeypatch):
+    from scraper import catalog_worker
+
+    monkeypatch.setenv("RENDER_CATALOG_ENABLED", "true")
+    monkeypatch.setenv("RENDER_DONOR_AUTO_ENABLED", "true")
+    monkeypatch.setenv("DONOR_AUTO_INTERVAL_SEC", "120")
+    monkeypatch.setenv("DONOR_REQUEST_POLL_SEC", "20")
+
+    tick_calls = []
+    req_calls = []
+    donor_calls = []
+
+    async def _fake_catalog_tick(**kwargs):
+        tick_calls.append(kwargs)
+        return {
+            "processed": 1,
+            "published": 0,
+            "flood_wait": True,
+            "flood_sleep_sec": 79260,
+            "source": "asilmedia",
+        }
+
+    async def _fake_reqs():
+        req_calls.append(1)
+        return 1
+
+    async def _fake_donor_auto(**kwargs):
+        donor_calls.append(kwargs)
+        return {"channels": 1, "forwarded": 1}
+
+    import time
+
+    catalog_worker._SOURCE_COOLDOWN_UNTIL.clear()
+    catalog_worker._SOURCE_COOLDOWN_UNTIL["anitoob"] = time.monotonic() + 79260
+    state = {"tick_idx": 0, "consecutive_failures": 0, "next_catalog_at": 0.0, "next_donor_auto_at": 0.0}
+    with (
+        patch.object(catalog_worker, "_sync_inline_year_step", new=AsyncMock(return_value=0)),
+        patch.object(catalog_worker, "run_catalog_worker_tick", new=_fake_catalog_tick),
+        patch("scraper.telegram_channel_parser.process_donor_channel_requests", new=_fake_reqs),
+        patch("scraper.telegram_channel_parser.run_donor_channels_tick", new=_fake_donor_auto),
+    ):
+        # Cycle 1 at t=1000: catalog hits 1321-min flood wait, donor request & donor auto both run, sleep stays <= 20s!
+        sleep1 = await catalog_worker.run_worker_cycle_step(state, now_mono=1000.0)
+        assert len(tick_calls) == 1
+        assert len(req_calls) == 1
+        assert len(donor_calls) == 1
+        assert sleep1 <= 20.0
+        assert state["next_catalog_at"] >= 1000.0 + 300.0
+
+        # Cycle 2 at t=1125 (125s later, well inside catalog flood wait): catalog skipped, donor request & auto STILL run!
+        sleep2 = await catalog_worker.run_worker_cycle_step(state, now_mono=1125.0)
+        assert len(tick_calls) == 1  # Still respecting asilmedia flood cooldown
+        assert len(req_calls) == 2
+        assert len(donor_calls) == 2
+        assert sleep2 <= 20.0
+
+
+

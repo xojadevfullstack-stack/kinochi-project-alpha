@@ -712,6 +712,82 @@ async def _sync_inline_year_step(year: int | None = None, limit: int = 20) -> in
     return queued
 
 
+async def run_worker_cycle_step(
+    state: dict[str, Any],
+    *,
+    interval: int = DEFAULT_CATALOG_INTERVAL_SEC,
+    turbo_interval: int = DEFAULT_CATALOG_TURBO_INTERVAL_SEC,
+    retry_delay: int = 60,
+    now_mono: float | None = None,
+) -> float:
+    """Execute one non-blocking cycle: respect catalog flood cooldown while keeping donor requests/auto responsive."""
+    now = time.monotonic() if now_mono is None else float(now_mono)
+    tick_idx = int(state.get("tick_idx", 0))
+    consecutive_failures = int(state.get("consecutive_failures", 0))
+    next_catalog_at = float(state.get("next_catalog_at", 0.0))
+    next_donor_auto_at = float(state.get("next_donor_auto_at", 0.0))
+
+    if now >= next_catalog_at:
+        inline_sync_on = _env_flag("INLINE_SYNC_ENABLED", get_catalog_focus_min_priority() <= 0)
+        if inline_sync_on and tick_idx % 3 == 0:
+            try:
+                raw_yr = os.getenv("INLINE_SYNC_YEAR", "").strip()
+                sync_yr = int(raw_yr) if raw_yr.isdigit() else await resolve_active_cascade_year()
+                await asyncio.wait_for(_sync_inline_year_step(year=sync_yr, limit=15), timeout=30.0)
+            except Exception as sync_err:
+                logger.warning("Inline year sync skipped: %s", sync_err)
+        res = await run_catalog_worker_tick(prefer_idx=tick_idx)
+        state["tick_idx"] = tick_idx + 1
+        _WORKER_STATE["last_tick_at"] = datetime.now(timezone.utc).isoformat()
+        _WORKER_STATE["last_result"] = res
+        _WORKER_STATE["last_error"] = None
+        logger.info("Render catalog tick: %s", res)
+        if int(res.get("processed") or 0) == 1 and int(res.get("published") or 0) == 0:
+            consecutive_failures += 1
+        else:
+            consecutive_failures = 0
+        state["consecutive_failures"] = consecutive_failures
+        cat_sleep = next_tick_sleep_seconds(
+            res,
+            interval=interval,
+            retry_delay=retry_delay,
+            consecutive_failures=consecutive_failures,
+            turbo_interval=turbo_interval,
+        )
+        next_catalog_at = now + cat_sleep
+        state["next_catalog_at"] = next_catalog_at
+
+    donor_auto_on = False
+    if is_render_catalog_enabled():
+        try:
+            from scraper.telegram_channel_parser import (
+                is_render_donor_auto_enabled,
+                process_donor_channel_requests,
+                run_donor_channels_tick,
+            )
+
+            await process_donor_channel_requests()
+            donor_auto_on = is_render_donor_auto_enabled()
+            if donor_auto_on and now >= next_donor_auto_at:
+                donor_res = await run_donor_channels_tick(limit_per_channel=2)
+                if int(donor_res.get("forwarded") or 0) > 0:
+                    logger.info("📡 Donor channels forwarded: %s", donor_res)
+                donor_interval = max(60, int(os.getenv("DONOR_AUTO_INTERVAL_SEC", "180")))
+                next_donor_auto_at = now + donor_interval
+                state["next_donor_auto_at"] = next_donor_auto_at
+        except Exception as donor_err:
+            logger.warning("Donor channel poll skipped: %s", donor_err)
+
+    wait_catalog = max(1.0, next_catalog_at - now)
+    if not is_render_catalog_enabled():
+        return wait_catalog
+    req_poll = float(max(10, int(os.getenv("DONOR_REQUEST_POLL_SEC", "20"))))
+    if donor_auto_on:
+        wait_donor = max(1.0, next_donor_auto_at - now)
+        return min(req_poll, wait_catalog, wait_donor)
+    return min(req_poll, wait_catalog)
+
+
 async def supervised_run_catalog_worker() -> None:
     """Long-running background supervisor for Render forward-only catalog growth."""
     interval = max(120, int(os.getenv("CATALOG_WORKER_INTERVAL_SEC", str(DEFAULT_CATALOG_INTERVAL_SEC))))
@@ -730,52 +806,12 @@ async def supervised_run_catalog_worker() -> None:
     )
     if startup_delay:
         await asyncio.sleep(startup_delay)
-    tick_idx = 0
-    consecutive_failures = 0
+    state: dict[str, Any] = {"tick_idx": 0, "consecutive_failures": 0, "next_catalog_at": 0.0, "next_donor_auto_at": 0.0}
     while True:
         sleep_for = interval
         try:
-            inline_sync_on = _env_flag("INLINE_SYNC_ENABLED", get_catalog_focus_min_priority() <= 0)
-            if inline_sync_on and tick_idx % 3 == 0:
-                try:
-                    raw_yr = os.getenv("INLINE_SYNC_YEAR", "").strip()
-                    sync_yr = int(raw_yr) if raw_yr.isdigit() else await resolve_active_cascade_year()
-                    await asyncio.wait_for(
-                        _sync_inline_year_step(year=sync_yr, limit=15),
-                        timeout=30.0,
-                    )
-                except Exception as sync_err:
-                    logger.warning("Inline year sync skipped: %s", sync_err)
-            res = await run_catalog_worker_tick(prefer_idx=tick_idx)
-            if is_render_catalog_enabled():
-                try:
-                    from scraper.telegram_channel_parser import (
-                        is_render_donor_auto_enabled,
-                        process_donor_channel_requests,
-                        run_donor_channels_tick,
-                    )
-                    await process_donor_channel_requests()
-                    if tick_idx % 2 == 1 and is_render_donor_auto_enabled():
-                        donor_res = await run_donor_channels_tick(limit_per_channel=2)
-                        if int(donor_res.get("forwarded") or 0) > 0:
-                            logger.info("📡 Donor channels forwarded: %s", donor_res)
-                except Exception as donor_err:
-                    logger.warning("Donor channel poll skipped: %s", donor_err)
-            tick_idx += 1
-            _WORKER_STATE["last_tick_at"] = datetime.now(timezone.utc).isoformat()
-            _WORKER_STATE["last_result"] = res
-            _WORKER_STATE["last_error"] = None
-            logger.info("Render catalog tick: %s", res)
-            if int(res.get("processed") or 0) == 1 and int(res.get("published") or 0) == 0:
-                consecutive_failures += 1
-            else:
-                consecutive_failures = 0
-            sleep_for = next_tick_sleep_seconds(
-                res,
-                interval=interval,
-                retry_delay=retry_delay,
-                consecutive_failures=consecutive_failures,
-                turbo_interval=turbo_interval,
+            sleep_for = await run_worker_cycle_step(
+                state, interval=interval, turbo_interval=turbo_interval, retry_delay=retry_delay
             )
         except Exception as exc:
             _WORKER_STATE["last_tick_at"] = datetime.now(timezone.utc).isoformat()
