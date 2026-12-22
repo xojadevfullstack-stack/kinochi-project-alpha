@@ -81,8 +81,8 @@ def test_build_digest_messages_adaptive_columns_and_chunking():
 
     assert resolve_digest_button_columns(1) == 1
     assert resolve_digest_button_columns(4) == 2
-    assert resolve_digest_button_columns(8) == 3
-    assert resolve_digest_button_columns(15) == 4
+    assert resolve_digest_button_columns(9) == 2
+    assert resolve_digest_button_columns(15) == 2
 
     items = [
         DigestItemView(
@@ -104,24 +104,25 @@ def test_build_digest_messages_adaptive_columns_and_chunking():
     ]
 
     messages = build_digest_messages(items, bot_username="@MediaPlusOfficialBot")
-    assert len(messages) >= 2
+    assert len(messages) >= 3
     all_buttons = []
     for text, markup in messages:
-        assert len(text) <= 4096
+        assert len(text) <= 1024
         rows = markup["inline_keyboard"]
         flat = [btn for row in rows for btn in row]
         assert len(flat) <= 100
-        assert all(1 <= len(row) <= 4 for row in rows)
+        assert all(1 <= len(row) <= 2 for row in rows)
         all_buttons.extend(flat)
 
     assert len(all_buttons) == 28
-    assert "3 ta manbadan" in messages[0][0]
-    assert "Jami: 28 ta" in messages[0][0]
+    assert "manbadan" not in messages[0][0]
+    assert "28 ta" in messages[0][0]
     assert "720p" in messages[0][0]
     assert "1.40 GB" in messages[0][0]
     assert all_buttons[0]["url"] == "https://t.me/MediaPlusOfficialBot?start=s_1"
     assert all_buttons[1]["url"] == "https://t.me/MediaPlusOfficialBot?start=m_5001"
-    assert "🔑 5001 · Test Film 2 (2021)" == all_buttons[1]["text"]
+    assert all_buttons[1]["text"] == "🎬 Test Film 2"
+    assert "5001" not in all_buttons[1]["text"]
 
 
 @pytest.mark.asyncio
@@ -253,6 +254,30 @@ async def test_backfill_translation_media_meta_populates_missing_size_and_qualit
             assert ep.translations[0].quality == "1080p"
     finally:
         await engine.dispose()
+
+
+def test_build_digest_banner_bytes_renders_9_poster_collage():
+    import io
+    from PIL import Image
+    from app.core.channel_digest_visuals import build_digest_banner_bytes
+
+    sample_posters: list[bytes] = []
+    for i in range(9):
+        img = Image.new("RGB", (300, 450), (30 + i * 20, 40 + i * 10, 80 + i * 12))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG")
+        sample_posters.append(buf.getvalue())
+
+    out = build_digest_banner_bytes(
+        poster_bytes_list=sample_posters,
+        total_count=9,
+        headline="Bugungi yangi kinolar",
+        subtitle="MediaPlusOfficialBot",
+    )
+    assert out is not None
+    rendered = Image.open(io.BytesIO(out))
+    assert rendered.size == (1280, 760)
+    assert rendered.format == "JPEG"
 
 
 @pytest.mark.asyncio

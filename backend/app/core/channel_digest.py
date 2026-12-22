@@ -51,6 +51,7 @@ class DigestItemView:
     file_size_bytes: Optional[int] = None
     season_number: Optional[int] = None
     episode_numbers: list[int] = field(default_factory=list)
+    poster_url: Optional[str] = None
 
 
 def extract_quality_label(quality: Optional[str], language: Optional[str]) -> Optional[str]:
@@ -80,11 +81,7 @@ def format_bytes_uz(size_bytes: Optional[int]) -> Optional[str]:
 
 
 def resolve_digest_button_columns(count: int) -> int:
-    if count <= 1:
-        return 1
-    if count <= 4:
-        return 2
-    return 3 if count <= 12 else 4
+    return 1 if count <= 1 else 2
 
 
 def should_flush_digest(
@@ -240,8 +237,8 @@ def _format_item_line(idx: int, item: DigestItemView) -> str:
     ep_txt = ""
     if item.media_type == "series" and item.episode_numbers:
         s_pref = f"S{item.season_number}:" if item.season_number else ""
-        ep_txt = f" [{s_pref} {format_episode_ranges(item.episode_numbers)}]".replace("[ ", "[")
-    meta = [f"🔑 <code>{html.escape(item.code)}</code>"]
+        ep_txt = f" [{s_pref}{format_episode_ranges(item.episode_numbers)}]"
+    meta = [f"<code>{html.escape(item.code)}</code>"]
     if item.quality:
         meta.append(html.escape(item.quality))
     if item.duration_min and item.duration_min > 0:
@@ -249,59 +246,98 @@ def _format_item_line(idx: int, item: DigestItemView) -> str:
     sz = format_bytes_uz(item.file_size_bytes)
     if sz:
         meta.append(sz)
-    return f"{idx}. {icon} <b>{html.escape(item.title)}</b>{yr}{ep_txt} — {' • '.join(meta)}"
+    return f"<b>{idx}.</b> {icon} <b>{html.escape(item.title)}</b>{yr}{ep_txt}\n   └ {' · '.join(meta)}"
 
 
 def _build_button_text(item: DigestItemView) -> str:
-    yr = f" ({item.release_year})" if item.release_year else ""
-    raw = f"🔑 {item.code} · {item.title}{yr}"
-    return raw if len(raw) <= 44 else raw[:41].rstrip() + "…"
+    icon = _KIND_ICON.get(item.content_kind, "🎬")
+    raw = f"{icon} {item.title.strip()}"
+    return raw if len(raw) <= 34 else raw[:31].rstrip() + "…"
 
 
-def build_digest_messages(items: list[DigestItemView], *, bot_username: str, max_items_per_msg: int = 24, max_chars: int = 3800) -> list[tuple[str, dict[str, Any]]]:
+def build_digest_batches(
+    items: list[DigestItemView],
+    *,
+    bot_username: str,
+    max_items_per_msg: int = 9,
+    max_chars: int = 960,
+) -> list[tuple[str, dict[str, Any], list[DigestItemView]]]:
     if not items:
         return []
     clean_bot = (bot_username or settings.BOT_USERNAME or "MediaPlusOfficialBot").strip().lstrip("@")
-    sources = {str(it.source_type).strip().lower() for it in items if (it.source_type or "").strip()}
     counts = {k: sum(1 for it in items if it.content_kind == k) for k, _, _ in _KIND_META}
     kind_parts = [f"{icon} {lbl}: {counts[k]}" for k, icon, lbl in _KIND_META if counts[k] > 0]
-    hdr_meta = [f"📦 Jami: {len(items)} ta"] + ([f"🏷 {len(sources)} ta manbadan"] if sources else [])
-    summary_hdr = "📥 <b>Yangi yuklangan media va kodlari</b>\n" + " • ".join(hdr_meta) + (f"\n{' • '.join(kind_parts)}" if kind_parts else "")
-    footer = "\n\n👇 <i>Kerakli tugmani bosing — bot kino kartochkasini ochadi</i>"
+    summary_hdr = f"🎬 <b>Yangi premyeralar</b>  ·  <i>{len(items)} ta media</i>"
+    if len(kind_parts) > 1:
+        summary_hdr += f"\n{' • '.join(kind_parts)}"
+    footer = "\n\n👇 <i>Tomosha qilish uchun pastdan nomini tanlang</i>"
 
     chunks: list[list[tuple[int, DigestItemView]]] = []
     cur: list[tuple[int, DigestItemView]] = []
-    cur_len = len(summary_hdr) + len(footer) + 32
+    cur_len = len(summary_hdr) + len(footer) + 24
     for idx, it in enumerate(items, start=1):
-        line_len = len(_format_item_line(idx, it)) + 1
+        line_len = len(_format_item_line(idx, it)) + 2
         if cur and (len(cur) >= max_items_per_msg or cur_len + line_len > max_chars):
             chunks.append(cur)
             cur = []
-            cur_len = 96 + len(footer)
+            cur_len = 80 + len(footer)
         cur.append((idx, it))
         cur_len += line_len
     if cur:
         chunks.append(cur)
 
     total_parts = len(chunks)
-    out: list[tuple[str, dict[str, Any]]] = []
+    out: list[tuple[str, dict[str, Any], list[DigestItemView]]] = []
     for p_idx, group in enumerate(chunks, start=1):
         part_tag = f" ({p_idx}/{total_parts})" if total_parts > 1 else ""
-        head = f"{summary_hdr}{part_tag}" if p_idx == 1 else f"📥 <b>Yangi yuklanganlar davomi{part_tag}</b>"
-        body = "\n".join(_format_item_line(i, it) for i, it in group)
+        head = f"{summary_hdr}{part_tag}" if p_idx == 1 else f"🎬 <b>Yangi premyeralar davomi{part_tag}</b>"
+        body = "\n\n".join(_format_item_line(i, it) for i, it in group)
         text = f"{head}\n\n{body}{footer}"
         cols = resolve_digest_button_columns(len(group))
         btns = [{"text": _build_button_text(it), "url": f"https://t.me/{clean_bot}?start={it.start_payload}"} for _, it in group]
         keyboard = [btns[i : i + cols] for i in range(0, len(btns), cols)]
-        out.append((text, {"inline_keyboard": keyboard}))
+        out.append((text, {"inline_keyboard": keyboard}, [it for _, it in group]))
     return out
 
 
-async def _send_digest_telegram_message(*, bot_token: str, chat_id: str, text: str, reply_markup: dict[str, Any]) -> tuple[bool, Optional[int], Optional[str]]:
-    async with httpx.AsyncClient(timeout=20.0) as client:
+def build_digest_messages(items: list[DigestItemView], *, bot_username: str, max_items_per_msg: int = 9, max_chars: int = 960) -> list[tuple[str, dict[str, Any]]]:
+    return [(txt, mk) for txt, mk, _ in build_digest_batches(items, bot_username=bot_username, max_items_per_msg=max_items_per_msg, max_chars=max_chars)]
+
+
+async def _send_digest_telegram_message(
+    *,
+    bot_token: str,
+    chat_id: str,
+    text: str,
+    reply_markup: dict[str, Any],
+    photo_bytes: Optional[bytes] = None,
+    poster_url: Optional[str] = None,
+) -> tuple[bool, Optional[int], Optional[str]]:
+    markup_json = json.dumps(reply_markup)
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        if photo_bytes:
+            resp = await client.post(
+                f"https://api.telegram.org/bot{bot_token}/sendPhoto",
+                data={"chat_id": chat_id, "caption": text[:1024], "parse_mode": "HTML", "reply_markup": markup_json},
+                files={"photo": ("digest.jpg", photo_bytes, "image/jpeg")},
+            )
+            if resp.status_code == 200 and resp.json().get("ok"):
+                return True, resp.json()["result"]["message_id"], None
+            if resp.status_code == 429:
+                return False, None, f"429:{int(resp.json().get('parameters', {}).get('retry_after', 30))}"
+        elif poster_url and poster_url.strip().startswith(("http://", "https://")):
+            resp = await client.post(
+                f"https://api.telegram.org/bot{bot_token}/sendPhoto",
+                json={"chat_id": chat_id, "photo": poster_url.strip(), "caption": text[:1024], "parse_mode": "HTML", "reply_markup": markup_json},
+            )
+            if resp.status_code == 200 and resp.json().get("ok"):
+                return True, resp.json()["result"]["message_id"], None
+            if resp.status_code == 429:
+                return False, None, f"429:{int(resp.json().get('parameters', {}).get('retry_after', 30))}"
+
         resp = await client.post(
             f"https://api.telegram.org/bot{bot_token}/sendMessage",
-            json={"chat_id": chat_id, "text": text[:4096], "parse_mode": "HTML", "disable_web_page_preview": True, "reply_markup": json.dumps(reply_markup)},
+            json={"chat_id": chat_id, "text": text[:4096], "parse_mode": "HTML", "disable_web_page_preview": True, "reply_markup": markup_json},
         )
         if resp.status_code == 200 and resp.json().get("ok"):
             return True, resp.json()["result"]["message_id"], None
@@ -441,7 +477,7 @@ async def _load_digest_view(
             media_type="movie", media_id=m.id, title=m.title, release_year=m.release_year, code=code,
             start_payload=f"m_{code}", content_kind=detect_content_kind(page_ids=[p.id for p in m.pages], category_ids=[c.id for c in m.categories], genres_str=m.genres or "", is_series=False),
             source_type=m.source_type, quality=", ".join(quals) if quals else None,
-            duration_min=m.runtime, file_size_bytes=sz or None,
+            duration_min=m.runtime, file_size_bytes=sz or None, poster_url=m.poster_url,
         )
     if entry.media_type == "series":
         s = (await db.execute(select(SeriesModel).options(selectinload(SeriesModel.pages), selectinload(SeriesModel.categories), selectinload(SeriesModel.seasons).selectinload(SeasonModel.episodes).selectinload(EpisodeModel.translations)).where(SeriesModel.id == entry.media_id))).scalar_one_or_none()
@@ -464,7 +500,7 @@ async def _load_digest_view(
             start_payload=f"s_{s.id}", content_kind=detect_content_kind(page_ids=[p.id for p in s.pages], category_ids=[c.id for c in s.categories], genres_str=cats, is_series=True),
             source_type=s.source_type, quality=", ".join(quals) if quals else None,
             duration_min=round(sum(durs) / len(durs)) if durs else None, file_size_bytes=sum(sizes) if sizes else None,
-            season_number=entry.season_number, episode_numbers=sorted(ep_filter),
+            season_number=entry.season_number, episode_numbers=sorted(ep_filter), poster_url=s.poster_url,
         )
     return None
 
@@ -508,13 +544,32 @@ async def flush_due_channel_digest(
         await db.flush()
         return 0
 
+    from app.core.channel_digest_visuals import build_digest_banner_bytes, fetch_digest_poster_images
+
     sent_msg_ids: list[int] = []
     sent_entries: list[ChannelDigestEntryModel] = []
     offset = 0
     b_key = now.astimezone(TASHKENT_TZ).strftime("%Y%m%d_%H%M")
-    for text, markup in build_digest_messages(views, bot_username=b_user):
-        chunk_count = sum(len(row) for row in markup.get("inline_keyboard", []))
-        ok, msg_id, _ = await _send_digest_telegram_message(bot_token=tok, chat_id=cid, text=text, reply_markup=markup)
+    batches = build_digest_batches(views, bot_username=b_user)
+    for b_idx, (text, markup, chunk_views) in enumerate(batches, start=1):
+        chunk_count = len(chunk_views)
+        poster_urls = [v.poster_url for v in chunk_views if v.poster_url]
+        poster_imgs = await fetch_digest_poster_images(poster_urls, max_count=9)
+        part_tag = f" • {b_idx}/{len(batches)}" if len(batches) > 1 else ""
+        banner_bytes = build_digest_banner_bytes(
+            poster_bytes_list=poster_imgs,
+            total_count=chunk_count,
+            headline=f"Yangi premyeralar{part_tag}",
+            subtitle=b_user,
+        )
+        ok, msg_id, _ = await _send_digest_telegram_message(
+            bot_token=tok,
+            chat_id=cid,
+            text=text,
+            reply_markup=markup,
+            photo_bytes=banner_bytes,
+            poster_url=poster_urls[0] if poster_urls else None,
+        )
         if not ok:
             break
         if msg_id:
