@@ -18,6 +18,7 @@ def slugify(text: str) -> str:
 from app.api.deps import (
     get_db_session,
     get_current_admin,
+    get_admin_or_bot,
     resolve_publish_status,
     get_movie_service,
     get_series_service,
@@ -27,10 +28,11 @@ from app.application.movies.service import MovieService
 from app.application.series.series_service import SeriesService
 from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
 from app.infrastructure.db.repositories.series_repository import SeriesRepository
+from app.infrastructure.telegram.telegram_client import telegram_client
 from app.infrastructure.db.models.page import PageModel, page_movie_table, page_series_table
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import SeriesModel
-from app.core.cache import get_cache, set_cache, delete_cache_pattern
+from app.core.cache import get_cache, set_cache, delete_cache_pattern, invalidate_media_cache
 
 router = APIRouter(prefix="/pages", tags=["pages"])
 
@@ -172,7 +174,7 @@ async def list_pages(
     return payload
 
 
-_HOME_BUNDLE_FRESH_TTL = 180
+_HOME_BUNDLE_FRESH_TTL = 30
 _HOME_BUNDLE_STALE_TTL = 1800
 _home_bundle_locks: dict[str, asyncio.Lock] = {}
 _home_bundle_refreshing: set[str] = set()
@@ -235,7 +237,7 @@ async def _build_home_bundle_payload_parallel(
     async def _run_series(**kwargs):
         async with sem:
             async with db_session_module.async_session_factory() as s:
-                items, _ = await SeriesService(SeriesRepository(s)).get_all_series(**kwargs)
+                items, _ = await SeriesService(SeriesRepository(s), telegram_client).get_all_series(**kwargs)
                 return _serialize_items(items)
 
     async def _run_pages():
@@ -416,7 +418,7 @@ async def _refresh_home_bundle_bg(cache_key: str, publish_status: str | None, in
 
             async with async_session_factory() as bg_session:
                 movie_svc = MovieService(MovieRepositoryImpl(bg_session))
-                series_svc = SeriesService(SeriesRepository(bg_session))
+                series_svc = SeriesService(SeriesRepository(bg_session), telegram_client)
                 payload = await _build_home_bundle_payload(
                     session=bg_session,
                     movie_service=movie_svc,
@@ -491,6 +493,15 @@ async def get_home_bundle(
             _HOME_BUNDLE_STALE_TTL,
         )
         return payload
+
+
+@router.post("/internal/invalidate-cache")
+async def internal_invalidate_pages_cache(
+    actor: dict = Depends(get_admin_or_bot),
+):
+    """Clear stale home-bundle and catalog caches immediately when background workers publish."""
+    await invalidate_media_cache("all")
+    return {"success": True}
 
 
 @router.get("/{page_id_or_slug}/content")

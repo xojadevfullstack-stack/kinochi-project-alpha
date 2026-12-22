@@ -138,8 +138,7 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
 
   const defaultOptions: RequestInit = {
     headers,
-    // Adding Next.js revalidation cache control
-    next: { revalidate: 60 }, // Cache for 60 seconds
+    ...(options.next ? {} : { cache: "no-store" as RequestCache }),
     ...options,
   };
 

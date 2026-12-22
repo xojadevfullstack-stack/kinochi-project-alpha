@@ -89,8 +89,9 @@ export default function Sidebar({ isOpen = false, onClose, onOpenQuickSearch }: 
       title: "Avtomatizatsiya",
       items: [
         { name: "Parser & Grabber", href: "/scraper", icon: "smart_toy" },
+        { name: "Donor Kanallar", href: "/donor-channels", icon: "hub" },
         { name: "SMM Studio", href: "/smm", icon: "movie_edit" },
-        { name: "Doner Kanallar", href: "/channels", icon: "hub" },
+        { name: "Majburiy Obuna", href: "/channels", icon: "campaign" },
         { name: "Manbalar", href: "/sources", icon: "source" },
       ],
     },

@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const adminDir = path.join(here, "..");
+
+test("Sidebar labels /channels as Majburiy Obuna instead of Doner Kanallar and links /donor-channels", () => {
+  const sidebarSrc = fs.readFileSync(path.join(adminDir, "components", "Sidebar.tsx"), "utf8");
+  assert.doesNotMatch(sidebarSrc, /["']Doner Kanallar["']/);
+  assert.match(sidebarSrc, /name:\s*["']Majburiy Obuna["']\s*,\s*href:\s*["']\/channels["']/);
+  assert.match(sidebarSrc, /name:\s*["']Donor Kanallar["']\s*,\s*href:\s*["']\/donor-channels["']/);
+});
+
+test("Donor Kanallar admin page supports CRUD, probe, dry-run/live scan with Cinematic Red UI", () => {
+  const pageSrc = fs.readFileSync(path.join(adminDir, "app", "donor-channels", "page.tsx"), "utf8");
+  assert.match(pageSrc, /\/donor-channels/);
+  assert.match(pageSrc, /\/probe/);
+  assert.match(pageSrc, /\/scan/);
+  assert.doesNotMatch(pageSrc, /rating-gold|amber-/);
+});

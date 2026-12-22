@@ -651,6 +651,7 @@ async def autofix_item_from_tmdb(
                 background_tasks, "movie", movie.id, tmdb_id=movie.tmdb_id, poster_url=movie.poster_url
             )
         await delete_cache_pattern("cache:movies:*")
+        await delete_cache_pattern("cache:pages:*")
 
         return {
             "success": True,
@@ -739,6 +740,7 @@ async def autofix_item_from_tmdb(
                 background_tasks, "series", series.id, tmdb_id=series.tmdb_id, poster_url=series.poster_url
             )
         await delete_cache_pattern("cache:series:*")
+        await delete_cache_pattern("cache:pages:*")
 
         return {
             "success": True,
@@ -1446,6 +1448,7 @@ async def cascade_delete_item(
         await db.delete(movie)
         await db.commit()
         await delete_cache_pattern("cache:movies:*")
+        await delete_cache_pattern("cache:pages:*")
         return {
             "success": True,
             "message": "Kino va unga bog'liq barcha ma'lumotlar to'liq kaskad tarzda o'chirildi.",
@@ -1472,6 +1475,7 @@ async def cascade_delete_item(
         await db.delete(series)
         await db.commit()
         await delete_cache_pattern("cache:series:*")
+        await delete_cache_pattern("cache:pages:*")
         return {
             "success": True,
             "message": "Serial va uning barcha fasllari, qismlari kaskad tarzda o'chirildi.",

@@ -1,0 +1,386 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+
+def test_parse_channel_video_post_movies_series_and_filters():
+    from scraper.telegram_channel_parser import parse_channel_video_post
+
+    movie = parse_channel_video_post(
+        text="🎬 Nomi: Qasoskorlar: Intiho (2019)\n📼 Sifat: 1080p\n🔊 Til: O'zbek tilida\n@somechannel",
+        filename="Avengers_Endgame_1080p.mp4",
+        duration_sec=10800,
+        media_type_hint="auto",
+        min_year=2018,
+    )
+    assert movie["skip_reason"] is None
+    assert movie["media_type"] == "movie"
+    assert "Qasoskorlar" in movie["title"]
+    assert movie["year"] == 2019
+    assert movie["quality"] == "1080p"
+
+    trailer = parse_channel_video_post(
+        text="🔥 Yangi Treyler! Tez kunda 2026",
+        duration_sec=110,
+        media_type_hint="auto",
+    )
+    assert trailer["skip_reason"] == "trash_or_trailer"
+
+    short_clip = parse_channel_video_post(
+        text="Film lavhasi (2026)",
+        duration_sec=600,
+        media_type_hint="movie",
+    )
+    assert short_clip["skip_reason"] == "too_short_for_movie"
+
+    old_film = parse_channel_video_post(
+        text="Matritsa (1999)",
+        duration_sec=8100,
+        min_year=2024,
+    )
+    assert old_film["skip_reason"] == "year_below_min:1999"
+
+    ep = parse_channel_video_post(
+        text="Mentalist (2008) 2-mavsum 5-qism",
+        filename="Mentalist_S02E05_720p.mp4",
+        duration_sec=2600,
+    )
+    assert ep["skip_reason"] is None
+    assert ep["media_type"] == "series"
+    assert ep["season_number"] == 2
+    assert ep["episode_number"] == 5
+    assert ep["quality"] == "720p"
+
+
+def test_resolve_series_post_context_inherits_previous_series_title():
+    from scraper.telegram_channel_parser import parse_channel_video_post, resolve_series_post_context
+
+    p1 = parse_channel_video_post("🎬 ➺ Super Kuchlar | 🎞 ➺ 2-fasl 18-qism", duration_sec=2429)
+    p1["msg_id"] = 4617
+    assert p1["title"] == "Super Kuchlar"
+
+    p2 = parse_channel_video_post("2-fasl 19-qism", filename="2,19.mp4", duration_sec=2500)
+    p2["msg_id"] = 4618
+    assert p2["title"] == ""
+    ctx2 = resolve_series_post_context(p2, prev_series_ctx=p1)
+    assert ctx2["title"] == "Super Kuchlar"
+    assert ctx2["season_number"] == 2
+    assert ctx2["episode_number"] == 19
+
+    p_next_season = parse_channel_video_post("3-fasl 1-qism", filename="3,1.mp4", duration_sec=2500)
+    p_next_season["msg_id"] = 4622
+    ctx2["msg_id"] = 4621
+    ctx2["episode_number"] = 22
+    ctx3 = resolve_series_post_context(p_next_season, prev_series_ctx=ctx2)
+    assert ctx3["title"] == "Super Kuchlar"
+    assert ctx3["season_number"] == 3
+    assert ctx3["episode_number"] == 1
+
+    # Must NOT inherit across unrelated earlier season or large message gap (> 5)
+    p_unrelated = parse_channel_video_post("1-fasl 1-qism", filename="1,1.mp4", duration_sec=2500)
+    p_unrelated["msg_id"] = 4623
+    blocked_season = resolve_series_post_context(p_unrelated, prev_series_ctx=ctx3)
+    assert blocked_season["title"] == ""
+
+    p_far = parse_channel_video_post("3-fasl 2-qism", filename="3,2.mp4", duration_sec=2500)
+    p_far["msg_id"] = 4640
+    blocked_gap = resolve_series_post_context(p_far, prev_series_ctx=ctx3)
+    assert blocked_gap["title"] == ""
+
+
+@pytest.mark.asyncio
+async def test_scan_blocks_runtime_mismatch_and_possible_duplicate():
+    from app.infrastructure.db.models.donor_channel import DonorChannelModel
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = DonorChannelModel(id=3, channel_ref="guard_chan", media_type_hint="movie", forwards_allowed=True)
+    entity = SimpleNamespace(id=777111, title="Guard Chan", noforwards=False)
+    msg_bad_dur = SimpleNamespace(
+        id=201,
+        text="🎬 Nomi: Gladiyator 2 (2024)",
+        file=SimpleNamespace(name="gladiator2.mp4", mime_type="video/mp4", size=900_000_000, duration=5100),  # 85m vs 148m
+        media=object(),
+        video=object(),
+    )
+    msg_pos_dup = SimpleNamespace(
+        id=202,
+        text="🎬 Nomi: Duna 2 (2024)",
+        file=SimpleNamespace(name="dune2.mp4", mime_type="video/mp4", size=900_000_000, duration=9900),  # 165m
+        media=object(),
+        video=object(),
+    )
+
+    async def _fake_iter(*args, **kwargs):
+        for m in (msg_pos_dup, msg_bad_dur):
+            yield m
+
+    client = MagicMock()
+    client.get_entity = AsyncMock(return_value=entity)
+    client.iter_messages = _fake_iter
+    client.send_file = AsyncMock()
+
+    async def _fake_dup(title="", **kwargs):
+        if "Duna" in title or "Dune" in title:
+            return SimpleNamespace(is_duplicate=False, match_type="possible_duplicate", reason="O'xshash nom")
+        return SimpleNamespace(is_duplicate=False, match_type=None, reason="")
+
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(side_effect=_fake_dup)
+
+    async def _fake_enrich(title, year=None, content_type="movie"):
+        if "Duna" in title:
+            return {"tmdb_id": 693134, "title": "Dune: Part Two", "release_year": 2024, "runtime": 166}
+        return {"tmdb_id": 558449, "title": "Gladiator II", "release_year": 2024, "runtime": 148}
+
+    with patch("scraper.telegram_channel_parser.enrich_movie_smart", new=AsyncMock(side_effect=_fake_enrich)):
+        res = await scan_donor_channel_with_client(client, donor, db=None, dup_checker=fake_dup, limit=10, dry_run=False)
+
+    statuses = {it["msg_id"]: it["status"] for it in res["items"]}
+    assert statuses[201] == "runtime_mismatch"
+    assert statuses[202] == "possible_duplicate"
+    client.send_file.assert_not_awaited()
+
+
+def test_parse_russian_series_and_markdown_movie_posts():
+    from scraper.telegram_channel_parser import parse_channel_video_post
+
+    ru_ep = parse_channel_video_post(
+        text="**Гравити Фолз** (Дублированный [1080p])\n2 сезон 21 серия",
+        duration_sec=1300,
+    )
+    assert ru_ep["skip_reason"] is None
+    assert ru_ep["media_type"] == "series"
+    assert ru_ep["season_number"] == 2
+    assert ru_ep["episode_number"] == 21
+    assert "Гравити Фолз" in ru_ep["title"]
+    assert ru_ep["quality"] == "1080p"
+
+    kz_mov = parse_channel_video_post(
+        text="**Porlash / Shu'la (1980)**\n**Video:** 1080p | Blu-Ray",
+        duration_sec=8628,
+    )
+    assert kz_mov["skip_reason"] is None
+    assert kz_mov["media_type"] == "movie"
+    assert kz_mov["year"] == 1980
+    assert kz_mov["quality"] == "1080p"
+
+    sensiz = parse_channel_video_post(text="📹 **Sensiz 43-qism (3 Mavsum)**", duration_sec=2500)
+    assert sensiz["title"] == "Sensiz"
+    assert sensiz["season_number"] == 3
+    assert sensiz["episode_number"] == 43
+
+    assasin = parse_channel_video_post(text="🎥 ASSASINLAR IBTIDO 11-QISM 2024", duration_sec=3200)
+    assert assasin["title"] == "ASSASINLAR IBTIDO"
+    assert assasin["year"] == 2024
+    assert assasin["episode_number"] == 11
+
+
+@pytest.mark.asyncio
+async def test_scan_blocks_tv_matched_to_movie_tmdb_and_caches_series_meta():
+    from app.infrastructure.db.models.donor_channel import DonorChannelModel
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = DonorChannelModel(id=4, channel_ref="series_guard", media_type_hint="auto", forwards_allowed=True)
+    entity = SimpleNamespace(id=555222, title="Series Guard", noforwards=False)
+    msg_bad_tv = SimpleNamespace(
+        id=301,
+        text="Nomi: Hukm 66 qism",
+        file=SimpleNamespace(name="hukm_66.mp4", mime_type="video/mp4", size=500_000_000, duration=8400),
+        media=object(),
+        video=object(),
+    )
+
+    async def _fake_iter(*args, **kwargs):
+        yield msg_bad_tv
+
+    client = MagicMock()
+    client.get_entity = AsyncMock(return_value=entity)
+    client.iter_messages = _fake_iter
+    client.send_file = AsyncMock()
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(return_value=SimpleNamespace(is_duplicate=False, match_type=None, reason=""))
+
+    # TMDb wrongly returned a 1986 Soviet 19-min comedy MOVIE for "Hukm"
+    with patch(
+        "scraper.telegram_channel_parser.enrich_movie_smart",
+        new=AsyncMock(
+            return_value={
+                "tmdb_id": 966606,
+                "title": "Hukm",
+                "release_year": 1986,
+                "runtime": 19,
+                "tmdb_content_type": "movie",
+            }
+        ),
+    ):
+        res = await scan_donor_channel_with_client(client, donor, db=None, dup_checker=fake_dup, limit=5, dry_run=True)
+
+    assert res["items"][0]["status"] == "tmdb_type_mismatch"
+    client.send_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_publish_forwarded_series_episode_creates_and_publishes_cleanly():
+    import app.infrastructure.db.session as db_session_mod
+    from sqlalchemy import delete
+    from app.infrastructure.db.models.series import SeriesModel
+    from scraper.telegram_channel_parser import _publish_forwarded_series_episode
+
+    client = MagicMock()
+    client.get_input_entity = AsyncMock(return_value=MagicMock())
+    client.send_file = AsyncMock(return_value=SimpleNamespace(id=99001, media=MagicMock()))
+    msg = SimpleNamespace(id=4077, media=MagicMock())
+    parsed = {
+        "title": "Ko'rkam yigitlar",
+        "year": 2016,
+        "media_type": "series",
+        "season_number": 1,
+        "episode_number": 1,
+        "quality": "720p",
+        "language": "O'zbekcha",
+        "duration_minutes": 57,
+        "duration_seconds": 3440,
+        "file_size_bytes": 400_000_000,
+    }
+    meta = {"tmdb_id": 66496, "title": "Hwarang", "release_year": 2016, "tmdb_content_type": "series"}
+
+    with (
+        patch("telethon.utils.pack_bot_file_id", return_value="BAAC_TEST_SER_1"),
+        patch("scraper.telegram_channel_parser._ensure_and_send_topic", new=AsyncMock(return_value=(None, None))),
+        patch("scraper.telegram_channel_parser._notify_backend_cache_invalidate", new=AsyncMock()),
+        patch("scraper.telegram_channel_parser._verify_vision_match", new=AsyncMock(return_value=None)),
+    ):
+        sid, created_ep = await _publish_forwarded_series_episode(client, msg, parsed, meta, "tg:kinobazabor_seriallar")
+        assert sid > 0
+        assert created_ep is True
+
+    # Vision mismatch must abort and delete uploaded storage message
+    client.send_file = AsyncMock(return_value=SimpleNamespace(id=99002, media=MagicMock()))
+    client.delete_messages = AsyncMock()
+    meta_bad = {"tmdb_id": 66497, "title": "Hwarang Bad", "release_year": 2016, "tmdb_content_type": "series"}
+    with (
+        patch("telethon.utils.pack_bot_file_id", return_value="BAAC_TEST_BAD_1"),
+        patch("scraper.telegram_channel_parser._verify_vision_match", new=AsyncMock(side_effect=ValueError("vision_mismatch:Wrong series"))),
+    ):
+        with pytest.raises(ValueError, match="vision_mismatch"):
+            await _publish_forwarded_series_episode(client, msg, parsed, meta_bad, "tg:kinobazabor_seriallar")
+    client.delete_messages.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_topic_not_created_if_db_commit_fails():
+    from scraper.telegram_channel_parser import _publish_forwarded_series_episode
+
+    client = MagicMock()
+    client.get_input_entity = AsyncMock(return_value=MagicMock())
+    client.send_file = AsyncMock(return_value=SimpleNamespace(id=99005, media=MagicMock()))
+    client.delete_messages = AsyncMock()
+    msg = SimpleNamespace(id=4090, media=MagicMock())
+    parsed = {
+        "title": "Crash Test Series",
+        "year": 2024,
+        "media_type": "series",
+        "season_number": 1,
+        "episode_number": 1,
+        "quality": "720p",
+        "language": "O'zbekcha",
+        "duration_minutes": 45,
+        "duration_seconds": 2700,
+        "file_size_bytes": 300_000_000,
+    }
+    meta = {"tmdb_id": 66499, "title": "Crash Test", "release_year": 2024, "tmdb_content_type": "series"}
+
+    with (
+        patch("telethon.utils.pack_bot_file_id", return_value="BAAC_CRASH_1"),
+        patch("scraper.telegram_channel_parser._ensure_and_send_topic", new=AsyncMock(return_value=(-1001, 555))) as mock_topic,
+        patch("scraper.telegram_channel_parser._verify_vision_match", new=AsyncMock(return_value=None)),
+        patch("app.core.admission_gate.promote_to_published", new=AsyncMock(side_effect=RuntimeError("db_boom"))),
+    ):
+        with pytest.raises(RuntimeError, match="db_boom"):
+            await _publish_forwarded_series_episode(client, msg, parsed, meta, "tg:crash_test")
+    mock_topic.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_render_safe_donor_tick_guards_flag_memory_and_daily_limit(monkeypatch):
+    from scraper.telegram_channel_parser import is_render_donor_auto_enabled, run_donor_channels_tick
+
+    monkeypatch.delenv("RENDER_DONOR_AUTO_ENABLED", raising=False)
+    assert is_render_donor_auto_enabled() is False
+    res_off = await run_donor_channels_tick()
+    assert res_off["skipped"] == "donor_auto_disabled"
+
+    monkeypatch.setenv("RENDER_DONOR_AUTO_ENABLED", "true")
+    with patch("app.core.quota_budget.ensure_render_memory_headroom", return_value=(False, 64.0)):
+        res_mem = await run_donor_channels_tick()
+    assert res_mem["skipped"] == "low_memory"
+
+    monkeypatch.setenv("RENDER_DONOR_DAILY_LIMIT", "5")
+    with (
+        patch("app.core.quota_budget.ensure_render_memory_headroom", return_value=(True, 260.0)),
+        patch("scraper.telegram_channel_parser._count_today_donor_published", new=AsyncMock(return_value=5)),
+    ):
+        res_cap = await run_donor_channels_tick()
+    assert res_cap["skipped"] == "donor_daily_limit"
+
+
+@pytest.mark.asyncio
+async def test_scan_donor_channel_respects_noforwards_and_dry_run():
+    from app.infrastructure.db.models.donor_channel import DonorChannelModel
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = DonorChannelModel(
+        id=1,
+        channel_ref="locked_chan",
+        media_type_hint="movie",
+        forwards_allowed=True,
+    )
+    entity_locked = SimpleNamespace(id=123456, title="Locked", noforwards=True)
+    client = MagicMock()
+    client.get_entity = AsyncMock(return_value=entity_locked)
+
+    res_locked = await scan_donor_channel_with_client(client, donor, db=None, limit=10, dry_run=True)
+    assert res_locked["forwards_allowed"] is False
+    assert res_locked["status"] == "noforwards"
+    assert donor.forwards_allowed is False
+    assert donor.last_status == "noforwards"
+
+    donor_ok = DonorChannelModel(
+        id=2,
+        channel_ref="open_chan",
+        media_type_hint="movie",
+        forwards_allowed=True,
+        newest_message_id=100,
+    )
+    entity_ok = SimpleNamespace(id=999888, title="Open Kino", noforwards=False)
+    msg_vid = SimpleNamespace(
+        id=105,
+        text="🎬 Nomi: Gladiyator 2 (2024)\n📼 Sifat: 1080p",
+        file=SimpleNamespace(name="gladiator_2_1080p.mp4", mime_type="video/mp4", size=900_000_000, duration=8800),
+        media=object(),
+        video=object(),
+    )
+    msg_ad = SimpleNamespace(id=104, text="Reklama!", file=None, media=None, video=None)
+
+    async def _fake_iter(*args, **kwargs):
+        for m in (msg_vid, msg_ad):
+            yield m
+
+    client.get_entity = AsyncMock(return_value=entity_ok)
+    client.iter_messages = _fake_iter
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(return_value=SimpleNamespace(is_duplicate=False, match_type=None, reason=""))
+    fake_dup.refresh_cache = AsyncMock()
+
+    with patch(
+        "scraper.telegram_channel_parser.enrich_movie_smart",
+        new=AsyncMock(return_value={"tmdb_id": 558449, "title": "Gladiator II", "release_year": 2024, "runtime": 148}),
+    ):
+        res_dry = await scan_donor_channel_with_client(
+            client, donor_ok, db=None, dup_checker=fake_dup, limit=10, dry_run=True
+        )
+    assert res_dry["scanned"] == 1
+    assert res_dry["forwarded"] == 1
+    assert res_dry["items"][0]["status"] == "dry_run_ready"
+    assert res_dry["items"][0]["tmdb_id"] == 558449

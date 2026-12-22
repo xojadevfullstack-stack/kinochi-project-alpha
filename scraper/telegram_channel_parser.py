@@ -1,0 +1,874 @@
+"""Universal Telegram Donor Channel Parser (Forward-Only, Zero-Download)."""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+from scraper.smart_enricher import enrich_movie_smart
+from scraper.title_cleaner import clean_scraped_title
+
+logger = logging.getLogger(__name__)
+
+_TRASH_RE = re.compile(
+    r"\b(?:treyler|trailer|tizer|teaser|anons|tez\s+kunda|obuna\s+bo['ʻ`]ling|reklama|camrip|hdts|telesync)\b",
+    re.IGNORECASE,
+)
+_SEASON_RE = re.compile(
+    r"(?:(\d{1,2})\s*[-_]?\s*(?:mavsum|fasl|season|сезон)|(?<![A-Za-z0-9])S(\d{1,2})(?=E\d|[^A-Za-z0-9]|$))",
+    re.IGNORECASE,
+)
+_EPISODE_RE = re.compile(
+    r"(?:(\d{1,3})\s*[-_]?\s*(?:qism|seriya|серия|қисм|кисм|ep(?:isode)?)|(?<![A-Za-z0-9])(?:S\d{1,2})?E(\d{1,3})(?![A-Za-z0-9]))",
+    re.IGNORECASE,
+)
+_QUALITY_RE = re.compile(r"(?<![A-Za-z0-9])(4K|2160p|1080p|720p|480p|360p)(?![A-Za-z0-9])", re.IGNORECASE)
+_NOMI_RE = re.compile(r"(?:🎬|🎥|🍿)?\s*(?:Nomi|Nomlanishi|Title)\s*[:\-]\s*(.+)", re.IGNORECASE)
+_YEAR_RE = re.compile(r"\b(19[5-9]\d|20[0-3]\d)\b")
+_ONLY_EP_RE = re.compile(
+    r"^\s*(?:\d+\s*[-_,.\s]*(?:fasl|mavsum|season|сезон)\s*)?(?:\d+\s*[-_,.\s]*(?:qism|seriya|серия|қисм|кисм|ep(?:isode)?)|S\d+E\d+)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_channel_noise(raw: str) -> str:
+    txt = re.sub(r"@[A-Za-z0-9_]+", " ", raw or "")
+    txt = re.sub(r"https?://\S+", " ", txt)
+    txt = re.sub(r"#\S+", " ", txt)
+    txt = re.sub(r'[\*\_\`\~\[\]\"«»„“”🎬🎥🍿📹❤️📂🎞🇺🇿🌍⚔📥🔍➺➜➤►▶]+|\'\'+', " ", txt)
+    txt = re.sub(r"\((?:дублированный|озвучка|sub|uzb|rus|eng|\d+\s*(?:mavsum|fasl|season|сезон))[^)]*\)", " ", txt, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", txt).strip().strip("'\"")
+
+
+def _detect_language(raw: str) -> str:
+    low = (raw or "").lower()
+    if "rus" in low or "рус" in low:
+        return "Ruscha"
+    if "eng" in low or "ingliz" in low:
+        return "Inglizcha"
+    if "sub" in low or "титр" in low:
+        return "Subtitr"
+    return "O'zbekcha"
+
+
+def parse_channel_video_post(
+    text: str = "",
+    filename: str = "",
+    duration_sec: int = 0,
+    *,
+    media_type_hint: str = "auto",
+    min_year: int | None = None,
+    file_size_bytes: int = 0,
+) -> dict[str, Any]:
+    """Parse caption + filename metadata from a Telegram channel video post."""
+    raw_text = (text or "").strip()
+    raw_file = (filename or "").strip()
+    combined = f"{raw_text}\n{raw_file}".strip()
+
+    if (duration_sec and duration_sec < 120) or (_TRASH_RE.search(combined) and (not duration_sec or duration_sec < 2400)):
+        return {"skip_reason": "trash_or_trailer"}
+
+    season_m = _SEASON_RE.search(combined)
+    ep_m = _EPISODE_RE.search(combined)
+    season_num = int(season_m.group(1) or season_m.group(2)) if season_m else None
+    ep_num = int(ep_m.group(1) or ep_m.group(2)) if ep_m else None
+
+    if media_type_hint != "auto":
+        mtype = media_type_hint
+    elif season_num is not None or ep_num is not None:
+        mtype = "series"
+    else:
+        mtype = "movie"
+
+    if mtype == "movie" and duration_sec and duration_sec < 2400:
+        return {"skip_reason": "too_short_for_movie"}
+
+    nomi_m = _NOMI_RE.search(raw_text)
+    if nomi_m:
+        title_line = nomi_m.group(1).split("\n")[0].strip()
+    else:
+        lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip() and not re.match(r"^(?:@|#|http|davlat|sifat|til|janr|yil|hajm)", ln.strip(), re.I)]
+        title_line = lines[0] if lines else raw_file.rsplit(".", 1)[0].replace("_", " ")
+
+    stripped_line = _strip_channel_noise(title_line)
+    if mtype != "movie":
+        stripped_line = _SEASON_RE.sub(" ", stripped_line)
+        stripped_line = _EPISODE_RE.sub(" ", stripped_line)
+        stripped_line = re.sub(r"\s+", " ", stripped_line).strip()
+    if _ONLY_EP_RE.match(_strip_channel_noise(title_line)) or not stripped_line:
+        final_title = ""
+        clean_res = {"title": "", "year": None}
+    else:
+        clean_res = clean_scraped_title(stripped_line, raw_file)
+        cand = (clean_res.get("title") or stripped_line).strip()
+        final_title = "" if (not cand or (ep_num is not None and cand.isdigit())) else cand
+    year = clean_res.get("year")
+    if year is None:
+        ym = _YEAR_RE.search(combined)
+        if ym:
+            year = int(ym.group(1))
+
+    max_yr = datetime.now(timezone.utc).year + 1
+    if year and (year < 1950 or year > max_yr):
+        year = None
+    if min_year and year and year < int(min_year):
+        return {"skip_reason": f"year_below_min:{year}"}
+
+    qual_m = _QUALITY_RE.search(combined)
+    quality = qual_m.group(1).upper() if qual_m else None
+    if quality == "4K":
+        quality = "4K"
+    elif quality:
+        quality = quality.lower()
+
+    return {
+        "title": final_title,
+        "year": year,
+        "media_type": mtype,
+        "season_number": season_num or (1 if ep_num is not None else None),
+        "episode_number": ep_num,
+        "quality": quality,
+        "language": _detect_language(combined),
+        "duration_minutes": max(1, round(duration_sec / 60)) if duration_sec else None,
+        "duration_seconds": int(duration_sec or 0) or None,
+        "file_size_bytes": int(file_size_bytes or 0) or None,
+        "skip_reason": None,
+    }
+
+
+def _is_movie_runtime_compatible(duration_min: int | None, tmdb_runtime_min: int | None) -> bool:
+    if not duration_min or not tmdb_runtime_min or duration_min <= 0 or tmdb_runtime_min <= 0:
+        return True
+    tol = max(12, round(float(tmdb_runtime_min) * 0.15))
+    return abs(int(duration_min) - int(tmdb_runtime_min)) <= tol
+
+
+def resolve_series_post_context(parsed: dict[str, Any], prev_series_ctx: dict[str, Any] | None) -> dict[str, Any]:
+    """Carry title/year/season across sequential adjacent episode posts with strict progression checks."""
+    if not prev_series_ctx or parsed.get("skip_reason"):
+        return parsed
+    title = (parsed.get("title") or "").strip()
+    if title or parsed.get("episode_number") is None:
+        return parsed
+
+    cur_mid = parsed.get("msg_id")
+    prev_mid = prev_series_ctx.get("msg_id")
+    if cur_mid is not None and prev_mid is not None and abs(int(cur_mid) - int(prev_mid)) > 5:
+        return parsed
+
+    cur_s = int(parsed.get("season_number") or prev_series_ctx.get("season_number") or 1)
+    prev_s = int(prev_series_ctx.get("season_number") or 1)
+    cur_ep = int(parsed["episode_number"])
+    prev_ep = prev_series_ctx.get("episode_number")
+    if prev_ep is not None:
+        prev_ep_int = int(prev_ep)
+        same_season_next = cur_s == prev_s and prev_ep_int <= cur_ep <= prev_ep_int + 2
+        next_season_ep1 = cur_s == prev_s + 1 and cur_ep == 1
+        if not (same_season_next or next_season_ep1):
+            return parsed
+
+    merged = dict(parsed)
+    merged["title"] = prev_series_ctx.get("title") or title
+    merged["year"] = merged.get("year") or prev_series_ctx.get("year")
+    merged["season_number"] = cur_s
+    merged["media_type"] = "series"
+    return merged
+
+
+async def _resolve_telethon_entity(client: Any, channel_ref: str) -> Any:
+    invite_m = re.search(r"(?:\+|joinchat/)([A-Za-z0-9_-]+)$", str(channel_ref or "").strip(), re.I)
+    if invite_m:
+        from telethon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
+        from telethon.tl.types import ChatInviteAlready
+
+        inv_hash = invite_m.group(1)
+        checked = await client(CheckChatInviteRequest(inv_hash))
+        if isinstance(checked, ChatInviteAlready):
+            return checked.chat
+        res = await client(ImportChatInviteRequest(inv_hash))
+        return res.chats[0]
+    target = int(channel_ref) if re.match(r"^-?\d+$", str(channel_ref).strip()) else str(channel_ref).strip().lstrip("@")
+    return await client.get_entity(target)
+
+
+def _is_video_msg(msg: Any) -> bool:
+    if getattr(msg, "video", None):
+        return True
+    f = getattr(msg, "file", None)
+    if not f:
+        return False
+    mime = (getattr(f, "mime_type", None) or "").lower()
+    name = (getattr(f, "name", None) or "").lower()
+    return mime.startswith("video/") or name.endswith((".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"))
+
+
+async def probe_donor_channel(channel_ref: str) -> dict[str, Any]:
+    """Connect via catalog Telethon session, inspect noforwards policy and recent video count."""
+    from scraper.catalog_worker import _build_telethon_client
+
+    client = _build_telethon_client()
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            raise RuntimeError("Catalog Telethon session avtorizatsiyadan o'tmagan")
+        entity = await _resolve_telethon_entity(client, channel_ref)
+        forwards_allowed = not bool(getattr(entity, "noforwards", False))
+        raw_id = int(getattr(entity, "id", 0) or 0)
+        chat_id = raw_id if raw_id < 0 else (int(f"-100{raw_id}") if raw_id else None)
+        sample_videos = 0
+        async for msg in client.iter_messages(entity, limit=25):
+            if _is_video_msg(msg):
+                sample_videos += 1
+        return {
+            "telegram_chat_id": chat_id,
+            "title": getattr(entity, "title", None) or str(channel_ref),
+            "forwards_allowed": forwards_allowed,
+            "sample_videos": sample_videos,
+            "last_status": "ready" if forwards_allowed else "noforwards",
+        }
+    finally:
+        await client.disconnect()
+
+
+async def _safe_delete_storage(client: Any, storage_id: int, msg_id: int | None) -> None:
+    if not msg_id:
+        return
+    try:
+        await client.delete_messages(storage_id, [int(msg_id)])
+    except Exception:
+        pass
+
+
+async def _verify_vision_match(
+    client: Any,
+    storage_msg: Any,
+    title: str,
+    *,
+    kind: str,
+    season_number: int | None = None,
+    episode_number: int | None = None,
+) -> None:
+    if os.getenv("APP_ENV") == "testing" or not os.getenv("GEMINI_API_KEY", "").strip():
+        return
+    from scraper.autopilot_vision_gate import verify_autopilot_media_vision
+    from scraper.video_verifier import VideoVerifier
+
+    v_kind = "series" if kind == "episode" else "movie"
+    v_ok, v_err = await verify_autopilot_media_vision(
+        client=client,
+        verifier=VideoVerifier(),
+        storage_msg=storage_msg,
+        title=title,
+        kind=v_kind,
+        season_number=season_number,
+        episode_number=episode_number,
+        num_frames=3,
+        chunk_size_mb=12,
+    )
+    if not v_ok and not str(v_err or "").startswith("vision_unavailable:"):
+        raise ValueError(f"vision_mismatch:{v_err}")
+
+
+async def _run_post_upload_gates(
+    db: Any,
+    *,
+    kind: str,
+    bot_file_id: str,
+    storage_msg_id: int,
+    parsed: dict[str, Any],
+    meta: dict[str, Any],
+) -> None:
+    from app.core.admission_gate import check_file_belongs_to_multiple_titles, final_check
+
+    multi_defect = await check_file_belongs_to_multiple_titles(
+        session=db, telegram_file_id=bot_file_id, storage_channel_message_id=storage_msg_id
+    )
+    if multi_defect:
+        raise ValueError(multi_defect.get("message") or "duplicate_storage_file")
+
+    dur_val = parsed.get("duration_seconds") or ((parsed.get("duration_minutes") or 0) * 60) or None
+    payload = {
+        "telegram_file_id": bot_file_id,
+        "storage_channel_message_id": storage_msg_id,
+        "language": parsed["language"],
+        "duration": dur_val,
+        "file_size": parsed.get("file_size_bytes"),
+        "season_number": parsed.get("season_number"),
+        "episode_number": parsed.get("episode_number"),
+    }
+    ok, defects = final_check(kind, payload, {"runtime": meta.get("runtime"), "duration": dur_val})
+    if not ok:
+        raise ValueError("; ".join(d.get("code", "invalid") for d in defects))
+
+
+async def _ensure_and_send_topic(
+    client: Any,
+    title: str,
+    year: int | None,
+    media_to_send: Any,
+    caption: str,
+    *,
+    existing_chat_id: int | None = None,
+    existing_topic_id: int | None = None,
+    is_series: bool = False,
+) -> tuple[int | None, int | None]:
+    from scraper.config import AUTO_TOPIC_CHAT_ID
+
+    topic_chat = int(existing_chat_id or os.getenv("AUTO_TOPIC_CHAT_ID") or AUTO_TOPIC_CHAT_ID or "0")
+    if not topic_chat:
+        return None, None
+    try:
+        topic_id = existing_topic_id
+        if not topic_id:
+            from telethon.tl.functions.messages import CreateForumTopicRequest
+
+            icon_prefix = "📺" if is_series else "🎬"
+            t_name = f"{icon_prefix} {title}" + (f" ({year})" if year else "")
+            res = await client(CreateForumTopicRequest(peer=topic_chat, title=t_name[:120]))
+            topic_id = getattr(getattr(res, "updates", [None])[0], "id", None)
+            for upd in getattr(res, "updates", []) or []:
+                if hasattr(upd, "id") and upd.__class__.__name__.startswith("UpdateMessageID"):
+                    topic_id = upd.id
+                    break
+        if topic_id:
+            peer = await client.get_input_entity(topic_chat)
+            await client.send_file(peer, file=media_to_send, caption=caption, reply_to=topic_id, supports_streaming=True, parse_mode="html")
+            return topic_chat, int(topic_id)
+    except Exception as exc:
+        logger.debug("Donor topic forward skipped: %s", exc)
+    return None, None
+
+
+async def _publish_forwarded_movie(client: Any, msg: Any, parsed: dict[str, Any], meta: dict[str, Any], source_name: str) -> int:
+    from telethon.utils import pack_bot_file_id
+    from app.application.movies.service import MovieService
+    from app.core.admission_gate import promote_to_published
+    from app.core.cache import invalidate_media_cache
+    from app.core.channel_digest import maybe_enqueue_channel_digest
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
+    from app.infrastructure.db.session import async_session_factory
+    from scraper.config import STORAGE_CHANNEL_ID
+
+    storage_id = int(os.getenv("STORAGE_CHANNEL_ID") or STORAGE_CHANNEL_ID or "0")
+    if not storage_id:
+        raise RuntimeError("STORAGE_CHANNEL_ID sozlanmagan")
+
+    media_to_send = getattr(msg.media, "document", msg.media) if hasattr(msg, "media") and msg.media else msg
+    title = meta.get("title") or parsed["title"]
+    year = meta.get("release_year") or parsed.get("year")
+    caption = f"🎬 <b>{title}</b>" + (f" ({year})" if year else "")
+    peer = await client.get_input_entity(storage_id)
+    sent = await client.send_file(peer, file=media_to_send, caption=caption, supports_streaming=True, parse_mode="html")
+    bot_file_id = pack_bot_file_id(sent.media)
+
+    async with async_session_factory() as db:
+        try:
+            await _run_post_upload_gates(db, kind="movie", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta)
+            await _verify_vision_match(client, sent, title, kind="movie")
+        except Exception:
+            await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
+            raise
+        repo = MovieRepositoryImpl(db)
+        svc = MovieService(repo)
+        movie = await svc.create_movie(
+            title=title,
+            original_title=meta.get("original_title"),
+            title_ru=meta.get("title_ru"),
+            title_en=meta.get("title_en"),
+            description=meta.get("description"),
+            imdb_rating=meta.get("imdb_rating"),
+            tmdb_rating=meta.get("tmdb_rating"),
+            tmdb_id=meta.get("tmdb_id"),
+            genres=meta.get("genres"),
+            cast=meta.get("cast"),
+            director=meta.get("director"),
+            release_year=year,
+            runtime=meta.get("runtime") or parsed.get("duration_minutes"),
+            poster_url=meta.get("poster_url"),
+            trailer_url=meta.get("trailer_url"),
+            category_ids=meta.get("category_ids"),
+            source_type=source_name,
+            publish_status="pending",
+        )
+        await repo.add_translation(
+            movie_id=movie.id,
+            language=parsed["language"],
+            telegram_file_id=bot_file_id,
+            storage_channel_message_id=sent.id,
+            file_size_bytes=parsed.get("file_size_bytes"),
+            quality=parsed.get("quality"),
+        )
+        m_obj = await db.get(MovieModel, movie.id)
+        if m_obj:
+            await promote_to_published(db, m_obj, source="donor_channel", source_key=f"{source_name}:{msg.id}")
+        await maybe_enqueue_channel_digest(db, media_type="movie", media_id=movie.id)
+        await db.commit()
+
+        t_chat_id, t_topic_id = await _ensure_and_send_topic(client, title, year, media_to_send, caption)
+        if t_chat_id and t_topic_id:
+            m_upd = await db.get(MovieModel, movie.id)
+            if m_upd:
+                m_upd.source_chat_id = t_chat_id
+                m_upd.source_topic_id = t_topic_id
+                await db.commit()
+    await invalidate_media_cache("movie")
+    await _notify_backend_cache_invalidate()
+    return int(movie.id)
+
+
+async def _notify_backend_cache_invalidate() -> None:
+    backend_url = (os.getenv("BACKEND_URL") or os.getenv("NEXT_PUBLIC_API_URL") or "").strip().rstrip("/")
+    bot_secret = (os.getenv("BOT_API_SECRET") or "").strip()
+    if not backend_url or not bot_secret:
+        return
+    base = backend_url[:-7] if backend_url.endswith("/api/v1") else backend_url
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=4.0) as http:
+            await http.post(
+                f"{base}/api/v1/pages/internal/invalidate-cache",
+                headers={"X-Bot-Secret": bot_secret},
+            )
+    except Exception:
+        pass
+
+
+async def _publish_forwarded_series_episode(
+    client: Any,
+    msg: Any,
+    parsed: dict[str, Any],
+    meta: dict[str, Any],
+    source_name: str,
+) -> tuple[int, bool]:
+    """Publish a forwarded episode into existing or newly created Series + Season; returns (series_id, created_ep)."""
+    from sqlalchemy import select as sa_select
+    from telethon.utils import pack_bot_file_id
+    from app.application.series.series_service import SeriesService
+    from app.core.admission_gate import promote_to_published
+    from app.core.cache import invalidate_media_cache
+    from app.core.channel_digest import maybe_enqueue_channel_digest
+    from app.domain.series.entities import EpisodeCreate, SeasonCreate, SeriesCreate
+    from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
+    from app.infrastructure.db.models.translation import EpisodeTranslationModel
+    from app.infrastructure.db.repositories.series_repository import SeriesRepository
+    from app.infrastructure.db.session import async_session_factory
+    from app.infrastructure.telegram.telegram_client import telegram_client
+    from scraper.config import STORAGE_CHANNEL_ID
+
+    storage_id = int(os.getenv("STORAGE_CHANNEL_ID") or STORAGE_CHANNEL_ID or "0")
+    if not storage_id:
+        raise RuntimeError("STORAGE_CHANNEL_ID sozlanmagan")
+
+    s_num = int(parsed.get("season_number") or 1)
+    ep_num = int(parsed.get("episode_number") or 1)
+    tmdb_id = meta.get("tmdb_id")
+    title = meta.get("title") or parsed["title"]
+    year = meta.get("release_year") or parsed.get("year")
+
+    async with async_session_factory() as db:
+        repo = SeriesRepository(db)
+        svc = SeriesService(repo, telegram_client)
+        series_row = None
+        if tmdb_id:
+            series_row = (await db.execute(sa_select(SeriesModel).where(SeriesModel.tmdb_id == tmdb_id).limit(1))).scalar_one_or_none()
+        if series_row is None:
+            created = await svc.create_series(
+                SeriesCreate(
+                    title=title,
+                    original_title=meta.get("original_title"),
+                    description=meta.get("description"),
+                    poster_url=meta.get("poster_url"),
+                    release_year=year,
+                    imdb_rating=meta.get("imdb_rating"),
+                    genres=meta.get("genres"),
+                    tmdb_id=tmdb_id,
+                    publish_status="pending",
+                    source_type=source_name,
+                    category_ids=meta.get("category_ids"),
+                )
+            )
+            series_id = int(created.id)
+        else:
+            series_id = int(series_row.id)
+
+        season = (
+            await db.execute(
+                sa_select(SeasonModel).where(SeasonModel.series_id == series_id, SeasonModel.season_number == s_num).limit(1)
+            )
+        ).scalar_one_or_none()
+        if season is None:
+            s_ent = await svc.create_season(SeasonCreate(series_id=series_id, season_number=s_num, title=f"{s_num}-mavsum"))
+            season_id = int(s_ent.id)
+        else:
+            season_id = int(season.id)
+
+        ep = (
+            await db.execute(
+                sa_select(EpisodeModel).where(EpisodeModel.season_id == season_id, EpisodeModel.episode_number == ep_num).limit(1)
+            )
+        ).scalar_one_or_none()
+        ep_id = int(ep.id) if ep is not None else None
+        if ep_id is not None:
+            has_tr = (
+                await db.execute(sa_select(EpisodeTranslationModel.id).where(EpisodeTranslationModel.episode_id == ep_id).limit(1))
+            ).scalar_one_or_none()
+            if has_tr:
+                return series_id, False
+
+        media_to_send = getattr(msg.media, "document", msg.media) if hasattr(msg, "media") and msg.media else msg
+        caption = f"📺 <b>{title}</b> ({s_num}-mavsum, {ep_num}-qism)"
+        peer = await client.get_input_entity(storage_id)
+        sent = await client.send_file(peer, file=media_to_send, caption=caption, supports_streaming=True, parse_mode="html")
+        bot_file_id = pack_bot_file_id(sent.media)
+
+        try:
+            await _run_post_upload_gates(db, kind="episode", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta)
+            await _verify_vision_match(client, sent, title, kind="episode", season_number=s_num, episode_number=ep_num)
+        except Exception:
+            await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
+            raise
+        if ep_id is None:
+            ep_ent = await svc.create_episode(EpisodeCreate(season_id=season_id, episode_number=ep_num, title=f"{ep_num}-qism"))
+            ep_id = int(ep_ent.id)
+
+        await repo.add_episode_translation(
+            episode_id=ep_id,
+            language=parsed["language"],
+            telegram_file_id=bot_file_id,
+            storage_channel_message_id=sent.id,
+            file_size_bytes=parsed.get("file_size_bytes"),
+            quality=parsed.get("quality"),
+        )
+        series_obj = await db.get(SeriesModel, series_id)
+        if series_obj is not None:
+            await promote_to_published(db, series_obj, source="donor_channel", source_key=f"{source_name}:{msg.id}")
+        await maybe_enqueue_channel_digest(
+            db, media_type="series", media_id=series_id, season_number=s_num, episode_number=ep_num
+        )
+        await db.commit()
+
+        from app.infrastructure.db.models.source import SourceModel
+
+        series_obj = await db.get(SeriesModel, series_id)
+        src_id = getattr(series_obj, "source_id", None)
+        src_obj = await db.get(SourceModel, src_id) if src_id else None
+        t_chat, t_tid = await _ensure_and_send_topic(
+            client,
+            title,
+            year,
+            media_to_send,
+            caption,
+            existing_chat_id=getattr(src_obj, "chat_id", None),
+            existing_topic_id=getattr(src_obj, "topic_id", None),
+            is_series=True,
+        )
+        if t_chat and t_tid and src_obj is None and series_obj is not None:
+            src_obj = SourceModel(name=title, type="superguruh", chat_id=t_chat, topic_id=t_tid)
+            db.add(src_obj)
+            await db.flush()
+            series_obj.source_id = src_obj.id
+            await db.commit()
+    await invalidate_media_cache("series")
+    await _notify_backend_cache_invalidate()
+    return series_id, True
+
+
+async def scan_donor_channel_with_client(
+    client: Any,
+    donor: Any,
+    *,
+    db: Any = None,
+    dup_checker: Any = None,
+    limit: int = 15,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Scan one donor channel via Telethon client and forward-ingest new valid media."""
+    entity = await _resolve_telethon_entity(client, donor.channel_ref)
+    if bool(getattr(entity, "noforwards", False)):
+        donor.forwards_allowed = False
+        donor.last_status = "noforwards"
+        donor.last_error = "Kanalda forward/saqlash taqiqlangan (noforwards=True)"
+        if db is not None:
+            await db.commit()
+        return {"forwards_allowed": False, "status": "noforwards", "scanned": 0, "forwarded": 0, "skipped": 0, "errors": 0, "items": []}
+
+    donor.forwards_allowed = True
+    raw_id = int(getattr(entity, "id", 0) or 0)
+    if raw_id:
+        donor.telegram_chat_id = raw_id if raw_id < 0 else int(f"-100{raw_id}")
+    if getattr(entity, "title", None):
+        donor.title = entity.title
+
+    if dup_checker is None:
+        from scraper.duplicate_checker import DuplicateChecker
+        dup_checker = DuplicateChecker()
+        await dup_checker.refresh_cache()
+
+    iter_kwargs: dict[str, Any] = {"limit": max(1, min(50, limit))}
+    if (donor.newest_message_id or 0) > 0:
+        iter_kwargs["min_id"] = int(donor.newest_message_id)
+        iter_kwargs["reverse"] = True
+
+    msgs: list[Any] = []
+    async for m in client.iter_messages(entity, **iter_kwargs):
+        msgs.append(m)
+    if not msgs and (donor.oldest_message_id or 0) > 1:
+        async for m in client.iter_messages(entity, limit=max(1, min(50, limit)), max_id=int(donor.oldest_message_id)):
+            msgs.append(m)
+    msgs.sort(key=lambda m: int(getattr(m, "id", 0)))
+
+    scanned = forwarded = skipped = errors = 0
+    items_out: list[dict[str, Any]] = []
+    prev_series: dict[str, Any] | None = None
+    meta_cache: dict[tuple[str, int | None, str], dict[str, Any]] = {}
+    seen_movie_tmdb_ids: set[int] = set()
+    max_msg_id = int(donor.newest_message_id or 0)
+    min_msg_id = int(donor.oldest_message_id or 0)
+
+    for m in msgs:
+        mid = int(getattr(m, "id", 0) or 0)
+        if mid > max_msg_id:
+            max_msg_id = mid
+        if mid > 0 and (min_msg_id == 0 or mid < min_msg_id):
+            min_msg_id = mid
+        if not _is_video_msg(m):
+            continue
+        scanned += 1
+        f = getattr(m, "file", None)
+        fsize = int(getattr(f, "size", 0) or 0)
+        if fsize > 1990 * 1024 * 1024:
+            skipped += 1
+            items_out.append({"msg_id": mid, "status": "skipped_over_2gb"})
+            continue
+
+        parsed = parse_channel_video_post(
+            text=getattr(m, "text", None) or getattr(m, "message", None) or "",
+            filename=getattr(f, "name", "") or "",
+            duration_sec=int(getattr(f, "duration", 0) or 0),
+            media_type_hint=donor.media_type_hint or "auto",
+            min_year=donor.min_year,
+            file_size_bytes=fsize,
+        )
+        parsed["msg_id"] = mid
+        parsed = resolve_series_post_context(parsed, prev_series)
+        if parsed.get("media_type") == "series" and parsed.get("title") and not parsed.get("skip_reason"):
+            prev_series = parsed
+
+        if parsed.get("skip_reason") or not parsed.get("title"):
+            skipped += 1
+            items_out.append({"msg_id": mid, "status": parsed.get("skip_reason") or "no_title"})
+            continue
+
+        tmdb_kind = "tv" if parsed["media_type"] in ("series", "dorama", "anime") else "movie"
+        cache_key = (parsed["title"].strip().lower(), parsed.get("year"), tmdb_kind)
+        if cache_key in meta_cache:
+            meta = meta_cache[cache_key]
+        else:
+            meta = await enrich_movie_smart(parsed["title"], parsed.get("year"), content_type=tmdb_kind)
+            if meta:
+                meta_cache[cache_key] = meta
+        tmdb_id = (meta or {}).get("tmdb_id")
+        if not tmdb_id:
+            skipped += 1
+            items_out.append({"msg_id": mid, "title": parsed["title"], "status": "missing_tmdb"})
+            continue
+
+        if tmdb_kind == "tv" and meta.get("tmdb_content_type") == "movie":
+            skipped += 1
+            items_out.append({"msg_id": mid, "title": parsed["title"], "tmdb_id": tmdb_id, "status": "tmdb_type_mismatch"})
+            continue
+
+        if tmdb_kind == "movie" and int(tmdb_id) in seen_movie_tmdb_ids:
+            skipped += 1
+            items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "already_exists_in_batch"})
+            continue
+
+        if tmdb_kind == "movie" and not _is_movie_runtime_compatible(parsed.get("duration_minutes"), meta.get("runtime")):
+            skipped += 1
+            items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "runtime_mismatch"})
+            continue
+
+        dup = await dup_checker.check(
+            title=meta.get("title") or parsed["title"],
+            year=meta.get("release_year") or parsed.get("year"),
+            original_title=meta.get("original_title"),
+            media_type=tmdb_kind,
+            tmdb_id=tmdb_id,
+        )
+        if getattr(dup, "match_type", None) == "possible_duplicate":
+            skipped += 1
+            items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "possible_duplicate"})
+            continue
+        if getattr(dup, "is_duplicate", False) and tmdb_kind == "movie":
+            seen_movie_tmdb_ids.add(int(tmdb_id))
+            skipped += 1
+            items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "already_exists"})
+            continue
+
+        if tmdb_kind == "tv":
+            if parsed.get("episode_number") is None:
+                skipped += 1
+                items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "status": "series_no_episode_number"})
+                continue
+            if dry_run:
+                forwarded += 1
+                items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "episode": parsed["episode_number"], "status": "dry_run_ready"})
+                continue
+            try:
+                series_id, created_ep = await _publish_forwarded_series_episode(client, m, parsed, meta, f"tg:{donor.channel_ref}")
+                if created_ep:
+                    forwarded += 1
+                    donor.total_forwarded = int(donor.total_forwarded or 0) + 1
+                    items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "series_id": series_id, "status": "forwarded"})
+                else:
+                    skipped += 1
+                    items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "series_id": series_id, "status": "already_exists"})
+            except Exception as exc:
+                errors += 1
+                items_out.append({"msg_id": mid, "title": parsed["title"], "status": f"error:{str(exc)[:120]}"})
+            continue
+
+        if dry_run:
+            forwarded += 1
+            items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "status": "dry_run_ready"})
+            continue
+
+        try:
+            movie_id = await _publish_forwarded_movie(client, m, parsed, meta, f"tg:{donor.channel_ref}")
+            seen_movie_tmdb_ids.add(int(tmdb_id))
+            forwarded += 1
+            donor.total_forwarded = int(donor.total_forwarded or 0) + 1
+            items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "movie_id": movie_id, "status": "forwarded"})
+        except Exception as exc:
+            errors += 1
+            items_out.append({"msg_id": mid, "title": parsed["title"], "status": f"error:{str(exc)[:120]}"})
+
+    if not dry_run:
+        if max_msg_id > int(donor.newest_message_id or 0):
+            donor.newest_message_id = max_msg_id
+        if min_msg_id > 0 and (int(donor.oldest_message_id or 0) == 0 or min_msg_id < int(donor.oldest_message_id or 0)):
+            donor.oldest_message_id = min_msg_id
+    donor.last_status = "ready"
+    donor.last_scanned_at = datetime.now(timezone.utc)
+    if db is not None:
+        await db.commit()
+
+    return {"forwards_allowed": True, "status": "ready", "scanned": scanned, "forwarded": forwarded, "skipped": skipped, "errors": errors, "items": items_out}
+
+
+async def scan_donor_channel_by_id(donor_id: int, *, limit: int = 15, dry_run: bool = False) -> dict[str, Any]:
+    """Load DonorChannelModel by ID, connect Telethon session, and execute forward-only scan."""
+    from app.infrastructure.db.models.donor_channel import DonorChannelModel
+    from app.infrastructure.db.session import async_session_factory
+    from scraper.catalog_worker import _build_telethon_client
+
+    async with async_session_factory() as db:
+        donor = await db.get(DonorChannelModel, donor_id)
+        if not donor:
+            raise ValueError(f"Donor channel #{donor_id} topilmadi")
+        client = _build_telethon_client()
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                raise RuntimeError("Catalog Telethon session avtorizatsiyadan o'tmagan")
+            return await scan_donor_channel_with_client(client, donor, db=db, limit=limit, dry_run=dry_run)
+        finally:
+            await client.disconnect()
+
+
+_DONOR_COOLDOWN_UNTIL: dict[int, float] = {}
+_TASHKENT_TZ = timezone(timedelta(hours=5))
+
+
+def is_render_donor_auto_enabled() -> bool:
+    """Return True only when Render background auto-polling of donor channels is explicitly enabled."""
+    raw = os.getenv("RENDER_DONOR_AUTO_ENABLED", "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+async def _count_today_donor_published(db: Any) -> int:
+    from sqlalchemy import func as sa_func, select as sa_select
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
+
+    now_uz = datetime.now(_TASHKENT_TZ)
+    day_start_naive = now_uz.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
+    m_cnt = (
+        await db.scalar(
+            sa_select(sa_func.count(MovieModel.id)).where(
+                MovieModel.source_type.like("tg:%"),
+                MovieModel.created_at >= day_start_naive,
+            )
+        )
+    ) or 0
+    ep_cnt = (
+        await db.scalar(
+            sa_select(sa_func.count(EpisodeModel.id))
+            .join(SeasonModel, EpisodeModel.season_id == SeasonModel.id)
+            .join(SeriesModel, SeasonModel.series_id == SeriesModel.id)
+            .where(SeriesModel.source_type.like("tg:%"), EpisodeModel.created_at >= day_start_naive)
+        )
+    ) or 0
+    return int(m_cnt) + int(ep_cnt)
+
+
+async def run_donor_channels_tick(*, limit_per_channel: int = 2) -> dict[str, Any]:
+    """Render-safe bounded donor channel tick with memory lock, headroom, daily cap, and FloodWait cooldown."""
+    if not is_render_donor_auto_enabled():
+        return {"channels": 0, "skipped": "donor_auto_disabled"}
+
+    from app.core.quota_budget import ensure_render_memory_headroom, get_render_media_lock, trim_process_memory
+
+    mem_ok, free_mb = ensure_render_memory_headroom()
+    if not mem_ok:
+        return {"channels": 0, "skipped": "low_memory", "free_mb": free_mb}
+
+    from sqlalchemy import select as sa_select
+    from telethon.errors import FloodWaitError
+    from app.infrastructure.db.models.donor_channel import DonorChannelModel
+    from app.infrastructure.db.session import async_session_factory
+    from scraper.catalog_worker import _build_telethon_client
+
+    daily_cap = max(1, int(os.getenv("RENDER_DONOR_DAILY_LIMIT", "15") or "15"))
+    bounded_lim = max(1, min(2, int(limit_per_channel or 2)))
+
+    async with async_session_factory() as db:
+        if await _count_today_donor_published(db) >= daily_cap:
+            return {"channels": 0, "skipped": "donor_daily_limit"}
+
+        now_ts = time.time()
+        rows = (
+            await db.execute(
+                sa_select(DonorChannelModel)
+                .where(DonorChannelModel.is_active.is_(True), DonorChannelModel.auto_poll.is_(True))
+                .order_by(DonorChannelModel.last_scanned_at.asc().nullsfirst(), DonorChannelModel.id.asc())
+                .limit(5)
+            )
+        ).scalars().all()
+        target = next((r for r in rows if r.forwards_allowed is not False and _DONOR_COOLDOWN_UNTIL.get(r.id, 0) <= now_ts), None)
+        if not target:
+            return {"channels": 0, "forwarded": 0}
+
+        client = _build_telethon_client()
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                return {"channels": 0, "skipped": "unauthorized"}
+            async with get_render_media_lock():
+                res = await scan_donor_channel_with_client(client, target, db=db, limit=bounded_lim, dry_run=False)
+            return {"channels": 1, "forwarded": int(res.get("forwarded") or 0), "channel": target.channel_ref}
+        except FloodWaitError as fw:
+            wait_sec = min(3600, max(60, int(getattr(fw, "seconds", 300) or 300)))
+            _DONOR_COOLDOWN_UNTIL[target.id] = time.time() + wait_sec
+            target.last_status = f"flood_wait:{wait_sec}s"
+            target.last_error = f"Telegram FloodWait: {wait_sec}s"
+            await db.commit()
+            return {"channels": 1, "forwarded": 0, "flood_wait": wait_sec}
+        finally:
+            await client.disconnect()
+            trim_process_memory()

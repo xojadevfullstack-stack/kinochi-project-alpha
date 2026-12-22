@@ -1,0 +1,233 @@
+"""API v1 — Telegram Donor Channels CRUD, Probe & Scan endpoints."""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_admin, get_db_session
+from app.infrastructure.db.models.donor_channel import DonorChannelModel
+
+router = APIRouter(prefix="/donor-channels", tags=["donor-channels"])
+
+MediaHintType = Literal["auto", "movie", "series", "anime", "cartoon", "dorama"]
+
+
+def normalize_channel_ref(raw: str) -> str:
+    """Normalize @username, t.me/..., t.me/+invite, or numeric ID to canonical form."""
+    val = (raw or "").strip()
+    if not val:
+        raise ValueError("Kanal manzili bo'sh bo'lmasligi kerak")
+
+    invite_match = re.match(r"^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/(\+[A-Za-z0-9_-]+|joinchat/[A-Za-z0-9_-]+)/?$", val, re.I)
+    if invite_match:
+        return f"https://t.me/{invite_match.group(1)}"
+
+    pub_match = re.match(r"^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/(?:s/)?([A-Za-z][A-Za-z0-9_]{3,})(?:/.*)?$", val, re.I)
+    if pub_match:
+        return pub_match.group(1)
+
+    if val.startswith("@"):
+        clean = val.lstrip("@").strip()
+        if not re.match(r"^[A-Za-z][A-Za-z0-9_]{3,}$", clean):
+            raise ValueError("Noto'g'ri @username formati")
+        return clean
+
+    if re.match(r"^-100\d{5,}$", val):
+        return val
+    if re.match(r"^\d{6,}$", val):
+        return f"-100{val}"
+
+    if re.match(r"^[A-Za-z][A-Za-z0-9_]{3,}$", val):
+        return val
+
+    raise ValueError("Noto'g'ri Telegram kanal havolasi yoki ID formati")
+
+
+class DonorChannelCreate(BaseModel):
+    title: str | None = Field(default=None, max_length=255)
+    channel_ref: str = Field(..., min_length=3, max_length=255)
+    media_type_hint: MediaHintType = "auto"
+    min_year: int | None = Field(default=None, ge=1950, le=2035)
+    is_active: bool = True
+    auto_poll: bool = True
+
+
+class DonorChannelUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=255)
+    media_type_hint: MediaHintType | None = None
+    min_year: int | None = Field(default=None, ge=1950, le=2035)
+    is_active: bool | None = None
+    auto_poll: bool | None = None
+    reset_cursors: bool = False
+
+
+class DonorChannelResponse(BaseModel):
+    id: int
+    title: str | None = None
+    channel_ref: str
+    telegram_chat_id: int | None = None
+    media_type_hint: str
+    min_year: int | None = None
+    forwards_allowed: bool | None = None
+    is_active: bool
+    auto_poll: bool
+    newest_message_id: int
+    oldest_message_id: int
+    total_forwarded: int
+    last_status: str | None = None
+    last_error: str | None = None
+    last_probed_at: datetime | None = None
+    last_scanned_at: datetime | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class DonorChannelListResponse(BaseModel):
+    items: list[DonorChannelResponse]
+    total: int
+
+
+class DonorChannelProbeResponse(DonorChannelResponse):
+    sample_videos: int = 0
+
+
+async def _probe_donor_channel_remote(channel_ref: str) -> dict:
+    from scraper.telegram_channel_parser import probe_donor_channel
+
+    return await probe_donor_channel(channel_ref)
+
+
+async def _scan_donor_channel_remote(donor_id: int, limit: int, dry_run: bool) -> dict:
+    from scraper.telegram_channel_parser import scan_donor_channel_by_id
+
+    return await scan_donor_channel_by_id(donor_id, limit=limit, dry_run=dry_run)
+
+
+@router.get("", response_model=DonorChannelListResponse)
+async def list_donor_channels(
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    rows = (await db.execute(select(DonorChannelModel).order_by(DonorChannelModel.id.desc()))).scalars().all()
+    return {"items": rows, "total": len(rows)}
+
+
+@router.post("", response_model=DonorChannelResponse, status_code=status.HTTP_201_CREATED)
+async def create_donor_channel(
+    payload: DonorChannelCreate,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    try:
+        canonical_ref = normalize_channel_ref(payload.channel_ref)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    existing = (
+        await db.execute(select(DonorChannelModel).where(DonorChannelModel.channel_ref == canonical_ref))
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(status_code=409, detail="Bu donor kanal allaqachon qo'shilgan")
+
+    row = DonorChannelModel(
+        title=(payload.title or "").strip() or None,
+        channel_ref=canonical_ref,
+        media_type_hint=payload.media_type_hint,
+        min_year=payload.min_year,
+        is_active=payload.is_active,
+        auto_poll=payload.auto_poll,
+        last_status="pending_probe",
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+@router.put("/{donor_id}", response_model=DonorChannelResponse)
+async def update_donor_channel(
+    donor_id: int,
+    payload: DonorChannelUpdate,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    row = await db.get(DonorChannelModel, donor_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Donor kanal topilmadi")
+
+    data = payload.model_dump(exclude_unset=True)
+    if data.pop("reset_cursors", False):
+        row.newest_message_id = 0
+        row.oldest_message_id = 0
+    for k, v in data.items():
+        setattr(row, k, v)
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+@router.delete("/{donor_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_donor_channel(
+    donor_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    row = await db.get(DonorChannelModel, donor_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Donor kanal topilmadi")
+    await db.delete(row)
+    await db.commit()
+
+
+@router.post("/{donor_id}/probe", response_model=DonorChannelProbeResponse)
+async def probe_donor_channel_endpoint(
+    donor_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    row = await db.get(DonorChannelModel, donor_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Donor kanal topilmadi")
+
+    try:
+        info = await _probe_donor_channel_remote(row.channel_ref)
+        row.telegram_chat_id = info.get("telegram_chat_id") or row.telegram_chat_id
+        if info.get("title"):
+            row.title = info["title"]
+        if info.get("forwards_allowed") is not None:
+            row.forwards_allowed = bool(info["forwards_allowed"])
+        row.last_status = info.get("last_status") or ("ready" if row.forwards_allowed else "noforwards")
+        row.last_error = info.get("error")
+        row.last_probed_at = datetime.now(timezone.utc)
+        await db.commit()
+        await db.refresh(row)
+        resp = DonorChannelProbeResponse.model_validate(row)
+        resp.sample_videos = int(info.get("sample_videos") or 0)
+        return resp
+    except Exception as exc:
+        row.last_status = "error"
+        row.last_error = str(exc)[:500]
+        row.last_probed_at = datetime.now(timezone.utc)
+        await db.commit()
+        raise HTTPException(status_code=400, detail=f"Kanalni tekshirishda xato: {exc}")
+
+
+@router.post("/{donor_id}/scan")
+async def scan_donor_channel_endpoint(
+    donor_id: int,
+    limit: int = Query(15, ge=1, le=50),
+    dry_run: bool = Query(False),
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    row = await db.get(DonorChannelModel, donor_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Donor kanal topilmadi")
+    return await _scan_donor_channel_remote(donor_id, limit=limit, dry_run=dry_run)

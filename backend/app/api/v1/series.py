@@ -91,6 +91,7 @@ async def create_series(
         poster_url=getattr(series, "poster_url", None),
     )
     await delete_cache_pattern("cache:series:*")
+    await delete_cache_pattern("cache:pages:*")
     return series
 
 
@@ -418,6 +419,7 @@ async def update_series(
         )
     await delete_cache_pattern("cache:series:*")
     await delete_cache_pattern("cache:search:*")
+    await delete_cache_pattern("cache:pages:*")
     return series
 
 
@@ -443,6 +445,7 @@ async def delete_series(
     if not success:
         raise HTTPException(status_code=404, detail="Series not found")
     await delete_cache_pattern("cache:series:*")
+    await delete_cache_pattern("cache:pages:*")
 
 
 # --- SEASONS ---

@@ -31,6 +31,7 @@ from app.infrastructure.db.models.media_view_event import MediaViewEventModel
 from app.infrastructure.db.models.channel_announcement import ChannelAnnouncementModel
 from app.infrastructure.db.models.channel_digest import ChannelDigestEntryModel
 from app.infrastructure.db.models.support import SupportSettingsModel
+from app.infrastructure.db.models.donor_channel import DonorChannelModel
 
 __all__ = [
     "CategoryModel",
@@ -69,4 +70,5 @@ __all__ = [
     "ChannelAnnouncementModel",
     "ChannelDigestEntryModel",
     "SupportSettingsModel",
+    "DonorChannelModel",
 ]

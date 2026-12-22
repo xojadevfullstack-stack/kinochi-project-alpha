@@ -747,6 +747,15 @@ async def supervised_run_catalog_worker() -> None:
                 except Exception as sync_err:
                     logger.warning("Inline year sync skipped: %s", sync_err)
             res = await run_catalog_worker_tick(prefer_idx=tick_idx)
+            if tick_idx % 2 == 1 and is_render_catalog_enabled():
+                try:
+                    from scraper.telegram_channel_parser import is_render_donor_auto_enabled, run_donor_channels_tick
+                    if is_render_donor_auto_enabled():
+                        donor_res = await run_donor_channels_tick(limit_per_channel=2)
+                        if int(donor_res.get("forwarded") or 0) > 0:
+                            logger.info("📡 Donor channels forwarded: %s", donor_res)
+                except Exception as donor_err:
+                    logger.warning("Donor channel poll skipped: %s", donor_err)
             tick_idx += 1
             _WORKER_STATE["last_tick_at"] = datetime.now(timezone.utc).isoformat()
             _WORKER_STATE["last_result"] = res

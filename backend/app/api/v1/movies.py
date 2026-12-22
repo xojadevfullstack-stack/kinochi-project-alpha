@@ -275,6 +275,7 @@ async def create_movie(
         poster_url=getattr(movie, "poster_url", None),
     )
     await delete_cache_pattern("cache:movies:*")
+    await delete_cache_pattern("cache:pages:*")
     return movie
 
 
@@ -605,6 +606,7 @@ async def update_movie(
 
     await delete_cache_pattern("cache:movies:*")
     await delete_cache_pattern("cache:search:*")
+    await delete_cache_pattern("cache:pages:*")
     return updated_movie
 
 
@@ -881,6 +883,7 @@ async def link_movie_video(
         await db.commit()
         movie.publish_status = "published"
         await delete_cache_pattern("cache:movies:*")
+        await delete_cache_pattern("cache:pages:*")
         return movie
     except HTTPException:
         raise
@@ -961,6 +964,7 @@ async def delete_movie(
     if not success:
         raise HTTPException(status_code=404, detail="Movie not found")
     await delete_cache_pattern("cache:movies:*")
+    await delete_cache_pattern("cache:pages:*")
 
 
 class OpenTopicRequest(BaseModel):

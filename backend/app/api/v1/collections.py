@@ -873,6 +873,7 @@ async def create_collection(
     await db.commit()
     await db.refresh(col)
     await delete_cache_pattern("cache:collections:*")
+    await delete_cache_pattern("cache:pages:*")
     return CollectionResponse.model_validate(col)
 
 
@@ -902,6 +903,7 @@ async def update_collection(
     await db.commit()
     await db.refresh(col)
     await delete_cache_pattern("cache:collections:*")
+    await delete_cache_pattern("cache:pages:*")
     return CollectionResponse.model_validate(col)
 
 
@@ -919,6 +921,7 @@ async def delete_collection(
     await db.delete(col)
     await db.commit()
     await delete_cache_pattern("cache:collections:*")
+    await delete_cache_pattern("cache:pages:*")
     return None
 
 
@@ -1077,6 +1080,7 @@ async def delete_collection_item(
     await db.delete(item)
     await db.commit()
     await delete_cache_pattern("cache:collections:*")
+    await delete_cache_pattern("cache:pages:*")
     return None
 
 
