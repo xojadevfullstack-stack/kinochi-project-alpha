@@ -1028,11 +1028,12 @@ async def run_donor_channels_tick(*, limit_per_channel: int = 2) -> dict[str, An
     from app.infrastructure.db.session import async_session_factory
     from scraper.catalog_worker import _build_telethon_client
 
-    daily_cap = max(1, int(os.getenv("RENDER_DONOR_DAILY_LIMIT", "15") or "15"))
+    raw_cap = (os.getenv("RENDER_DONOR_DAILY_LIMIT", "0") or "0").strip()
+    daily_cap = max(0, int(raw_cap)) if raw_cap.lstrip("-").isdigit() else 0
     bounded_lim = max(1, min(2, int(limit_per_channel or 2)))
 
     async with async_session_factory() as db:
-        if await _count_today_donor_published(db) >= daily_cap:
+        if daily_cap > 0 and await _count_today_donor_published(db) >= daily_cap:
             return {"channels": 0, "skipped": "donor_daily_limit"}
 
         now_ts = time.time()

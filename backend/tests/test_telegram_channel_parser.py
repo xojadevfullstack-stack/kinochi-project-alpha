@@ -324,6 +324,21 @@ async def test_render_safe_donor_tick_guards_flag_memory_and_daily_limit(monkeyp
         res_cap = await run_donor_channels_tick()
     assert res_cap["skipped"] == "donor_daily_limit"
 
+    # Default (unset RENDER_DONOR_DAILY_LIMIT) must have NO daily cap
+    monkeypatch.delenv("RENDER_DONOR_DAILY_LIMIT", raising=False)
+    with (
+        patch("app.core.quota_budget.ensure_render_memory_headroom", return_value=(True, 260.0)),
+        patch("scraper.telegram_channel_parser._count_today_donor_published", new=AsyncMock(return_value=100)) as mock_cnt,
+        patch("app.infrastructure.db.session.async_session_factory") as mock_sf,
+    ):
+        fake_db = MagicMock()
+        fake_db.execute = AsyncMock(return_value=MagicMock(scalars=lambda: MagicMock(all=lambda: [])))
+        mock_sf.return_value.__aenter__ = AsyncMock(return_value=fake_db)
+        mock_sf.return_value.__aexit__ = AsyncMock(return_value=None)
+        res_unlim = await run_donor_channels_tick()
+    assert res_unlim.get("skipped") != "donor_daily_limit"
+    mock_cnt.assert_not_awaited()
+
 
 @pytest.mark.asyncio
 async def test_scan_donor_channel_respects_noforwards_and_dry_run():
