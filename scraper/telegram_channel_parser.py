@@ -819,8 +819,15 @@ async def scan_donor_channel_with_client(
     msgs: list[Any] = []
     async for m in client.iter_messages(entity, **iter_kwargs):
         msgs.append(m)
+    max_msg_id = int(donor.newest_message_id or 0)
+    min_msg_id = int(donor.oldest_message_id or 0)
     is_backfill = False
-    if not msgs and (donor.oldest_message_id or 0) > 1:
+    if not any(_is_video_msg(m) for m in msgs) and (donor.oldest_message_id or 0) > 1:
+        for fm in msgs:
+            fmid = int(getattr(fm, "id", 0) or 0)
+            if fmid > max_msg_id:
+                max_msg_id = fmid
+        msgs = []
         is_backfill = True
         async for m in client.iter_messages(entity, limit=max(1, min(50, limit)), max_id=int(donor.oldest_message_id)):
             msgs.append(m)
@@ -832,8 +839,6 @@ async def scan_donor_channel_with_client(
     prev_series: dict[str, Any] | None = None
     meta_cache: dict[tuple[str, int | None, str], dict[str, Any]] = {}
     seen_movie_tmdb_ids: set[int] = set()
-    max_msg_id = int(donor.newest_message_id or 0)
-    min_msg_id = int(donor.oldest_message_id or 0)
     first_error_mid: int | None = None
     donor_key = int(getattr(donor, "id", 0) or 0)
     max_err_retries = max(1, int(os.getenv("DONOR_ERROR_MAX_RETRIES", "2") or "2"))
@@ -1015,7 +1020,7 @@ async def scan_donor_channel_with_client(
             items_out.append({"msg_id": mid, "title": parsed["title"], "status": f"error:{str(exc)[:120]}"})
 
     if not dry_run:
-        commit_max_id = (first_error_mid - 1) if first_error_mid is not None else max_msg_id
+        commit_max_id = (first_error_mid - 1) if (first_error_mid is not None and not is_backfill) else max_msg_id
         if commit_max_id > int(donor.newest_message_id or 0):
             donor.newest_message_id = commit_max_id
         if (

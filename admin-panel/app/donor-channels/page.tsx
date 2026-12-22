@@ -178,6 +178,22 @@ export default function DonorChannelsPage() {
     }
   };
 
+  const handleUpdateHint = async (d: DonorChannel, media_type_hint: string) => {
+    setBusyId(d.id);
+    try {
+      await fetchApi(`/donor-channels/${d.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ media_type_hint }),
+      });
+      setNotice({ type: "ok", text: `${d.title || d.channel_ref} turi yangilandi.` });
+      await loadChannels();
+    } catch (e: any) {
+      setNotice({ type: "err", text: e.message || "Turini yangilashda xato" });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDelete = async (id: number) => {
     try {
       await fetchApi(`/donor-channels/${id}`, { method: "DELETE" });
@@ -325,13 +341,21 @@ export default function DonorChannelsPage() {
                   </span>
                 </div>
 
-                <div className="flex flex-wrap gap-2 text-[11px] text-text-secondary">
-                  <span className="px-2 py-0.5 rounded bg-white/5">
-                    Turi: {d.media_type_hint === "auto" ? "Avto (Barchasi)" : d.media_type_hint}
-                  </span>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-text-secondary">
+                  <select
+                    value={d.media_type_hint}
+                    disabled={busy}
+                    onChange={(e) => handleUpdateHint(d, e.target.value)}
+                    aria-label="Kanal turi"
+                    className="px-2 py-0.5 rounded bg-[#140707] border border-white/15 text-text-primary text-[11px] focus:outline-none focus:border-cyan-400"
+                  >
+                    {MEDIA_HINTS.map((h) => (
+                      <option key={h.value} value={h.value}>{h.label}</option>
+                    ))}
+                  </select>
                   {d.min_year && <span className="px-2 py-0.5 rounded bg-white/5">Min yil: {d.min_year}</span>}
                   <span className="px-2 py-0.5 rounded bg-white/5">Forward: {d.total_forwarded}</span>
-                  <span className="px-2 py-0.5 rounded bg-white/5">Kursor: {d.newest_message_id}</span>
+                  <span className="px-2 py-0.5 rounded bg-white/5">Kursor: {d.newest_message_id} / {d.oldest_message_id}</span>
                 </div>
 
                 <div className="flex flex-wrap gap-2 pt-1">

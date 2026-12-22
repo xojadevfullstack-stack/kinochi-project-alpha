@@ -778,6 +778,58 @@ async def test_scan_window_respects_max_forward_and_formats_dash_title_and_skip_
         assert ">2GB: 1" in (idle_call.get("last_summary") or "")
 
 
+@pytest.mark.asyncio
+async def test_non_video_new_posts_fall_through_to_backfill_in_same_tick():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=1,
+        title="KINO BAZA SERIALLAR",
+        channel_ref="kinobazabor_seriallar",
+        media_type_hint="series",
+        min_year=None,
+        newest_message_id=4106,
+        oldest_message_id=4077,
+        total_forwarded=11,
+        forwards_allowed=True,
+    )
+    entity = SimpleNamespace(id=9911, title="KINO BAZA SERIALLAR", noforwards=False)
+    m_fwd_text = SimpleNamespace(id=4118, text="Kanal yangiliklari", file=None, media=None, video=None)
+    m_backfill_vid = SimpleNamespace(
+        id=4075,
+        text="🎬 Ko'rkam yigitlar\n📂 1-qism",
+        file=SimpleNamespace(name="ep1.mp4", mime_type="video/mp4", size=250_000_000, duration=3600),
+        media=object(),
+        video=object(),
+    )
+
+    async def _fake_iter(_ent, **kw):
+        if "min_id" in kw:
+            yield m_fwd_text
+            return
+        if "max_id" in kw:
+            yield m_backfill_vid
+
+    client = MagicMock()
+    client.get_entity = AsyncMock(return_value=entity)
+    client.iter_messages = _fake_iter
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(return_value=SimpleNamespace(is_duplicate=False, match_type=None, matched_id=None))
+
+    with (
+        patch(
+            "scraper.telegram_channel_parser.enrich_movie_smart",
+            new=AsyncMock(return_value={"tmdb_id": 66496, "title": "Hwarang", "release_year": 2016, "tmdb_content_type": "series"}),
+        ),
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=AsyncMock(return_value=(1196, True))),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(client, donor, db=None, dup_checker=fake_dup, limit=10, max_forward=2)
+        assert res["forwarded"] == 1
+        assert donor.newest_message_id == 4118
+        assert donor.oldest_message_id == 4075
+
+
 
 
 
