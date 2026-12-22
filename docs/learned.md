@@ -582,3 +582,8 @@
 ## Entity-Safe 1024-Char Media Caption Truncation (`format_movie_video_caption`)
 - Concept: **Pre-Escape Budgeted Caption Truncation (`<= 1000` chars)** — `info_sender.py` rasm captionini `1000` belgida cheklasa ham, `movie_sender.py` va `translation_callback.py` video yuborishda uzun (`1120+` belgi) tavsifni cheklamagani uchun `send_video` ham, `copy_message` ham Telegram'ning `1024` belgilik limitidan yiqiladi; raw matnni `html.escape` byudjeti bilan kesish hech qachon `<b>` yoki `&amp;` tegini bo‘lib qo‘ymaydi.
 - Analogy: Posilka qutisiga sig‘adigan qilib etiketkani matn bo‘yicha oldindan qisqartirib yopishtirish — aks holda posilka ichidagi mahsulot (`3.3 GB` video) butunlay jo‘natilmay qaytib keladi.
+
+
+## Sentinel Default Elimination & Post-Commit Reply Isolation
+- Concept: **Nullable Form Defaults & Post-Commit Reply Isolation** — Qo‘lda qo‘shilgan media formasida noma’lum davomiylikka `120` kabi soxta default bermasdan `null` saqlash hamda bazaga muvaffaqiyatli yozilgandan keyingi Telegram javob xatini (`_send_indexed_reply`) bog‘lash xato tutqichidan ajratish yolg‘on rad etish va yolg‘on xatolik xabarlarining oldini oladi.
+- Analogy: Shifokor bo‘yi o‘lchanmagan bemor varaqasiga sukut bo‘yicha `175 sm` yozib qo‘ymaydi, kassa cheki muvaffaqiyatli kesilgandan keyin printer qog‘ozi tiqilib qolsa esa "to‘lov bekor qilindi" deb xato chiqarmaydi.
