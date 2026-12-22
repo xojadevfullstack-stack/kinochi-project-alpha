@@ -128,13 +128,21 @@ async def enqueue_channel_digest(
         m = (await db.execute(select(MovieModel).options(selectinload(MovieModel.pages), selectinload(MovieModel.categories)).where(MovieModel.id == media_id))).scalar_one_or_none()
         if not m or m.publish_status != "published" or m.is_18_plus:
             return None
+        recent_cutoff = now - timedelta(hours=18)
         existing = (
             await db.execute(
                 select(ChannelDigestEntryModel).where(
                     ChannelDigestEntryModel.media_type == "movie",
                     ChannelDigestEntryModel.media_id == media_id,
                     (ChannelDigestEntryModel.status == "pending")
-                    | ((ChannelDigestEntryModel.status == "sent") & (ChannelDigestEntryModel.created_at >= day_start)),
+                    | (
+                        (ChannelDigestEntryModel.status == "sent")
+                        & (
+                            (ChannelDigestEntryModel.sent_at >= day_start)
+                            | (ChannelDigestEntryModel.sent_at >= recent_cutoff)
+                            | (ChannelDigestEntryModel.created_at >= day_start)
+                        )
+                    ),
                 )
             )
         ).scalars().first()
@@ -217,13 +225,22 @@ async def _sync_today_published_for_digest(db: AsyncSession, now_utc: datetime) 
     day_series = (
         await db.execute(select(SeriesModel.id).where(SeriesModel.publish_status == "published", SeriesModel.is_18_plus.is_(False), SeriesModel.updated_at >= day_start_naive))
     ).scalars().all()
+    recent_cutoff = _as_utc(now_utc) - timedelta(hours=18)
     for sid in day_series:
         already_today = (
             await db.execute(
                 select(ChannelDigestEntryModel.id).where(
                     ChannelDigestEntryModel.media_type == "series",
                     ChannelDigestEntryModel.media_id == sid,
-                    ChannelDigestEntryModel.created_at >= day_start,
+                    (ChannelDigestEntryModel.status == "pending")
+                    | (
+                        (ChannelDigestEntryModel.status == "sent")
+                        & (
+                            (ChannelDigestEntryModel.sent_at >= day_start)
+                            | (ChannelDigestEntryModel.sent_at >= recent_cutoff)
+                            | (ChannelDigestEntryModel.created_at >= day_start)
+                        )
+                    ),
                 )
             )
         ).scalar_one_or_none()
@@ -543,6 +560,19 @@ async def flush_due_channel_digest(
     if not views:
         await db.flush()
         return 0
+    if not force and len(valid_entries) > batch_sz and (len(valid_entries) % batch_sz) != 0:
+        full_count = (len(valid_entries) // batch_sz) * batch_sz
+        tail_entries = valid_entries[full_count:]
+        tail_due = should_flush_digest(
+            pending_count=len(tail_entries),
+            oldest_created_at=tail_entries[0].created_at,
+            now_utc=now,
+            batch_size=batch_sz,
+            interval_hours=interval_h,
+        )
+        if not tail_due:
+            views = views[:full_count]
+            valid_entries = valid_entries[:full_count]
 
     from app.core.channel_digest_visuals import build_digest_banner_bytes, fetch_digest_poster_entries
 

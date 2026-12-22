@@ -374,3 +374,73 @@ async def test_flush_due_channel_digest_caps_storage_hydration_calls(monkeypatch
     finally:
         await engine.dispose()
 
+
+@pytest.mark.asyncio
+async def test_flush_due_channel_digest_sends_exact_6_batch_and_keeps_7th_pending(monkeypatch):
+    from app.core.channel_digest import ChannelDigestEntryModel, enqueue_channel_digest, flush_due_channel_digest
+
+    monkeypatch.setenv("CHANNEL_DIGEST_BATCH_SIZE", "6")
+    monkeypatch.setenv("CHANNEL_DIGEST_HYDRATE_LIMIT", "0")
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        t_enqueue = datetime(2026, 12, 22, 20, 45, tzinfo=timezone.utc)  # 01:45 Tashkent
+        t_flush = datetime(2026, 12, 22, 20, 59, tzinfo=timezone.utc)    # 01:59 Tashkent
+        async with session_maker() as db:
+            db.add(SmmSettingsModel(id=1, bot_username="@MediaPlusOfficialBot", telegram_channel_id="-100999888"))
+            movies = []
+            for i in range(1, 8):
+                m = MovieModel(title=f"Kino {i}", code=f"K{i:03d}", release_year=2026, publish_status="published")
+                m.translations.append(MovieTranslationModel(language="O'zbekcha", telegram_file_id=f"f{i}", storage_channel_message_id=100 + i, file_size_bytes=900_000_000, quality="720p"))
+                db.add(m)
+                movies.append(m)
+            await db.flush()
+            for m in movies:
+                await enqueue_channel_digest(db, media_type="movie", media_id=m.id, now_utc=t_enqueue)
+            await db.commit()
+
+            send_mock = AsyncMock(return_value=(True, 8001, None))
+            with patch("app.core.channel_digest._send_digest_telegram_message", new=send_mock):
+                res = await flush_due_channel_digest(db, bot_token="123:test", force=False, now_utc=t_flush)
+                await db.commit()
+
+            assert res == 1
+            assert send_mock.await_count == 1
+            rows = (await db.execute(select(ChannelDigestEntryModel).order_by(ChannelDigestEntryModel.id.asc()))).scalars().all()
+            assert [r.status for r in rows] == ["sent"] * 6 + ["pending"]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_enqueue_does_not_requeue_movie_sent_today_even_if_created_yesterday():
+    from app.core.channel_digest import ChannelDigestEntryModel, enqueue_channel_digest
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as db:
+            m = MovieModel(title="Duna 2", code="DUN2", release_year=2026, publish_status="published")
+            db.add(m)
+            await db.flush()
+            # Created 23:00 Tashkent (18:00Z), flushed/sent at 00:59 Tashkent (19:59Z)
+            db.add(ChannelDigestEntryModel(
+                media_type="movie", media_id=m.id, episode_numbers=[], content_kind="movie",
+                status="sent",
+                created_at=datetime(2026, 12, 22, 18, 0, tzinfo=timezone.utc),
+                sent_at=datetime(2026, 12, 22, 19, 59, tzinfo=timezone.utc),
+            ))
+            await db.commit()
+
+            # Re-sync at 01:59 Tashkent (20:59Z) must NOT duplicate it!
+            await enqueue_channel_digest(db, media_type="movie", media_id=m.id, now_utc=datetime(2026, 12, 22, 20, 59, tzinfo=timezone.utc))
+            rows = (await db.execute(select(ChannelDigestEntryModel).where(ChannelDigestEntryModel.media_id == m.id))).scalars().all()
+            assert len(rows) == 1
+            assert rows[0].status == "sent"
+    finally:
+        await engine.dispose()
+
