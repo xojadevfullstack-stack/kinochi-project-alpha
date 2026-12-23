@@ -977,6 +977,194 @@ async def test_backfill_peeks_deeper_to_start_series_from_episode_1():
         assert donor.oldest_message_id == 429
 
 
+@pytest.mark.asyncio
+async def test_oddiy_channel_matches_cross_script_and_initial_tick_starts_at_ep1():
+    from scraper.telegram_channel_parser import (
+        _titles_match_cross_script,
+        scan_donor_channel_with_client,
+    )
+
+    assert _titles_match_cross_script("Gravity Falls", "Гравити Фолз") is True
+    assert _titles_match_cross_script("Gravity Falls", "Yigitlar gullardan ustun") is False
+
+    # Case 1: Mixed oddiy channel where ep 1..8 use Cyrillic "Гравити Фолз" and ep 9 uses "Gravity Falls"
+    donor_mix = SimpleNamespace(
+        id=2,
+        title="-",
+        channel_ref="kinozoneuzru",
+        media_type_hint="auto",
+        min_year=None,
+        newest_message_id=461,
+        oldest_message_id=429,
+        total_forwarded=9,
+        forwards_allowed=True,
+    )
+    entity = SimpleNamespace(id=9922, title="-", noforwards=False, forum=False)
+    m_ep3 = SimpleNamespace(
+        id=413,
+        text="📺 Гравити Фолз 1-mavsum 3-qism",
+        file=SimpleNamespace(name="gf_3.mp4", mime_type="video/mp4", size=140_000_000, duration=1320),
+        media=object(),
+        video=object(),
+    )
+    m_ep9 = SimpleNamespace(
+        id=419,
+        text="📺 Gravity Falls 1-mavsum 9-qism",
+        file=SimpleNamespace(name="gf_9.mp4", mime_type="video/mp4", size=140_000_000, duration=1320),
+        media=object(),
+        video=object(),
+    )
+
+    async def _fake_iter_mix(_ent, **kw):
+        if "min_id" in kw:
+            return
+        if kw.get("max_id") == 429:
+            yield m_ep9
+        elif kw.get("max_id") == 419:
+            yield m_ep3
+
+    client_mix = MagicMock()
+    client_mix.get_entity = AsyncMock(return_value=entity)
+    client_mix.iter_messages = _fake_iter_mix
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(return_value=SimpleNamespace(is_duplicate=False, match_type=None, matched_id=None))
+    pub_eps = []
+
+    async def _fake_pub(_c, m, parsed, meta, _src, **_kw):
+        pub_eps.append(parsed["episode_number"])
+        return 1203, True
+
+    with (
+        patch(
+            "scraper.telegram_channel_parser.enrich_movie_smart",
+            new=AsyncMock(return_value={"tmdb_id": 40075, "title": "Gravity Falls (Graviti Folz)", "release_year": 2012, "tmdb_content_type": "series"}),
+        ),
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=_fake_pub),
+        patch("scraper.telegram_channel_parser._get_existing_season_episodes", new=AsyncMock(return_value={1, 2})),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res_mix = await scan_donor_channel_with_client(client_mix, donor_mix, db=None, dup_checker=fake_dup, limit=10, max_forward=2)
+        assert res_mix["forwarded"] == 1
+        assert pub_eps == [3]
+
+    # Case 2: Brand new channel (newest=0) whose top post is ep 17 -> must peek to ep 1 and preserve tail cursor
+    donor_new = SimpleNamespace(
+        id=10,
+        title="New Ordered Chan",
+        channel_ref="ordered_new",
+        media_type_hint="series",
+        min_year=None,
+        newest_message_id=0,
+        oldest_message_id=0,
+        total_forwarded=0,
+        forwards_allowed=True,
+    )
+    m_17 = SimpleNamespace(
+        id=500,
+        text="📺 Boys Over Flowers 1-mavsum 17-qism",
+        file=SimpleNamespace(name="bof17.mp4", mime_type="video/mp4", size=200_000_000, duration=3600),
+        media=object(),
+        video=object(),
+    )
+    m_1 = SimpleNamespace(
+        id=484,
+        text="📺 Boys Over Flowers 1-mavsum 1-qism",
+        file=SimpleNamespace(name="bof1.mp4", mime_type="video/mp4", size=200_000_000, duration=3600),
+        media=object(),
+        video=object(),
+    )
+
+    async def _fake_iter_new(_ent, **kw):
+        if kw.get("max_id") == 500:
+            yield m_1
+        elif "max_id" not in kw and "min_id" not in kw:
+            yield m_17
+
+    client_new = MagicMock()
+    client_new.get_entity = AsyncMock(return_value=entity)
+    client_new.iter_messages = _fake_iter_new
+    pub_new = []
+
+    async def _fake_pub_new(_c, m, parsed, meta, _src, **_kw):
+        pub_new.append(parsed["episode_number"])
+        return 1210, True
+
+    with (
+        patch(
+            "scraper.telegram_channel_parser.enrich_movie_smart",
+            new=AsyncMock(return_value={"tmdb_id": 17438, "title": "Boys Over Flowers", "release_year": 2009, "tmdb_content_type": "series"}),
+        ),
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=_fake_pub_new),
+        patch("scraper.telegram_channel_parser._get_existing_season_episodes", new=AsyncMock(return_value=set())),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res_new = await scan_donor_channel_with_client(client_new, donor_new, db=None, dup_checker=fake_dup, limit=10, max_forward=2)
+        assert res_new["forwarded"] == 1
+        assert pub_new == [1]
+        assert donor_new.newest_message_id == 500
+        assert donor_new.oldest_message_id == 501
+
+
+@pytest.mark.asyncio
+async def test_supergroup_forum_isolates_topics_and_inherits_topic_title():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=11,
+        title="Super Forum Group",
+        channel_ref="super_forum",
+        media_type_hint="auto",
+        min_year=None,
+        newest_message_id=0,
+        oldest_message_id=0,
+        total_forwarded=0,
+        forwards_allowed=True,
+    )
+    entity = SimpleNamespace(id=778899, title="Super Forum Group", noforwards=False, forum=True)
+    m_t100 = SimpleNamespace(
+        id=101,
+        text="1-qism",
+        reply_to=SimpleNamespace(reply_to_top_id=100, reply_to_msg_id=100),
+        file=SimpleNamespace(name="ep1.mp4", mime_type="video/mp4", size=200_000_000, duration=3000),
+        media=object(),
+        video=object(),
+    )
+    m_t200 = SimpleNamespace(
+        id=102,
+        text="1-qism",
+        reply_to=SimpleNamespace(reply_to_top_id=200, reply_to_msg_id=200),
+        file=SimpleNamespace(name="ep1.mp4", mime_type="video/mp4", size=200_000_000, duration=3000),
+        media=object(),
+        video=object(),
+    )
+
+    async def _fake_iter(_ent, **kw):
+        for m in (m_t200, m_t100):
+            yield m
+
+    client = MagicMock()
+    client.get_entity = AsyncMock(return_value=entity)
+    client.iter_messages = _fake_iter
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(return_value=SimpleNamespace(is_duplicate=False, match_type=None, matched_id=None))
+    seen_titles = []
+
+    async def _fake_enrich(title, *_a, **_kw):
+        seen_titles.append(title)
+        return {"tmdb_id": 1000 + len(seen_titles), "title": title, "release_year": 2020, "tmdb_content_type": "series"}
+
+    with (
+        patch("scraper.telegram_channel_parser._fetch_forum_topic_titles", new=AsyncMock(return_value={100: "📺 Ko'rkam yigitlar", 200: "📺 Qashqirlar makoni"})),
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", new=AsyncMock(side_effect=_fake_enrich)),
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=AsyncMock(return_value=(2000, True))),
+        patch("scraper.telegram_channel_parser._get_existing_season_episodes", new=AsyncMock(return_value=set())),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(client, donor, db=None, dup_checker=fake_dup, limit=10, dry_run=False)
+        assert res["forwarded"] == 2
+        assert seen_titles == ["Ko'rkam yigitlar", "Qashqirlar makoni"]
+
+
 
 
 

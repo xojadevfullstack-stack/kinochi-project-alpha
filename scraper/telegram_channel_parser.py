@@ -934,17 +934,70 @@ def _record_donor_msg_failure(
     return first_error_mid
 
 
+_CYR_TO_LAT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "j",
+    "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o",
+    "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "x", "ц": "s",
+    "ч": "ch", "ш": "sh", "щ": "sh", "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "yu",
+    "я": "ya", "ў": "o", "қ": "q", "ғ": "g", "ҳ": "h",
+}
+
+
+def _norm_phonetic_title(s: str) -> str:
+    low = (s or "").lower().strip()
+    out = "".join(_CYR_TO_LAT.get(ch, ch) for ch in low)
+    out = re.sub(r"[^a-z0-9\s]", " ", out)
+    out = re.sub(r"\s+", " ", out).strip()
+    return out.replace("y", "i").replace("oo", "u").replace("ee", "i").replace("ll", "l")
+
+
+def _titles_match_cross_script(a: str, b: str) -> bool:
+    """Return True when two titles match across Cyrillic/Latin scripts or minor spelling variants."""
+    na = _norm_phonetic_title(a)
+    nb = _norm_phonetic_title(b)
+    if not na or not nb:
+        return False
+    if na == nb or (len(na) >= 5 and len(nb) >= 5 and (na in nb or nb in na)):
+        return True
+    from difflib import SequenceMatcher
+
+    return SequenceMatcher(None, na, nb).ratio() >= 0.70
+
+
+def _extract_msg_topic_id(msg: Any) -> int | None:
+    rep = getattr(msg, "reply_to", None)
+    if rep is None:
+        return None
+    tid = getattr(rep, "reply_to_top_id", None) or getattr(rep, "reply_to_msg_id", None)
+    return int(tid) if tid else None
+
+
+async def _fetch_forum_topic_titles(client: Any, entity: Any) -> dict[int, str]:
+    """Fetch {topic_id: title} for Telegram Forum Supergroups (fail-open empty dict)."""
+    if not bool(getattr(entity, "forum", False)):
+        return {}
+    try:
+        from telethon.tl.functions.channels import GetForumTopicsRequest
+
+        res = await client(GetForumTopicsRequest(channel=entity, offset_date=0, offset_id=0, offset_topic=0, limit=100))
+        return {int(t.id): str(t.title) for t in (getattr(res, "topics", None) or []) if getattr(t, "id", None) and getattr(t, "title", None)}
+    except Exception:
+        return {}
+
+
 async def _get_existing_season_episodes(db: Any, title: str, season_number: int) -> set[int]:
-    """Return episode numbers with stored translations for matching series title and season."""
+    """Return episode numbers with stored translations across multilingual title aliases."""
     clean_t = (title or "").strip()
     if not clean_t:
         return set()
     try:
-        from sqlalchemy import select as sa_select
+        from sqlalchemy import or_, select as sa_select
         from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
         from app.infrastructure.db.models.translation import EpisodeTranslationModel
+        from app.infrastructure.db.query_filters import build_multilingual_title_conditions
         from app.infrastructure.db.session import async_session_factory
 
+        conds = build_multilingual_title_conditions(SeriesModel, clean_t)
         async def _query(sess: Any) -> set[int]:
             rows = (
                 await sess.execute(
@@ -953,7 +1006,7 @@ async def _get_existing_season_episodes(db: Any, title: str, season_number: int)
                     .join(SeriesModel, SeasonModel.series_id == SeriesModel.id)
                     .join(EpisodeTranslationModel, EpisodeTranslationModel.episode_id == EpisodeModel.id)
                     .where(
-                        SeriesModel.title.ilike(clean_t),
+                        or_(*conds) if conds else SeriesModel.title.ilike(clean_t),
                         SeasonModel.season_number == int(season_number),
                     )
                 )
@@ -969,9 +1022,15 @@ async def _get_existing_season_episodes(db: Any, title: str, season_number: int)
 
 
 async def _peek_deeper_backfill_if_needed(
-    client: Any, entity: Any, donor: Any, msgs: list[Any], db: Any
+    client: Any,
+    entity: Any,
+    donor: Any,
+    msgs: list[Any],
+    db: Any,
+    *,
+    topic_titles: dict[int, str] | None = None,
 ) -> tuple[list[Any], bool]:
-    """If backfill lands mid-series (ep > 1), peek deeper to ingest missing earlier episodes (starting from ep 1)."""
+    """If scan lands mid-series (ep > 1), peek deeper (up to 5 pages) for missing earlier episodes (ep 1 first)."""
     first_v = next((m for m in msgs if _is_video_msg(m)), None)
     if first_v is None:
         return msgs, False
@@ -984,19 +1043,24 @@ async def _peek_deeper_backfill_if_needed(
         min_year=getattr(donor, "min_year", None),
         file_size_bytes=int(getattr(f0, "size", 0) or 0),
     )
+    if not p0.get("title") and topic_titles:
+        t_id0 = _extract_msg_topic_id(first_v)
+        if t_id0 and t_id0 in topic_titles:
+            p0["title"] = (clean_scraped_title(_strip_channel_noise(topic_titles[t_id0])).get("title") or "").strip()
     ep0 = p0.get("episode_number")
-    t0 = (p0.get("title") or "").strip().lower()
+    t0 = (p0.get("title") or "").strip()
     s0 = int(p0.get("season_number") or 1)
     if p0.get("media_type") != "series" or not ep0 or int(ep0) <= 1 or not t0:
         return msgs, False
 
-    existing = await _get_existing_season_episodes(db, p0["title"], s0)
+    existing = await _get_existing_season_episodes(db, t0, s0)
     if all(ep in existing for ep in range(1, int(ep0))):
         return msgs, False
 
     cur_min_id = min(int(getattr(m, "id", 0) or 0) for m in msgs if int(getattr(m, "id", 0) or 0) > 0)
     collected_earlier: list[Any] = []
-    for _hop in range(2):
+    t0_topic = _extract_msg_topic_id(first_v) if topic_titles else None
+    for _hop in range(5):
         if cur_min_id <= 1:
             break
         batch: list[Any] = []
@@ -1011,6 +1075,8 @@ async def _peek_deeper_backfill_if_needed(
         for bm in batch:
             if not _is_video_msg(bm):
                 continue
+            if t0_topic is not None and _extract_msg_topic_id(bm) != t0_topic:
+                continue
             bf = getattr(bm, "file", None)
             bp = parse_channel_video_post(
                 text=getattr(bm, "text", None) or getattr(bm, "message", None) or "",
@@ -1020,12 +1086,12 @@ async def _peek_deeper_backfill_if_needed(
                 min_year=getattr(donor, "min_year", None),
                 file_size_bytes=int(getattr(bf, "size", 0) or 0),
             )
-            bt = (bp.get("title") or "").strip().lower()
+            bt = (bp.get("title") or "").strip()
             bs = int(bp.get("season_number") or 1)
             bep = bp.get("episode_number")
             if bp.get("skip_reason") or bp.get("media_type") != "series" or not bep or bs != s0:
                 continue
-            if bt and bt != t0:
+            if bt and not _titles_match_cross_script(bt, t0):
                 continue
             if int(bep) < int(ep0) and int(bep) not in existing:
                 matched_batch.append(bm)
@@ -1074,8 +1140,12 @@ async def scan_donor_channel_with_client(
         dup_checker = DuplicateChecker()
         await dup_checker.refresh_cache()
 
+    is_forum = bool(getattr(entity, "forum", False))
+    topic_titles = await _fetch_forum_topic_titles(client, entity) if is_forum else {}
+    initial_tail = (donor.newest_message_id or 0) == 0
+
     iter_kwargs: dict[str, Any] = {"limit": max(1, min(50, limit))}
-    if (donor.newest_message_id or 0) > 0:
+    if not initial_tail:
         iter_kwargs["min_id"] = int(donor.newest_message_id)
         iter_kwargs["reverse"] = True
 
@@ -1095,14 +1165,17 @@ async def scan_donor_channel_with_client(
         async for m in client.iter_messages(entity, limit=max(1, min(50, limit)), max_id=int(donor.oldest_message_id)):
             msgs.append(m)
     msgs.sort(key=lambda m: int(getattr(m, "id", 0)))
+    tail_top_mid = max((int(getattr(m, "id", 0) or 0) for m in msgs), default=0) if initial_tail else 0
     peeked = False
-    if is_backfill and msgs:
-        msgs, peeked = await _peek_deeper_backfill_if_needed(client, entity, donor, msgs, db)
+    if (is_backfill or initial_tail) and msgs:
+        msgs, peeked = await _peek_deeper_backfill_if_needed(
+            client, entity, donor, msgs, db, topic_titles=topic_titles if is_forum else None
+        )
 
     scanned = forwarded = skipped = errors = 0
     broke_early = False
     items_out: list[dict[str, Any]] = []
-    prev_series: dict[str, Any] | None = None
+    prev_series_by_topic: dict[int | None, dict[str, Any]] = {}
     meta_cache: dict[tuple[str, int | None, str], dict[str, Any]] = {}
     seen_movie_tmdb_ids: set[int] = set()
     first_error_mid: int | None = None
@@ -1153,9 +1226,18 @@ async def scan_donor_channel_with_client(
             file_size_bytes=fsize,
         )
         parsed["msg_id"] = mid
-        parsed = resolve_series_post_context(parsed, prev_series)
+        topic_key = _extract_msg_topic_id(m) if is_forum else None
+        if is_forum and not parsed.get("title") and topic_key and topic_key in topic_titles:
+            topic_clean = clean_scraped_title(_strip_channel_noise(topic_titles[topic_key]))
+            t_title = (topic_clean.get("title") or "").strip()
+            if t_title:
+                parsed["title"] = t_title
+                parsed["year"] = parsed.get("year") or topic_clean.get("year")
+                if parsed.get("episode_number") is not None:
+                    parsed["media_type"] = "series"
+        parsed = resolve_series_post_context(parsed, prev_series_by_topic.get(topic_key))
         if parsed.get("media_type") == "series" and parsed.get("title") and not parsed.get("skip_reason"):
-            prev_series = parsed
+            prev_series_by_topic[topic_key] = parsed
 
         if parsed.get("skip_reason") or not parsed.get("title"):
             skipped += 1
@@ -1286,16 +1368,22 @@ async def scan_donor_channel_with_client(
             items_out.append({"msg_id": mid, "title": parsed["title"], "status": f"error:{str(exc)[:120]}"})
 
     if not dry_run:
-        commit_max_id = (first_error_mid - 1) if (first_error_mid is not None and not is_backfill) else max_msg_id
-        if commit_max_id > int(donor.newest_message_id or 0):
-            donor.newest_message_id = commit_max_id
-        if (
-            min_msg_id > 0
-            and not peeked
-            and (not is_backfill or (not broke_early and first_error_mid is None))
-            and (int(donor.oldest_message_id or 0) == 0 or min_msg_id < int(donor.oldest_message_id or 0))
-        ):
-            donor.oldest_message_id = min_msg_id
+        if initial_tail and peeked and tail_top_mid > 0:
+            if tail_top_mid > int(donor.newest_message_id or 0):
+                donor.newest_message_id = tail_top_mid
+            if int(donor.oldest_message_id or 0) == 0:
+                donor.oldest_message_id = tail_top_mid + 1
+        else:
+            commit_max_id = (first_error_mid - 1) if (first_error_mid is not None and not is_backfill) else max_msg_id
+            if commit_max_id > int(donor.newest_message_id or 0):
+                donor.newest_message_id = commit_max_id
+            if (
+                min_msg_id > 0
+                and not peeked
+                and (not is_backfill or (not broke_early and first_error_mid is None))
+                and (int(donor.oldest_message_id or 0) == 0 or min_msg_id < int(donor.oldest_message_id or 0))
+            ):
+                donor.oldest_message_id = min_msg_id
     donor.last_status = "ready"
     err_msgs = [str(it.get("status")) for it in items_out if str(it.get("status") or "").startswith("error:")]
     donor.last_error = ("; ".join(err_msgs)[:500] if err_msgs else None)
