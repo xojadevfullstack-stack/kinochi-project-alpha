@@ -1509,6 +1509,33 @@ async def test_vision_gate_strict_identity_rejects_inconclusive_low_confidence()
     assert ok_strict is False
     assert err_strict is not None
 
+    med_unconfirmed = SimpleNamespace(
+        extract_frames_from_message=AsyncMock(return_value=["frame1"]),
+        verify_content=AsyncMock(
+            return_value={
+                "is_match": True,
+                "confidence": "MEDIUM",
+                "detected_title": "",
+                "detected_season": None,
+                "detected_episode": None,
+                "reason": "Generic night scene",
+            }
+        ),
+    )
+    ok_med, err_med = await verify_autopilot_media_vision(
+        client=SimpleNamespace(),
+        verifier=med_unconfirmed,
+        storage_msg=SimpleNamespace(media=True),
+        title="Yigitlar (The Boys, 2019)",
+        kind="series",
+        season_number=2,
+        episode_number=3,
+        expected_aliases=["Yigitlar", "The Boys"],
+        strict_identity=True,
+    )
+    assert ok_med is False
+    assert err_med is not None
+
 
 @pytest.mark.asyncio
 async def test_scan_donor_yearless_short_pre_dup_enables_strict_vision():

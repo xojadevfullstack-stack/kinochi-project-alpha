@@ -324,10 +324,7 @@ async def verify_autopilot_media_vision(
 
         if strict_identity and (
             not is_match
-            or (
-                confidence == "LOW"
-                and not _is_detected_title_alias(title, det_title, extra_aliases=expected_aliases)
-            )
+            or not _is_detected_title_alias(title, det_title, extra_aliases=expected_aliases)
         ):
             err_msg = (
                 f"Vision Strict Identity Unconfirmed ({len(frames)} frames): Kutilgan '{title}', "
