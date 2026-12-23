@@ -1803,7 +1803,10 @@ async def _restore_one_topic_episode(
         episode_id=ep_id, language=parsed.get("language") or "O'zbekcha", telegram_file_id=bot_file_id,
         storage_channel_message_id=sent.id, file_size_bytes=parsed.get("file_size_bytes"), quality=parsed.get("quality"),
     )
-    await promote_to_published(db, series_row, source="topic_restore", source_key=f"series:{series_row.id}:S{s_num}E{ep_num}")
+    from app.infrastructure.db.models.series import SeriesModel
+
+    live_series = (await db.get(SeriesModel, int(series_row.id))) or series_row
+    await promote_to_published(db, live_series, source="topic_restore", source_key=f"series:{series_row.id}:S{s_num}E{ep_num}")
     await db.commit()
 
     ep_row = await db.get(EpisodeModel, ep_id)
@@ -1830,16 +1833,32 @@ async def restore_series_from_topic_with_client(
     progress_cb: Any = None,
 ) -> dict[str, Any]:
     """Chronologically scan a series forum topic and restore missing episodes sorted by (season, episode)."""
+    from types import SimpleNamespace
     from app.core.quota_budget import trim_process_memory
 
     series_row, src_row, existing = await _load_series_restore_context(db, series_id)
     if not series_row or not src_row or not getattr(src_row, "chat_id", None) or not getattr(src_row, "topic_id", None):
         return {"restored": 0, "remaining": 0, "skipped": 0, "errors": 0, "last_error": None}
 
-    peer = await client.get_input_entity(int(src_row.chat_id))
+    series_title = str(getattr(series_row, "title", None) or f"Serial #{series_id}")
+    series_snap = SimpleNamespace(
+        id=int(getattr(series_row, "id", series_id)),
+        title=series_title,
+        original_title=getattr(series_row, "original_title", None),
+        title_en=getattr(series_row, "title_en", None),
+        release_year=getattr(series_row, "release_year", None),
+        source_id=getattr(series_row, "source_id", None),
+    )
+    src_snap = SimpleNamespace(
+        id=getattr(src_row, "id", None),
+        chat_id=int(src_row.chat_id),
+        topic_id=int(src_row.topic_id),
+    )
+
+    peer = await client.get_input_entity(src_snap.chat_id)
     cur_season = 1
     candidates: dict[tuple[int, int], tuple[int, Any, dict[str, Any]]] = {}
-    async for m in client.iter_messages(peer, reply_to=int(src_row.topic_id), reverse=True, limit=250):
+    async for m in client.iter_messages(peer, reply_to=src_snap.topic_id, reverse=True, limit=250):
         if not _is_video_msg(m):
             continue
         raw_text = (getattr(m, "text", None) or getattr(m, "message", None) or "").strip()
@@ -1871,9 +1890,9 @@ async def restore_series_from_topic_with_client(
             break
         key = (int(parsed["season_number"]), int(parsed["episode_number"]))
         if progress_cb:
-            await progress_cb(f"{series_row.title} ({key[0]}-mavsum, {key[1]}-qism)", 60)
+            await progress_cb(f"{series_title} ({key[0]}-mavsum, {key[1]}-qism)", 60)
         try:
-            ok = await _restore_one_topic_episode(client, db, series_row, m, parsed, tmdb_seasons=tmdb_seasons, src_row=src_row)
+            ok = await _restore_one_topic_episode(client, db, series_snap, m, parsed, tmdb_seasons=tmdb_seasons, src_row=src_snap)
             restored += 1 if ok else 0
             skipped += 0 if ok else 1
         except Exception as ep_err:
@@ -1930,12 +1949,15 @@ async def process_donor_channel_requests() -> int:
                 mode = d.last_status
                 try:
                     if mode == "restore_topic_requested" and str(d.channel_ref or "").startswith("restore:series:"):
-                        sid = int(str(d.channel_ref).split(":")[-1])
-                        async def _rest_cb(lbl: str, pct: int) -> None:
-                            await report_donor_live_activity(state="running", donor=d, title=lbl, media_type="series", stage="Topicdan qism tiklanmoqda", progress_pct=pct)
+                        from types import SimpleNamespace
 
-                        async with get_render_media_lock():
-                            r_res = await restore_series_from_topic_with_client(client, db, series_id=sid, max_forward=4, progress_cb=_rest_cb)
+                        sid = int(str(d.channel_ref).split(":")[-1])
+                        d_snap = SimpleNamespace(id=d.id, channel_ref=d.channel_ref, title=d.title)
+                        async def _rest_cb(lbl: str, pct: int) -> None:
+                            await report_donor_live_activity(state="running", donor=d_snap, title=lbl, media_type="series", stage="Topicdan qism tiklanmoqda", progress_pct=pct)
+
+                        async with get_render_media_lock(), async_session_factory() as restore_db:
+                            r_res = await restore_series_from_topic_with_client(client, restore_db, series_id=sid, max_forward=4, progress_cb=_rest_cb)
                         d.total_forwarded = int(d.total_forwarded or 0) + int(r_res["restored"])
                         d.last_scanned_at = datetime.now(timezone.utc)
                         d.last_status = "restore_topic_requested" if (r_res["remaining"] > 0 and r_res["restored"] > 0) else ("ready" if r_res["errors"] == 0 else "error")

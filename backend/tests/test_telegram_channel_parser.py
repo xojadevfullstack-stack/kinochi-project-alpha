@@ -1602,6 +1602,61 @@ async def test_restore_series_from_topic_records_last_error_rolls_back_and_caps_
         assert "vision_mismatch:Supernatural" in (res.get("last_error") or "")
 
 
+@pytest.mark.asyncio
+async def test_restore_series_from_topic_survives_rollback_expiration_without_missing_greenlet():
+    from scraper.telegram_channel_parser import restore_series_from_topic_with_client
+
+    msgs = [
+        SimpleNamespace(id=10 + i, text=f"Yigitlar 2-mavsum {i}-qism", message=f"Yigitlar 2-mavsum {i}-qism", video=True, media=True, file=SimpleNamespace(name=f"{i}.mp4", size=200_000_000, duration=3600, mime_type="video/mp4"))
+        for i in range(3, 5)
+    ]
+
+    class _FakeClient:
+        async def get_input_entity(self, chat_id):
+            return chat_id
+
+        async def iter_messages(self, *_a, **_kw):
+            for m in msgs:
+                yield m
+
+    class _FakeDB:
+        def __init__(self):
+            self.expired = False
+
+        async def rollback(self):
+            self.expired = True
+
+    fake_db = _FakeDB()
+
+    class _ExpiringORM:
+        def __init__(self):
+            self._title = "Yigitlar"
+            self.id = 1000
+            self.original_title = "The Boys"
+            self.title_en = "The Boys"
+            self.release_year = 2019
+            self.source_id = 1049
+
+        @property
+        def title(self):
+            if fake_db.expired:
+                raise RuntimeError("greenlet_spawn has not been called")
+            return self._title
+
+    fake_series = _ExpiringORM()
+    fake_source = SimpleNamespace(id=1049, chat_id=-1003847632555, topic_id=3041)
+
+    with (
+        patch("scraper.telegram_channel_parser._load_series_restore_context", new=AsyncMock(return_value=(fake_series, fake_source, set()))),
+        patch("scraper.telegram_channel_parser._resolve_existing_series_tmdb_and_seasons", new=AsyncMock(return_value=(76479, {2: 8}))),
+        patch("scraper.telegram_channel_parser._restore_one_topic_episode", new=AsyncMock(side_effect=ValueError("duration_missing"))),
+    ):
+        res = await restore_series_from_topic_with_client(_FakeClient(), fake_db, series_id=1000, max_forward=2, progress_cb=AsyncMock())
+        assert res["errors"] == 2
+        assert "duration_missing" in (res.get("last_error") or "")
+
+
+
 
 
 
