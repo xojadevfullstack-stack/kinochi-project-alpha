@@ -364,7 +364,12 @@ async def _run_post_upload_gates(
         "season_number": parsed.get("season_number"),
         "episode_number": parsed.get("episode_number"),
     }
-    ok, defects = final_check(kind, payload, {"runtime": meta.get("runtime"), "duration": dur_val})
+    meta_for_gate: dict[str, Any] = {"runtime": meta.get("runtime"), "duration": dur_val}
+    sc = _build_season_counts_map(meta.get("tmdb_seasons") or meta.get("season_counts"))
+    s_cur = parsed.get("season_number")
+    if kind == "episode" and s_cur is not None and int(s_cur) in sc:
+        meta_for_gate["tmdb_season_episode_count"] = sc[int(s_cur)]
+    ok, defects = final_check(kind, payload, meta_for_gate)
     if not ok:
         raise ValueError("; ".join(d.get("code", "invalid") for d in defects))
 
@@ -462,22 +467,35 @@ async def _send_topic_indexed_via_bot(chat_id: int, topic_id: int | None, reply_
 
         token = (getattr(_cfg, "BOT_TOKEN", "") or os.getenv("BOT_TOKEN", "") or "").strip()
         if not token:
+            logger.warning("Donor topic Bot API reply skipped: BOT_TOKEN empty")
             return False
         import httpx
 
-        payload: dict[str, Any] = {
+        base_payload: dict[str, Any] = {
             "chat_id": int(chat_id),
             "text": text_html,
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
-            "reply_to_message_id": int(reply_to_msg_id),
         }
         if topic_id:
-            payload["message_thread_id"] = int(topic_id)
-        async with httpx.AsyncClient(timeout=8.0) as http:
-            r = await http.post(f"https://api.telegram.org/bot{token}/sendMessage", json=payload)
-            return r.status_code == 200 and bool((r.json() or {}).get("ok"))
-    except Exception:
+            base_payload["message_thread_id"] = int(topic_id)
+        async with httpx.AsyncClient(timeout=10.0) as http:
+            r = await http.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={**base_payload, "reply_to_message_id": int(reply_to_msg_id)},
+            )
+            if r.status_code == 200 and bool((r.json() or {}).get("ok")):
+                return True
+            if r.status_code == 400 and topic_id:
+                r2 = await http.post(f"https://api.telegram.org/bot{token}/sendMessage", json=base_payload)
+                if r2.status_code == 200 and bool((r2.json() or {}).get("ok")):
+                    return True
+                logger.warning("Donor topic Bot API fallback failed (%s): %s", r2.status_code, r2.text[:200])
+                return False
+            logger.warning("Donor topic Bot API reply failed (%s): %s", r.status_code, r.text[:200])
+            return False
+    except Exception as exc:
+        logger.warning("Donor topic Bot API reply error: %s", exc)
         return False
 
 
@@ -522,8 +540,8 @@ async def _ensure_and_send_topic(
                 if not sent_ok:
                     try:
                         await client.send_message(peer, msg_text, reply_to=sent_topic.id, parse_mode="html", link_preview=False)
-                    except Exception:
-                        pass
+                    except Exception as fb_err:
+                        logger.warning("Donor topic Telethon fallback reply failed (topic=%s): %s", topic_id, fb_err)
             return topic_chat, int(topic_id)
     except Exception as exc:
         logger.debug("Donor topic forward skipped: %s", exc)
@@ -554,6 +572,7 @@ _SKIP_REASON_LABELS: dict[str, str] = {
     "runtime_mismatch": "davomiylik mos emas",
     "tmdb_type_mismatch": "tur mos emas",
     "series_no_episode_number": "qism raqami yo'q",
+    "episode_count_exceeds_tmdb": "qism raqami xato",
 }
 
 
@@ -985,6 +1004,83 @@ async def _fetch_forum_topic_titles(client: Any, entity: Any) -> dict[int, str]:
         return {}
 
 
+def _build_season_counts_map(seasons_raw: Any) -> dict[int, int]:
+    """Normalize list/dict TMDb season metadata into {season_number: episode_count}."""
+    if isinstance(seasons_raw, dict):
+        return {int(k): int(v) for k, v in seasons_raw.items() if str(k).isdigit() and int(v or 0) > 0}
+    out: dict[int, int] = {}
+    for s in seasons_raw or []:
+        if isinstance(s, dict):
+            sn, cnt = s.get("season_number"), s.get("episode_count")
+            if sn is not None and int(sn) > 0 and int(cnt or 0) > 0:
+                out[int(sn)] = int(cnt)
+    return out
+
+
+def normalize_series_episode_number(
+    season_number: int,
+    episode_number: int,
+    season_ep_counts: dict[int, int],
+) -> tuple[int, str | None]:
+    """Convert cumulative episode numbers (e.g. S7E134 -> S7E2) or reject impossible bounds."""
+    s = int(season_number or 1)
+    ep = int(episode_number)
+    s_count = int(season_ep_counts.get(s) or 0)
+    if s_count <= 0 or ep <= s_count:
+        return ep, None
+    if s > 1 and all(int(season_ep_counts.get(k) or 0) > 0 for k in range(1, s)):
+        cum_before = sum(int(season_ep_counts[k]) for k in range(1, s))
+        if cum_before < ep <= cum_before + s_count:
+            return ep - cum_before, None
+    return ep, "episode_count_exceeds_tmdb"
+
+
+async def _resolve_existing_series_tmdb_and_seasons(db: Any, series_id: int) -> tuple[int | None, dict[int, int]]:
+    """Fetch real SeriesModel.tmdb_id and TMDb (or DB fallback) season episode counts."""
+    real_tmdb_id: int | None = None
+    db_counts: dict[int, int] = {}
+    try:
+        from sqlalchemy import func as sa_func, select as sa_select
+        from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
+        from app.infrastructure.db.session import async_session_factory
+
+        async def _load(sess: Any) -> None:
+            nonlocal real_tmdb_id
+            row = await sess.get(SeriesModel, int(series_id))
+            if row and getattr(row, "tmdb_id", None):
+                real_tmdb_id = int(row.tmdb_id)
+            ep_rows = (
+                await sess.execute(
+                    sa_select(SeasonModel.season_number, sa_func.max(EpisodeModel.episode_number))
+                    .join(EpisodeModel, EpisodeModel.season_id == SeasonModel.id)
+                    .where(SeasonModel.series_id == int(series_id), SeasonModel.season_number > 0)
+                    .group_by(SeasonModel.season_number)
+                )
+            ).all()
+            for sn, mx in ep_rows:
+                if sn is not None and mx is not None and int(mx) > 0 and int(mx) <= 60:
+                    db_counts[int(sn)] = int(mx)
+
+        if db is not None:
+            await _load(db)
+        else:
+            async with async_session_factory() as sess:
+                await _load(sess)
+    except Exception:
+        pass
+
+    tmdb_counts: dict[int, int] = {}
+    if real_tmdb_id:
+        try:
+            from app.infrastructure.external.tmdb_client import tmdb_client
+
+            details = await tmdb_client.get_details(tmdb_id=int(real_tmdb_id), content_type="tv")
+            tmdb_counts = _build_season_counts_map((details or {}).get("seasons"))
+        except Exception:
+            pass
+    return real_tmdb_id, (tmdb_counts or db_counts)
+
+
 async def _get_existing_season_episodes(db: Any, title: str, season_number: int) -> set[int]:
     """Return episode numbers with stored translations across multilingual title aliases."""
     clean_t = (title or "").strip()
@@ -1265,12 +1361,14 @@ async def scan_donor_channel_with_client(
                 )
                 matched_id = getattr(pre_dup, "matched_id", None)
                 if getattr(pre_dup, "is_duplicate", False) and matched_id and getattr(pre_dup, "match_type", None) in ("tmdb_id", "exact_slug"):
+                    real_tid, s_counts = await _resolve_existing_series_tmdb_and_seasons(db, int(matched_id))
                     meta = {
                         "existing_series_id": int(matched_id),
-                        "tmdb_id": int(matched_id),
+                        "tmdb_id": real_tid or int(matched_id),
                         "title": getattr(pre_dup, "matched_title", None) or parsed["title"],
                         "release_year": getattr(pre_dup, "matched_year", None) or parsed.get("year"),
                         "tmdb_content_type": "series",
+                        "season_counts": s_counts,
                     }
             if meta is None:
                 meta = await enrich_movie_smart(
@@ -1325,6 +1423,18 @@ async def scan_donor_channel_with_client(
                 skipped += 1
                 items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "status": "series_no_episode_number"})
                 continue
+            season_counts = _build_season_counts_map(meta.get("season_counts") or meta.get("tmdb_seasons"))
+            if season_counts:
+                norm_ep, ep_err = normalize_series_episode_number(
+                    int(parsed.get("season_number") or 1),
+                    int(parsed["episode_number"]),
+                    season_counts,
+                )
+                if ep_err:
+                    skipped += 1
+                    items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "status": ep_err})
+                    continue
+                parsed["episode_number"] = norm_ep
             if dry_run:
                 forwarded += 1
                 items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "episode": parsed["episode_number"], "status": "dry_run_ready"})

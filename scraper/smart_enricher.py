@@ -1172,6 +1172,8 @@ async def enrich_movie_smart(
                     matched_tmdb["adult"] = True
                 metadata["tmdb_id"] = tmdb_id
                 metadata["tmdb_content_type"] = tmdb_type
+                if details.get("seasons"):
+                    metadata["tmdb_seasons"] = details["seasons"]
                 if details.get("tmdb_status"):
                     metadata["tmdb_status"] = details["tmdb_status"]
                 if "in_production" in details:

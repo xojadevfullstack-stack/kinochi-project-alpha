@@ -1165,6 +1165,131 @@ async def test_supergroup_forum_isolates_topics_and_inherits_topic_title():
         assert seen_titles == ["Ko'rkam yigitlar", "Qashqirlar makoni"]
 
 
+def test_normalize_series_episode_number_maps_cumulative_and_rejects_impossible():
+    from scraper.telegram_channel_parser import normalize_series_episode_number
+
+    tvd_seasons = {1: 22, 2: 22, 3: 22, 4: 22, 5: 22, 6: 22, 7: 22, 8: 16}
+    assert normalize_series_episode_number(7, 134, tvd_seasons) == (2, None)
+    assert normalize_series_episode_number(7, 135, tvd_seasons) == (3, None)
+    assert normalize_series_episode_number(7, 22, tvd_seasons) == (22, None)
+    assert normalize_series_episode_number(7, 999, tvd_seasons) == (999, "episode_count_exceeds_tmdb")
+    assert normalize_series_episode_number(1, 229, {1: 1122}) == (229, None)
+
+
+@pytest.mark.asyncio
+async def test_scan_donor_normalizes_cumulative_episode_and_blocks_exceeding_season_bound():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=1,
+        channel_ref="kinobazabor_seriallar",
+        telegram_chat_id=-1001,
+        title="KINO BAZA SERIALLAR",
+        media_type_hint="series",
+        min_year=None,
+        newest_message_id=4100,
+        oldest_message_id=4090,
+        total_forwarded=0,
+        last_status="ready",
+        last_error=None,
+    )
+    msg_ok = SimpleNamespace(
+        id=4101,
+        text="Vampirlar kundaligi 7-mavsum 134-qism",
+        message="Vampirlar kundaligi 7-mavsum 134-qism",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="vampir_134.mp4", size=900_000_000, duration=2600, mime_type="video/mp4"),
+    )
+    msg_bad = SimpleNamespace(
+        id=4102,
+        text="Vampirlar kundaligi 7-mavsum 999-qism",
+        message="Vampirlar kundaligi 7-mavsum 999-qism",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="vampir_999.mp4", size=900_000_000, duration=2600, mime_type="video/mp4"),
+    )
+
+    class _FakeClient:
+        async def get_entity(self, *_a, **_kw):
+            return SimpleNamespace(id=1001, title="KINO BAZA SERIALLAR", noforwards=False, forum=False)
+
+        async def iter_messages(self, *_a, **_kw):
+            for m in (msg_ok, msg_bad):
+                yield m
+
+    class _FakeDup:
+        async def refresh_cache(self):
+            return None
+
+        async def check(self, title="", year=None, original_title=None, media_type="tv", tmdb_id=None):
+            if media_type == "tv":
+                return SimpleNamespace(is_duplicate=True, matched_id=1004, match_type="tmdb_id", matched_title="Vampir kundaligi", matched_year=2009)
+            return SimpleNamespace(is_duplicate=False, matched_id=None, match_type=None)
+
+    captured_eps = []
+
+    async def _fake_pub(_client, _msg, parsed, _meta, _src, **_kw):
+        captured_eps.append((parsed["season_number"], parsed["episode_number"]))
+        return 1004, True
+
+    season_counts = {1: 22, 2: 22, 3: 22, 4: 22, 5: 22, 6: 22, 7: 22, 8: 16}
+    with (
+        patch("scraper.telegram_channel_parser._resolve_existing_series_tmdb_and_seasons", new=AsyncMock(return_value=(18165, season_counts))),
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=AsyncMock(side_effect=_fake_pub)),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(_FakeClient(), donor, db=None, dup_checker=_FakeDup(), limit=10, dry_run=False)
+        assert captured_eps == [(7, 2)]
+        assert res["forwarded"] == 1
+        assert res["skipped"] == 1
+        assert any(it.get("status") == "episode_count_exceeds_tmdb" for it in res["items"])
+
+
+@pytest.mark.asyncio
+async def test_send_topic_indexed_via_bot_retries_thread_without_reply_to_on_400():
+    from scraper.telegram_channel_parser import _send_topic_indexed_via_bot
+
+    calls = []
+
+    class _Resp:
+        def __init__(self, status_code, data):
+            self.status_code = status_code
+            self._data = data
+            self.text = str(data)
+
+        def json(self):
+            return self._data
+
+    class _FakeHttp:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def post(self, _url, json=None, **_kw):
+            calls.append(dict(json or {}))
+            if len(calls) == 1:
+                return _Resp(400, {"ok": False, "description": "Bad Request: message to be replied not found"})
+            return _Resp(200, {"ok": True, "result": {"message_id": 999}})
+
+    with (
+        patch("app.core.config.settings.BOT_TOKEN", "123:test"),
+        patch("httpx.AsyncClient", _FakeHttp),
+    ):
+        ok = await _send_topic_indexed_via_bot(-1003847632555, 3493, 888, "<b>ok</b>")
+        assert ok is True
+        assert len(calls) == 2
+        assert "reply_to_message_id" in calls[0]
+        assert "reply_to_message_id" not in calls[1]
+        assert calls[1]["message_thread_id"] == 3493
+
+
+
 
 
 
