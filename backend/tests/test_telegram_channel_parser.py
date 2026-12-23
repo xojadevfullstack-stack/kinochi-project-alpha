@@ -1438,6 +1438,171 @@ async def test_send_topic_indexed_via_bot_retries_thread_without_reply_to_on_400
         assert calls[1]["message_thread_id"] == 3493
 
 
+@pytest.mark.asyncio
+async def test_vision_gate_rejects_low_confidence_concrete_mismatch():
+    from scraper.autopilot_vision_gate import verify_autopilot_media_vision
+
+    verifier = SimpleNamespace(
+        extract_frames_from_message=AsyncMock(return_value=["frame1"]),
+        verify_content=AsyncMock(
+            return_value={
+                "is_match": False,
+                "confidence": "LOW",
+                "detected_title": "Supernatural",
+                "detected_season": 2,
+                "detected_episode": 6,
+                "reason": "Two brothers driving a black Impala",
+            }
+        ),
+    )
+    ok, err = await verify_autopilot_media_vision(
+        client=SimpleNamespace(),
+        verifier=verifier,
+        storage_msg=SimpleNamespace(media=True),
+        title="Yigitlar (The Boys, 2019)",
+        kind="series",
+        season_number=2,
+        episode_number=6,
+    )
+    assert ok is False
+    assert "Supernatural" in (err or "")
+
+
+@pytest.mark.asyncio
+async def test_vision_gate_strict_identity_rejects_inconclusive_low_confidence():
+    from scraper.autopilot_vision_gate import verify_autopilot_media_vision
+
+    verifier = SimpleNamespace(
+        extract_frames_from_message=AsyncMock(return_value=["frame1"]),
+        verify_content=AsyncMock(
+            return_value={
+                "is_match": True,
+                "confidence": "LOW",
+                "detected_title": "",
+                "detected_season": None,
+                "detected_episode": None,
+                "reason": "Dark corridor scene with nothing to disprove expected series",
+            }
+        ),
+    )
+    ok_loose, _ = await verify_autopilot_media_vision(
+        client=SimpleNamespace(),
+        verifier=verifier,
+        storage_msg=SimpleNamespace(media=True),
+        title="Gravity Falls (2012)",
+        kind="series",
+        season_number=2,
+        episode_number=1,
+    )
+    assert ok_loose is True
+
+    ok_strict, err_strict = await verify_autopilot_media_vision(
+        client=SimpleNamespace(),
+        verifier=verifier,
+        storage_msg=SimpleNamespace(media=True),
+        title="Yigitlar (The Boys, 2019)",
+        kind="series",
+        season_number=2,
+        episode_number=6,
+        strict_identity=True,
+    )
+    assert ok_strict is False
+    assert err_strict is not None
+
+
+@pytest.mark.asyncio
+async def test_scan_donor_yearless_short_pre_dup_enables_strict_vision():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=1,
+        channel_ref="kinobazabor_seriallar",
+        telegram_chat_id=-1001,
+        title="KINO BAZA SERIALLAR",
+        media_type_hint="series",
+        min_year=None,
+        newest_message_id=4610,
+        oldest_message_id=4077,
+        total_forwarded=0,
+        last_status="ready",
+        last_error=None,
+    )
+    msg = SimpleNamespace(
+        id=4611,
+        text="Yigitlar 2-mavsum 6-qism",
+        message="Yigitlar 2-mavsum 6-qism",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="ep6.mp4", size=200_000_000, duration=2500, mime_type="video/mp4"),
+    )
+
+    class _FakeClient:
+        async def get_entity(self, *_a, **_kw):
+            return SimpleNamespace(id=1001, title="KINO BAZA SERIALLAR", noforwards=False, forum=False)
+
+        async def iter_messages(self, *_a, **_kw):
+            yield msg
+
+    class _FakeDup:
+        async def refresh_cache(self):
+            return None
+
+        async def check(self, title="", year=None, original_title=None, media_type="tv", tmdb_id=None):
+            if media_type == "tv" and not tmdb_id:
+                return SimpleNamespace(is_duplicate=True, matched_id=1000, match_type="exact_slug", matched_title="Yigitlar", matched_year=2019)
+            return SimpleNamespace(is_duplicate=False, matched_id=None, match_type=None)
+
+    pub_mock = AsyncMock(return_value=(1000, True))
+    with (
+        patch("scraper.telegram_channel_parser._resolve_existing_series_tmdb_and_seasons", new=AsyncMock(return_value=(76479, {1: 8, 2: 8}))),
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=pub_mock),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(_FakeClient(), donor, db=None, dup_checker=_FakeDup(), limit=10, dry_run=False)
+        assert res["forwarded"] == 1
+        assert pub_mock.await_args.args[3].get("require_strict_vision") is True
+
+
+@pytest.mark.asyncio
+async def test_restore_series_from_topic_records_last_error_rolls_back_and_caps_errors():
+    from scraper.telegram_channel_parser import restore_series_from_topic_with_client
+
+    msgs = [
+        SimpleNamespace(id=10 + i, text=f"Yigitlar 2-mavsum {i}-qism", message=f"Yigitlar 2-mavsum {i}-qism", video=True, media=True, file=SimpleNamespace(name=f"{i}.mp4", size=200_000_000, duration=3600, mime_type="video/mp4"))
+        for i in range(3, 8)
+    ]
+
+    class _FakeClient:
+        async def get_input_entity(self, chat_id):
+            return chat_id
+
+        async def iter_messages(self, *_a, **_kw):
+            for m in msgs:
+                yield m
+
+    class _FakeDB:
+        def __init__(self):
+            self.rollbacks = 0
+
+        async def rollback(self):
+            self.rollbacks += 1
+
+    fake_db = _FakeDB()
+    fake_series = SimpleNamespace(id=1000, title="Yigitlar", original_title="The Boys", title_en="The Boys", release_year=2019, source_id=1049)
+    fake_source = SimpleNamespace(id=1049, chat_id=-1003847632555, topic_id=3041)
+
+    with (
+        patch("scraper.telegram_channel_parser._load_series_restore_context", new=AsyncMock(return_value=(fake_series, fake_source, set()))),
+        patch("scraper.telegram_channel_parser._resolve_existing_series_tmdb_and_seasons", new=AsyncMock(return_value=(76479, {2: 8}))),
+        patch("scraper.telegram_channel_parser._restore_one_topic_episode", new=AsyncMock(side_effect=ValueError("vision_mismatch:Supernatural"))),
+    ):
+        res = await restore_series_from_topic_with_client(_FakeClient(), fake_db, series_id=1000, max_forward=2)
+        assert res["errors"] == 2
+        assert fake_db.rollbacks == 2
+        assert "vision_mismatch:Supernatural" in (res.get("last_error") or "")
+
+
+
 
 
 

@@ -314,6 +314,7 @@ async def _verify_vision_match(
     original_title: str | None = None,
     title_en: str | None = None,
     release_year: int | None = None,
+    strict_identity: bool = False,
 ) -> None:
     from app.core.gemini_keys import resolve_gemini_keys
 
@@ -343,6 +344,7 @@ async def _verify_vision_match(
         num_frames=4,
         chunk_size_mb=18,
         expected_aliases=aliases,
+        strict_identity=strict_identity,
     )
     if not v_ok:
         err_str = str(v_err or "vision_mismatch")
@@ -995,6 +997,7 @@ async def _publish_forwarded_series_episode(
                 original_title=orig_t,
                 title_en=en_t,
                 release_year=rel_yr,
+                strict_identity=bool(meta.get("require_strict_vision")),
             )
         except Exception:
             await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
@@ -1511,6 +1514,7 @@ async def scan_donor_channel_with_client(
                         "release_year": matched_yr or parsed_yr,
                         "tmdb_content_type": "series",
                         "season_counts": s_counts,
+                        "require_strict_vision": bool(not parsed_yr and len(parsed["title"].split()) <= 1),
                     }
             if meta is None:
                 meta = await enrich_movie_smart(
@@ -1824,11 +1828,13 @@ async def restore_series_from_topic_with_client(
     series_id: int,
     max_forward: int | None = 4,
     progress_cb: Any = None,
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """Chronologically scan a series forum topic and restore missing episodes sorted by (season, episode)."""
+    from app.core.quota_budget import trim_process_memory
+
     series_row, src_row, existing = await _load_series_restore_context(db, series_id)
     if not series_row or not src_row or not getattr(src_row, "chat_id", None) or not getattr(src_row, "topic_id", None):
-        return {"restored": 0, "remaining": 0, "skipped": 0, "errors": 0}
+        return {"restored": 0, "remaining": 0, "skipped": 0, "errors": 0, "last_error": None}
 
     peer = await client.get_input_entity(int(src_row.chat_id))
     cur_season = 1
@@ -1858,9 +1864,10 @@ async def restore_series_from_topic_with_client(
     ordered = [candidates[k] for k in sorted(candidates)]
     _, tmdb_seasons = await _resolve_existing_series_tmdb_and_seasons(db, series_id) if db is not None else (None, {})
     restored = skipped = errors = 0
+    last_err: str | None = None
     processed_keys: set[tuple[int, int]] = set()
     for _mid, m, parsed in ordered:
-        if max_forward is not None and restored >= int(max_forward):
+        if max_forward is not None and (restored >= int(max_forward) or errors >= int(max_forward)):
             break
         key = (int(parsed["season_number"]), int(parsed["episode_number"]))
         if progress_cb:
@@ -1869,11 +1876,26 @@ async def restore_series_from_topic_with_client(
             ok = await _restore_one_topic_episode(client, db, series_row, m, parsed, tmdb_seasons=tmdb_seasons, src_row=src_row)
             restored += 1 if ok else 0
             skipped += 0 if ok else 1
-        except Exception:
+        except Exception as ep_err:
             errors += 1
+            last_err = f"S{key[0]}E{key[1]}: {str(ep_err)[:220]}"
+            logger.warning("Topic restore failed series=%s %s", series_id, last_err)
+            if db is not None:
+                try:
+                    await db.rollback()
+                except Exception:
+                    pass
+        finally:
+            trim_process_memory()
         processed_keys.add(key)
 
-    return {"restored": restored, "remaining": max(0, len(ordered) - len(processed_keys)), "skipped": skipped, "errors": errors}
+    return {
+        "restored": restored,
+        "remaining": max(0, len(ordered) - len(processed_keys)),
+        "skipped": skipped,
+        "errors": errors,
+        "last_error": last_err,
+    }
 
 
 async def process_donor_channel_requests() -> int:
@@ -1916,8 +1938,8 @@ async def process_donor_channel_requests() -> int:
                             r_res = await restore_series_from_topic_with_client(client, db, series_id=sid, max_forward=4, progress_cb=_rest_cb)
                         d.total_forwarded = int(d.total_forwarded or 0) + int(r_res["restored"])
                         d.last_scanned_at = datetime.now(timezone.utc)
-                        d.last_status = "restore_topic_requested" if (r_res["remaining"] > 0 and r_res["restored"] > 0) else "ready"
-                        d.last_error = None if r_res["errors"] == 0 else f"restore_errors:{r_res['errors']}"
+                        d.last_status = "restore_topic_requested" if (r_res["remaining"] > 0 and r_res["restored"] > 0) else ("ready" if r_res["errors"] == 0 else "error")
+                        d.last_error = None if r_res["errors"] == 0 else (r_res.get("last_error") or f"restore_errors:{r_res['errors']}")
                         await db.commit()
                         await report_donor_live_activity(
                             state="idle",

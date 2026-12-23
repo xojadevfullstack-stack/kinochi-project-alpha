@@ -216,6 +216,7 @@ async def verify_autopilot_media_vision(
     expected_aliases: Optional[list[str]] = None,
     pre_extracted_frames: Optional[list[str]] = None,
     pre_verified_result: Optional[Dict[str, Any]] = None,
+    strict_identity: bool = False,
 ) -> Tuple[bool, Optional[str]]:
     """
     Avtopilot uchun yengil va xavfsiz AI Vision darvozasi:
@@ -316,9 +317,23 @@ async def verify_autopilot_media_vision(
         if not is_match and _is_detected_title_alias(title, det_title, extra_aliases=expected_aliases):
             is_match = True
 
-        if not is_match and confidence in ("HIGH", "MEDIUM") and not is_inconclusive_title:
+        if not is_match and not is_inconclusive_title:
             err_msg = f"Vision Mismatch ({len(frames)} frames): Kutilgan '{title}' S{season_number}E{episode_number}, lekin kadrda '{det_title}' ({reason})"
             logger.warning(f"🛑 VisionGate Rejected: {err_msg}")
+            return False, err_msg
+
+        if strict_identity and (
+            not is_match
+            or (
+                confidence == "LOW"
+                and not _is_detected_title_alias(title, det_title, extra_aliases=expected_aliases)
+            )
+        ):
+            err_msg = (
+                f"Vision Strict Identity Unconfirmed ({len(frames)} frames): Kutilgan '{title}', "
+                f"aniqlandi '{det_title or 'inconclusive'}' ({reason})"
+            )
+            logger.warning(f"🛑 VisionGate Strict Rejected: {err_msg}")
             return False, err_msg
 
         if confidence in ("HIGH", "MEDIUM") and kind == "series" and not is_promo_ui:
