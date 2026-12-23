@@ -263,22 +263,44 @@ def should_run_standalone_channel_digest(flags: Mapping[str, str | bool]) -> boo
     return not bool(flags.get("smm")) and (bool(flags.get("api")) or bool(flags.get("bot")))
 
 
+async def run_standalone_channel_digest_tick() -> int:
+    """Flush due channel_digest (and optional channel_announcer) directly without importing scraper.smm_worker."""
+    from app.core.channel_digest import flush_due_channel_digest
+    from app.infrastructure.db.session import async_session_factory
+
+    ann_on = os.getenv("CHANNEL_ANNOUNCE_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+    dig_on = os.getenv("CHANNEL_DIGEST_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+    sent = 0
+    async with async_session_factory() as db:
+        if ann_on:
+            from app.core.channel_announcer import flush_due_channel_announcements
+
+            sent += await flush_due_channel_announcements(db)
+        if dig_on:
+            sent += await flush_due_channel_digest(db)
+        await db.commit()
+    return sent
+
+
 async def safe_run_channel_digest_loop() -> None:
     """Run channel_digest + channel_announcer every 180s independently of SMM_AUTOPILOT_ENABLED."""
+    from app.core.bot_status import record_digest_loop_tick
+
     interval = max(60, int(os.getenv("CHANNEL_DIGEST_POLL_SEC", "180") or "180"))
-    startup_delay = max(0, int(os.getenv("CHANNEL_DIGEST_STARTUP_DELAY_SEC", "20") or "20"))
+    startup_delay = max(0, int(os.getenv("CHANNEL_DIGEST_STARTUP_DELAY_SEC", "15") or "15"))
+    record_digest_loop_tick(sent=0, error=None, running=True)
     if startup_delay > 0:
         await asyncio.sleep(startup_delay)
     while True:
         try:
-            from scraper.smm_worker import run_channel_announcer_cycle
-
-            sent = await run_channel_announcer_cycle()
+            sent = await run_standalone_channel_digest_tick()
+            record_digest_loop_tick(sent=sent, error=None, running=True)
             if sent:
                 logging.info("[DIGEST_LOOP] Kanalga %s ta e'lon/dayjest yuborildi", sent)
         except (KeyboardInterrupt, asyncio.CancelledError):
             raise
         except Exception as exc:
+            record_digest_loop_tick(sent=0, error=f"{type(exc).__name__}: {exc}", running=True)
             logging.warning("[DIGEST_LOOP] Kanal dayjest sikli xatosi (API/Bot faol qoladi): %s", exc)
         await asyncio.sleep(interval)
 

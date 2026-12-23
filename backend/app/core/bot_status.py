@@ -79,6 +79,24 @@ def record_auto_index_decision(
         del _auto_index_recent[:-10]
 
 
+_digest_loop_diag: dict = {"running": False, "last_tick_at": None, "last_sent": 0, "last_error": None}
+
+
+def record_digest_loop_tick(*, sent: int = 0, error: str | None = None, running: bool = True) -> None:
+    """Record non-secret runtime state of standalone channel_digest loop for /health diagnostics."""
+    _digest_loop_diag.update({
+        "running": bool(running),
+        "last_tick_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "last_sent": int(sent or 0),
+        "last_error": (str(error)[:200] if error else None),
+    })
+
+
+def get_digest_loop_diag() -> dict:
+    """Return latest standalone channel_digest loop status for /health."""
+    return dict(_digest_loop_diag)
+
+
 def get_auto_index_diag() -> dict:
     """Return non-secret auto_index runtime configuration and last 10 decisions."""
     return {

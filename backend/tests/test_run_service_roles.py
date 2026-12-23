@@ -142,3 +142,27 @@ def test_should_run_standalone_channel_digest_for_api_bot_without_smm():
     assert run_mod.should_run_standalone_channel_digest({"api": False, "bot": False, "smm": True}) is False
     assert run_mod.should_run_standalone_channel_digest({"api": True, "bot": True, "smm": True}) is False
     assert run_mod.should_run_standalone_channel_digest({"api": False, "bot": False, "catalog": True, "smm": False}) is False
+
+
+@pytest.mark.asyncio
+async def test_run_standalone_channel_digest_tick_flushes_even_if_announce_disabled(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    run_mod = _load_root_run_module()
+    monkeypatch.setenv("CHANNEL_ANNOUNCE_ENABLED", "0")
+    monkeypatch.setenv("CHANNEL_DIGEST_ENABLED", "1")
+
+    fake_db = AsyncMock()
+    cm = MagicMock()
+    cm.__aenter__ = AsyncMock(return_value=fake_db)
+    cm.__aexit__ = AsyncMock(return_value=False)
+
+    with (
+        patch("app.infrastructure.db.session.async_session_factory", return_value=cm),
+        patch("app.core.channel_digest.flush_due_channel_digest", new=AsyncMock(return_value=1)) as mock_digest,
+    ):
+        sent = await run_mod.run_standalone_channel_digest_tick()
+        assert sent == 1
+        mock_digest.assert_awaited_once_with(fake_db)
+        fake_db.commit.assert_awaited_once()
+

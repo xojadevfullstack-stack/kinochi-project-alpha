@@ -551,6 +551,7 @@ async def flush_due_channel_digest(
     cid = str(channel_id or (cfg.telegram_channel_id if cfg else None) or os.getenv("SMM_TELEGRAM_CHANNEL_ID", "")).strip()
     b_user = (bot_username or (cfg.bot_username if cfg else None) or settings.BOT_USERNAME).strip()
     if not tok or not cid:
+        logger.warning("Channel digest skipped: missing credentials (has_tok=%s, cid=%s)", bool(tok), bool(cid))
         return 0
 
     await _sync_today_published_for_digest(db, now)
@@ -614,7 +615,7 @@ async def flush_due_channel_digest(
             subtitle=b_user,
         )
         first_url = next((v.poster_url for v in chunk_views if v.poster_url), None)
-        ok, msg_id, _ = await _send_digest_telegram_message(
+        ok, msg_id, send_err = await _send_digest_telegram_message(
             bot_token=tok,
             chat_id=cid,
             text=text,
@@ -623,6 +624,7 @@ async def flush_due_channel_digest(
             poster_url=first_url,
         )
         if not ok:
+            logger.warning("Channel digest send failed (chat_id=%s): %s", cid, send_err)
             break
         if msg_id:
             sent_msg_ids.append(msg_id)
