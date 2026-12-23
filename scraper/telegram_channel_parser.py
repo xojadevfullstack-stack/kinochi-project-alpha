@@ -1,6 +1,7 @@
 """Universal Telegram Donor Channel Parser (Forward-Only, Zero-Download)."""
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
@@ -310,7 +311,9 @@ async def _verify_vision_match(
     season_number: int | None = None,
     episode_number: int | None = None,
 ) -> None:
-    if os.getenv("APP_ENV") == "testing" or not os.getenv("GEMINI_API_KEY", "").strip():
+    from app.core.gemini_keys import resolve_gemini_keys
+
+    if os.getenv("APP_ENV") == "testing" or not resolve_gemini_keys("vision"):
         return
     from scraper.autopilot_vision_gate import verify_autopilot_media_vision
     from scraper.video_verifier import VideoVerifier
@@ -327,8 +330,11 @@ async def _verify_vision_match(
         num_frames=3,
         chunk_size_mb=12,
     )
-    if not v_ok and not str(v_err or "").startswith("vision_unavailable:"):
-        raise ValueError(f"vision_mismatch:{v_err}")
+    if not v_ok:
+        err_str = str(v_err or "vision_mismatch")
+        if err_str.startswith("vision_unavailable:"):
+            raise ValueError(err_str)
+        raise ValueError(f"vision_mismatch:{err_str}")
 
 
 async def _run_post_upload_gates(
@@ -363,6 +369,118 @@ async def _run_post_upload_gates(
         raise ValueError("; ".join(d.get("code", "invalid") for d in defects))
 
 
+def _format_dur_uz(seconds: int | None) -> str:
+    if not seconds or int(seconds) <= 0:
+        return ""
+    total_min = int(round(int(seconds) / 60))
+    hours, mins = divmod(total_min, 60)
+    return f"{hours}s {mins}d" if hours else f"{mins}d"
+
+
+def _build_donor_indexed_reply(
+    *,
+    title: str,
+    year: int | None = None,
+    is_series: bool = False,
+    season_number: int | None = None,
+    episode_number: int | None = None,
+    code_label: str = "",
+    primary_code: str = "",
+    series_id: int | None = None,
+    language: str = "O'zbekcha",
+    duration_sec: int | None = None,
+    storage_msg_id: int | None = None,
+    media_id: int | None = None,
+    bot_username: str = "MediaPlusOfficialBot",
+    website_url: str = "https://kinochi-project-alpha.vercel.app",
+) -> str:
+    esc_title = html.escape(str(title or "Noma'lum"))
+    esc_lang = html.escape(str(language or "O'zbekcha"))
+    uname = (bot_username or "MediaPlusOfficialBot").strip().lstrip("@")
+    if uname == "kinochi_mvp_bot":
+        uname = "MediaPlusOfficialBot"
+    site_base = (website_url or "https://kinochi-project-alpha.vercel.app").rstrip("/")
+    dur_txt = _format_dur_uz(duration_sec)
+
+    if is_series:
+        ep_num = int(episode_number or 1)
+        s_num = int(season_number or 1)
+        ep_code = str(primary_code or code_label or "")
+        meta_parts = []
+        if dur_txt:
+            meta_parts.append(f"⏱ <b>Davomiyligi:</b> {dur_txt}")
+        meta_parts.append(f"💾 <b>Til:</b> {esc_lang}")
+        if storage_msg_id:
+            meta_parts.append(f"📦 <b>Storage:</b> #{storage_msg_id}")
+        links = [f'<a href="https://t.me/{html.escape(uname)}?start={html.escape(ep_code)}">Botda ochish</a>']
+        if series_id:
+            links.append(f'<a href="{html.escape(site_base)}/series/{series_id}">Saytda ko\'rish</a>')
+        return "\n".join([
+            f"✅ <b>{ep_num}-qism</b> saqlandi va indekslandi.",
+            f"📺 <b>{esc_title}</b> ({s_num}-mavsum)",
+            f"🔑 <b>Qism kodi:</b> <code>{html.escape(ep_code)}</code>  •  <b>Serial:</b> <code>s_{series_id}</code>",
+            "  •  ".join(meta_parts),
+            "🔗 " + "  •  ".join(links),
+        ])
+
+    year_part = f" ({int(year)})" if year else ""
+    short_p = str(primary_code or "").strip()
+    full_c = str(code_label or short_p).strip()
+    if "(" in full_c:
+        code_html = html.escape(full_c)
+    elif short_p and full_c and short_p != full_c:
+        code_html = f"<code>{html.escape(short_p)}</code> (<code>{html.escape(full_c)}</code>)"
+    else:
+        code_html = f"<code>{html.escape(short_p or full_c)}</code>"
+    meta_parts = []
+    if dur_txt:
+        meta_parts.append(f"⏱ <b>Davomiyligi:</b> {dur_txt}")
+    meta_parts.append(f"💾 <b>Til:</b> {esc_lang}")
+    storage_parts = []
+    if storage_msg_id:
+        storage_parts.append(f"📦 <b>Storage:</b> #{storage_msg_id}")
+    if media_id:
+        storage_parts.append(f"🆔 <b>ID:</b> #{media_id}")
+    links = [f'<a href="https://t.me/{html.escape(uname)}?start={html.escape(short_p or full_c)}">Botda ochish</a>']
+    if short_p or full_c:
+        links.append(f'<a href="{html.escape(site_base)}/movie/{html.escape(short_p or full_c)}">Saytda ko\'rish</a>')
+    lines = [
+        "✅ <b>Kino videosi saqlandi va indekslandi.</b>",
+        f"🎬 <b>{esc_title}</b>{year_part}",
+        f"🔑 <b>Kod:</b> {code_html}",
+        "  •  ".join(meta_parts),
+    ]
+    if storage_parts:
+        lines.append("  •  ".join(storage_parts))
+    lines.append("🔗 " + "  •  ".join(links))
+    return "\n".join(lines)
+
+
+async def _send_topic_indexed_via_bot(chat_id: int, topic_id: int | None, reply_to_msg_id: int, text_html: str) -> bool:
+    try:
+        from app.core.config import settings as _cfg
+
+        token = (getattr(_cfg, "BOT_TOKEN", "") or os.getenv("BOT_TOKEN", "") or "").strip()
+        if not token:
+            return False
+        import httpx
+
+        payload: dict[str, Any] = {
+            "chat_id": int(chat_id),
+            "text": text_html,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+            "reply_to_message_id": int(reply_to_msg_id),
+        }
+        if topic_id:
+            payload["message_thread_id"] = int(topic_id)
+        async with httpx.AsyncClient(timeout=8.0) as http:
+            r = await http.post(f"https://api.telegram.org/bot{token}/sendMessage", json=payload)
+            return r.status_code == 200 and bool((r.json() or {}).get("ok"))
+    except Exception:
+        return False
+
+
 async def _ensure_and_send_topic(
     client: Any,
     title: str,
@@ -374,6 +492,7 @@ async def _ensure_and_send_topic(
     existing_topic_id: int | None = None,
     is_series: bool = False,
     code_label: str | None = None,
+    reply_html: str | None = None,
 ) -> tuple[int | None, int | None]:
     from scraper.config import AUTO_TOPIC_CHAT_ID
 
@@ -397,16 +516,14 @@ async def _ensure_and_send_topic(
             peer = await client.get_input_entity(topic_chat)
             topic_caption = caption if "bazaga avtomatik indekslandi" in (caption or "").lower() else f"{caption}\n✅ <i>Bazaga avtomatik indekslandi</i>"
             sent_topic = await client.send_file(peer, file=media_to_send, caption=topic_caption, reply_to=topic_id, supports_streaming=True, parse_mode="html")
-            if code_label and getattr(sent_topic, "id", None):
-                try:
-                    await client.send_message(
-                        peer,
-                        f"✅ <b>Bazaga va saytga indekslandi!</b>\n🔑 <b>Kod:</b> <code>{code_label}</code>",
-                        reply_to=sent_topic.id,
-                        parse_mode="html",
-                    )
-                except Exception:
-                    pass
+            if (reply_html or code_label) and getattr(sent_topic, "id", None):
+                msg_text = reply_html or f"✅ <b>Bazaga va saytga indekslandi!</b>\n🔑 <b>Kod:</b> <code>{code_label}</code>"
+                sent_ok = await _send_topic_indexed_via_bot(topic_chat, int(topic_id), int(sent_topic.id), msg_text)
+                if not sent_ok:
+                    try:
+                        await client.send_message(peer, msg_text, reply_to=sent_topic.id, parse_mode="html", link_preview=False)
+                    except Exception:
+                        pass
             return topic_chat, int(topic_id)
     except Exception as exc:
         logger.debug("Donor topic forward skipped: %s", exc)
@@ -575,11 +692,29 @@ async def _publish_forwarded_movie(
         await maybe_enqueue_channel_digest(db, media_type="movie", media_id=movie.id)
         await db.commit()
 
-        m_code = getattr(m_obj, "code", None) or getattr(movie, "code", None)
+        from app.core.config import settings as _cfg
+
+        m_code = getattr(m_obj, "code", None) or getattr(movie, "code", None) or ""
+        m_short = getattr(m_obj, "short_code", None) or getattr(movie, "short_code", None) or ""
+        primary_code = str(m_short or m_code or movie.id)
+        dur_sec = parsed.get("duration_seconds") or ((parsed.get("duration_minutes") or 0) * 60)
+        reply_html = _build_donor_indexed_reply(
+            title=title,
+            year=year,
+            is_series=False,
+            code_label=str(m_code or primary_code),
+            primary_code=primary_code,
+            language=parsed["language"],
+            duration_sec=dur_sec,
+            storage_msg_id=sent.id,
+            media_id=int(movie.id),
+            bot_username=getattr(_cfg, "BOT_USERNAME", "MediaPlusOfficialBot"),
+            website_url=getattr(_cfg, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
+        )
         if progress_cb:
             await progress_cb("Topic va saytga saqlanmoqda", 94, title, "movie")
         t_chat_id, t_topic_id = await _ensure_and_send_topic(
-            client, title, year, media_to_send, caption, code_label=m_code
+            client, title, year, media_to_send, caption, code_label=primary_code, reply_html=reply_html
         )
         if t_chat_id and t_topic_id:
             m_upd = await db.get(MovieModel, movie.id)
@@ -737,11 +872,30 @@ async def _publish_forwarded_series_episode(
         )
         await db.commit()
 
+        from app.core.config import settings as _cfg
         from app.infrastructure.db.models.source import SourceModel
 
+        ep_row = await db.get(EpisodeModel, ep_id)
+        ep_code = str(getattr(ep_row, "short_code", None) or getattr(ep_row, "code", None) or f"s_{series_id}")
+        dur_sec = parsed.get("duration_seconds") or ((parsed.get("duration_minutes") or 0) * 60)
         series_obj = await db.get(SeriesModel, series_id)
         src_id = getattr(series_obj, "source_id", None)
         src_obj = await db.get(SourceModel, src_id) if src_id else None
+        reply_html = _build_donor_indexed_reply(
+            title=title,
+            year=year,
+            is_series=True,
+            season_number=s_num,
+            episode_number=ep_num,
+            code_label=ep_code,
+            primary_code=ep_code,
+            series_id=series_id,
+            language=parsed["language"],
+            duration_sec=dur_sec,
+            storage_msg_id=sent.id,
+            bot_username=getattr(_cfg, "BOT_USERNAME", "MediaPlusOfficialBot"),
+            website_url=getattr(_cfg, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
+        )
         if progress_cb:
             await progress_cb("Topic va saytga saqlanmoqda", 94, ep_label, "series")
         t_chat, t_tid = await _ensure_and_send_topic(
@@ -753,7 +907,8 @@ async def _publish_forwarded_series_episode(
             existing_chat_id=getattr(src_obj, "chat_id", None),
             existing_topic_id=getattr(src_obj, "topic_id", None),
             is_series=True,
-            code_label=f"s_{series_id}",
+            code_label=ep_code,
+            reply_html=reply_html,
         )
         if t_chat and t_tid and src_obj is None and series_obj is not None:
             src_obj = SourceModel(name=title, type="superguruh", chat_id=t_chat, topic_id=t_tid)

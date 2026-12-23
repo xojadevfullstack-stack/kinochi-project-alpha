@@ -830,6 +830,69 @@ async def test_non_video_new_posts_fall_through_to_backfill_in_same_tick():
         assert donor.oldest_message_id == 4075
 
 
+@pytest.mark.asyncio
+async def test_verify_vision_match_fails_closed_when_vision_unavailable(monkeypatch):
+    from scraper.telegram_channel_parser import _verify_vision_match
+
+    monkeypatch.setenv("APP_ENV", "production")
+    with (
+        patch("app.core.gemini_keys.resolve_gemini_keys", return_value=["fake-vision-key"]),
+        patch("scraper.autopilot_vision_gate.verify_autopilot_media_vision", new=AsyncMock(return_value=(False, "vision_unavailable: quota"))),
+        patch("scraper.video_verifier.VideoVerifier", return_value=MagicMock()),
+    ):
+        with pytest.raises(ValueError, match="vision_unavailable"):
+            await _verify_vision_match(MagicMock(), SimpleNamespace(id=1), "Ayyor Koyot", kind="movie")
+
+
+@pytest.mark.asyncio
+async def test_build_unified_topic_reply_matches_auto_index_template():
+    from scraper.telegram_channel_parser import _build_donor_indexed_reply
+
+    mov_html = _build_donor_indexed_reply(
+        title="Ayyor Koyot",
+        year=2026,
+        is_series=False,
+        code_label="5124 (ZSXTV8)",
+        primary_code="5124",
+        language="O'zbekcha",
+        duration_sec=6180,
+        storage_msg_id=8503,
+        media_id=1053,
+        bot_username="MediaPlusOfficialBot",
+        website_url="https://kinochi-project-alpha.vercel.app",
+    )
+    assert "✅ <b>Kino videosi saqlandi va indekslandi.</b>" in mov_html
+    assert "🎬 <b>Ayyor Koyot</b> (2026)" in mov_html
+    assert "🔑 <b>Kod:</b>" in mov_html and "5124" in mov_html and "ZSXTV8" in mov_html
+    assert "⏱ <b>Davomiyligi:</b> 1s 43d" in mov_html
+    assert "💾 <b>Til:</b> O&#x27;zbekcha" in mov_html
+    assert "📦 <b>Storage:</b> #8503" in mov_html and "🆔 <b>ID:</b> #1053" in mov_html
+    assert "https://t.me/MediaPlusOfficialBot?start=5124" in mov_html
+    assert "https://kinochi-project-alpha.vercel.app/movie/5124" in mov_html
+
+    ep_html = _build_donor_indexed_reply(
+        title="Ko'rish",
+        year=2024,
+        is_series=True,
+        season_number=1,
+        episode_number=2,
+        code_label="ep2code",
+        primary_code="ep2code",
+        series_id=1201,
+        language="Ruscha",
+        duration_sec=2700,
+        storage_msg_id=8593,
+        bot_username="MediaPlusOfficialBot",
+        website_url="https://kinochi-project-alpha.vercel.app",
+    )
+    assert "✅ <b>2-qism</b> saqlandi va indekslandi." in ep_html
+    assert "📺 <b>Ko&#x27;rish</b> (1-mavsum)" in ep_html
+    assert "s_1201" in ep_html
+    assert "💾 <b>Til:</b> Ruscha" in ep_html
+    assert "📦 <b>Storage:</b> #8593" in ep_html
+    assert "https://kinochi-project-alpha.vercel.app/series/1201" in ep_html
+
+
 
 
 
