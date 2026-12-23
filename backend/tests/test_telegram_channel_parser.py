@@ -1169,11 +1169,31 @@ def test_normalize_series_episode_number_maps_cumulative_and_rejects_impossible(
     from scraper.telegram_channel_parser import normalize_series_episode_number
 
     tvd_seasons = {1: 22, 2: 22, 3: 22, 4: 22, 5: 22, 6: 22, 7: 22, 8: 16}
-    assert normalize_series_episode_number(7, 134, tvd_seasons) == (2, None)
-    assert normalize_series_episode_number(7, 135, tvd_seasons) == (3, None)
-    assert normalize_series_episode_number(7, 22, tvd_seasons) == (22, None)
-    assert normalize_series_episode_number(7, 999, tvd_seasons) == (999, "episode_count_exceeds_tmdb")
-    assert normalize_series_episode_number(1, 229, {1: 1122}) == (229, None)
+    assert normalize_series_episode_number(7, 134, tvd_seasons) == (7, 2, None)
+    assert normalize_series_episode_number(7, 135, tvd_seasons) == (7, 3, None)
+    # Without explicit season label (`season_explicit=False`), cumulative 135 maps across seasons -> S7E3!
+    assert normalize_series_episode_number(1, 135, tvd_seasons, season_explicit=False) == (7, 3, None)
+    assert normalize_series_episode_number(7, 22, tvd_seasons) == (7, 22, None)
+    assert normalize_series_episode_number(7, 999, tvd_seasons) == (7, 999, "episode_count_exceeds_tmdb")
+    assert normalize_series_episode_number(1, 229, {1: 1122}) == (1, 229, None)
+
+
+@pytest.mark.asyncio
+async def test_extract_video_duration_sec_handles_mkv_document_without_telegram_duration():
+    from scraper.telegram_channel_parser import _extract_video_duration_sec
+
+    doc_msg = SimpleNamespace(
+        file=SimpleNamespace(duration=0, size=150_000_000, name="Gravity.Falls.S01E16.mkv"),
+        video=None,
+        document=SimpleNamespace(attributes=[]),
+    )
+    with patch("scraper.telegram_channel_parser._probe_duration_with_ffprobe", new=AsyncMock(return_value=1325)):
+        dur = await _extract_video_duration_sec(None, doc_msg, None, parsed={"file_size_bytes": 150_000_000}, meta={"runtime": 22}, kind="episode")
+        assert dur == 1325
+
+    with patch("scraper.telegram_channel_parser._probe_duration_with_ffprobe", new=AsyncMock(return_value=None)):
+        dur2 = await _extract_video_duration_sec(None, doc_msg, None, parsed={"file_size_bytes": 150_000_000}, meta={"runtime": 22}, kind="episode")
+        assert dur2 == 22 * 60
 
 
 @pytest.mark.asyncio

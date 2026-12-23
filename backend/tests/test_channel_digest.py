@@ -65,15 +65,16 @@ def test_should_flush_digest_batch_rules():
     base = datetime(2026, 12, 20, 7, 0, tzinfo=timezone.utc)  # 12:00 Tashkent
     assert should_flush_digest(pending_count=0, oldest_created_at=base, now_utc=base) is False
     assert should_flush_digest(pending_count=5, oldest_created_at=base, now_utc=base + timedelta(hours=2)) is False
-    # Trigger 1: >= 6 items (3x2 symmetric studio batch)
-    assert should_flush_digest(pending_count=6, oldest_created_at=base, now_utc=base + timedelta(minutes=30)) is True
-    # Trigger 2: >= 4 hours elapsed
-    assert should_flush_digest(pending_count=3, oldest_created_at=base, now_utc=base + timedelta(hours=4)) is True
-    # Trigger 3: >= 22:00 Tashkent (17:00 UTC) leftover flush
+    # Strict batch mode (default): < 6 items never flushes on 4h or 22:00 timers
+    assert should_flush_digest(pending_count=3, oldest_created_at=base, now_utc=base + timedelta(hours=4)) is False
     evening_utc = datetime(2026, 12, 20, 17, 5, tzinfo=timezone.utc)
-    assert should_flush_digest(pending_count=2, oldest_created_at=evening_utc - timedelta(minutes=20), now_utc=evening_utc) is True
-    # Trigger 4: force=True
+    assert should_flush_digest(pending_count=2, oldest_created_at=evening_utc - timedelta(minutes=20), now_utc=evening_utc) is False
+    # Trigger 1: >= 6 items (exact 1 studio batch)
+    assert should_flush_digest(pending_count=6, oldest_created_at=base, now_utc=base + timedelta(minutes=30)) is True
+    # Trigger 2: force=True
     assert should_flush_digest(pending_count=1, oldest_created_at=base, now_utc=base, force=True) is True
+    # Legacy timer triggers still work when strict_batch=False
+    assert should_flush_digest(pending_count=3, oldest_created_at=base, now_utc=base + timedelta(hours=4), strict_batch=False) is True
 
 
 def test_build_digest_messages_adaptive_columns_and_chunking():
@@ -185,6 +186,7 @@ async def test_flush_due_channel_digest_sends_and_marks_entries_sent():
                 sent_batches = await flush_due_channel_digest(
                     db,
                     bot_token="123:test",
+                    force=True,
                     now_utc=t0 + timedelta(hours=4, minutes=5),
                 )
                 await db.commit()
@@ -307,9 +309,9 @@ async def test_sync_today_published_for_digest_uses_naive_utc_for_movie_and_seri
     now = datetime(2026, 12, 22, 19, 10, tzinfo=timezone.utc)
     await _sync_today_published_for_digest(_FakeSession(), now)
 
-    updated_at_queries = [vals for sql, vals in captured_params if "updated_at" in sql]
-    assert len(updated_at_queries) == 2
-    for vals in updated_at_queries:
+    created_at_queries = [vals for sql, vals in captured_params if "created_at" in sql]
+    assert len(created_at_queries) == 2
+    for vals in created_at_queries:
         assert vals and all(dt.tzinfo is None for dt in vals)
 
 
@@ -503,6 +505,55 @@ async def test_sync_today_published_for_digest_handles_series_with_sent_and_pend
             await _sync_today_published_for_digest(db, now)
             rows = (await db.execute(select(ChannelDigestEntryModel).where(ChannelDigestEntryModel.media_id == s.id))).scalars().all()
             assert len(rows) == 2
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_flush_due_channel_digest_sends_max_one_6_item_batch_and_ignores_old_backfilled_movies(monkeypatch):
+    from app.core.channel_digest import ChannelDigestEntryModel, enqueue_channel_digest, flush_due_channel_digest
+
+    monkeypatch.setenv("CHANNEL_DIGEST_BATCH_SIZE", "6")
+    monkeypatch.setenv("CHANNEL_DIGEST_HYDRATE_LIMIT", "0")
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        t_old = datetime(2026, 11, 17, 18, 0)
+        t_today = datetime(2026, 12, 23, 5, 0, tzinfo=timezone.utc)
+        async with session_maker() as db:
+            db.add(SmmSettingsModel(id=1, bot_username="@MediaPlusOfficialBot", telegram_channel_id="-100999888"))
+            old_m = MovieModel(
+                title="Eski Kino", code="OLD1", release_year=2020, publish_status="published",
+                created_at=t_old, updated_at=datetime(2026, 12, 23, 6, 0),
+            )
+            old_m.translations.append(MovieTranslationModel(language="O'zbekcha", telegram_file_id="oldf", storage_channel_message_id=99))
+            db.add(old_m)
+
+            new_movies = []
+            for i in range(1, 13):
+                m = MovieModel(title=f"Yangi {i}", code=f"YM{i}", release_year=2026, publish_status="published", created_at=datetime(2026, 12, 23, 4, i))
+                m.translations.append(MovieTranslationModel(language="O'zbekcha", telegram_file_id=f"nf{i}", storage_channel_message_id=200 + i, file_size_bytes=900_000_000, quality="720p"))
+                db.add(m)
+                new_movies.append(m)
+            await db.flush()
+            for m in new_movies[:7]:
+                await enqueue_channel_digest(db, media_type="movie", media_id=m.id, now_utc=t_today)
+            await db.commit()
+
+            send_mock = AsyncMock(return_value=(True, 9001, None))
+            with patch("app.core.channel_digest._send_digest_telegram_message", new=send_mock):
+                # Even with 12 new movies created today synced (12 pending total), auto-flush sends ONLY ONE 6-item post per tick
+                res = await flush_due_channel_digest(db, bot_token="123:test", force=False, now_utc=t_today + timedelta(hours=5))
+                await db.commit()
+
+            assert res == 1
+            assert send_mock.await_count == 1
+            rows = (await db.execute(select(ChannelDigestEntryModel))).scalars().all()
+            assert all(r.media_id != old_m.id for r in rows)
+            assert sum(1 for r in rows if r.status == "sent") == 6
+            assert sum(1 for r in rows if r.status == "pending") == 6
     finally:
         await engine.dispose()
 

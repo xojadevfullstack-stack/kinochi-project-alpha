@@ -93,11 +93,16 @@ def should_flush_digest(
     interval_hours: int = 4,
     eod_hour: int = 22,
     force: bool = False,
+    strict_batch: bool | None = None,
 ) -> bool:
     if pending_count <= 0:
         return False
     if force or pending_count >= max(1, int(batch_size)):
         return True
+    if strict_batch is None:
+        strict_batch = os.getenv("CHANNEL_DIGEST_STRICT_BATCH", "1").strip().lower() in {"1", "true", "yes", "on"}
+    if strict_batch:
+        return False
     if oldest_created_at is None:
         return False
     now = _as_utc(now_utc or datetime.now(timezone.utc))
@@ -215,15 +220,15 @@ async def maybe_enqueue_channel_digest(
 
 async def _sync_today_published_for_digest(db: AsyncSession, now_utc: datetime) -> None:
     day_start = _tashkent_day_start_utc(now_utc)
-    # movies.updated_at / series.updated_at are TIMESTAMP WITHOUT TIME ZONE (asyncpg rejects aware datetimes).
+    # movies.created_at / series.created_at are TIMESTAMP WITHOUT TIME ZONE (ignore updated_at from poster backfill).
     day_start_naive = day_start.replace(tzinfo=None)
     day_movies = (
-        await db.execute(select(MovieModel.id).where(MovieModel.publish_status == "published", MovieModel.is_18_plus.is_(False), MovieModel.updated_at >= day_start_naive))
+        await db.execute(select(MovieModel.id).where(MovieModel.publish_status == "published", MovieModel.is_18_plus.is_(False), MovieModel.created_at >= day_start_naive))
     ).scalars().all()
     for mid in day_movies:
         await enqueue_channel_digest(db, media_type="movie", media_id=mid, now_utc=now_utc)
     day_series = (
-        await db.execute(select(SeriesModel.id).where(SeriesModel.publish_status == "published", SeriesModel.is_18_plus.is_(False), SeriesModel.updated_at >= day_start_naive))
+        await db.execute(select(SeriesModel.id).where(SeriesModel.publish_status == "published", SeriesModel.is_18_plus.is_(False), SeriesModel.created_at >= day_start_naive))
     ).scalars().all()
     recent_cutoff = _as_utc(now_utc) - timedelta(hours=18)
     for sid in day_series:
@@ -579,19 +584,9 @@ async def flush_due_channel_digest(
     if not views:
         await db.flush()
         return 0
-    if not force and len(valid_entries) > batch_sz and (len(valid_entries) % batch_sz) != 0:
-        full_count = (len(valid_entries) // batch_sz) * batch_sz
-        tail_entries = valid_entries[full_count:]
-        tail_due = should_flush_digest(
-            pending_count=len(tail_entries),
-            oldest_created_at=tail_entries[0].created_at,
-            now_utc=now,
-            batch_size=batch_sz,
-            interval_hours=interval_h,
-        )
-        if not tail_due:
-            views = views[:full_count]
-            valid_entries = valid_entries[:full_count]
+    if not force and len(valid_entries) > batch_sz:
+        views = views[:batch_sz]
+        valid_entries = valid_entries[:batch_sz]
 
     from app.core.channel_digest_visuals import build_digest_banner_bytes, fetch_digest_poster_entries
 

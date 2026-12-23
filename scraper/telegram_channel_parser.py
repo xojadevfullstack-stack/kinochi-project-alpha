@@ -189,6 +189,7 @@ def parse_channel_video_post(
         "source_genres": _CATEGORY_GENRE_HINTS.get(category_hint) if category_hint else None,
         "raw_text": raw_text,
         "season_number": season_num or (1 if ep_num is not None else None),
+        "season_explicit": bool(season_m),
         "episode_number": ep_num,
         "quality": quality,
         "language": _detect_language(combined),
@@ -337,6 +338,83 @@ async def _verify_vision_match(
         raise ValueError(f"vision_mismatch:{err_str}")
 
 
+async def _probe_duration_with_ffprobe(client: Any, msg: Any) -> int | None:
+    """Read real duration from the first 4MB via ffprobe when Telegram omits document duration."""
+    if client is None or msg is None or not getattr(msg, "media", None):
+        return None
+    import asyncio
+    import shutil
+    import tempfile
+
+    if not shutil.which("ffprobe"):
+        return None
+    media = getattr(msg.media, "document", msg.media)
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix="donor_dur_", suffix=".mkv")
+        written = 0
+        with os.fdopen(fd, "wb") as fp:
+            async for chunk in client.iter_download(media, limit=4 * 1024 * 1024):
+                fp.write(chunk)
+                written += len(chunk)
+                if written >= 4 * 1024 * 1024:
+                    break
+        if written < 1024:
+            return None
+        proc = await asyncio.create_subprocess_exec(
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            tmp_path,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=8.0)
+        val = float((out or b"").decode("utf-8", errors="ignore").strip() or "0")
+        return int(round(val)) if val > 0 else None
+    except Exception:
+        return None
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+async def _extract_video_duration_sec(
+    client: Any,
+    msg: Any,
+    sent_msg: Any,
+    *,
+    parsed: dict[str, Any],
+    meta: dict[str, Any],
+    kind: str,
+) -> int | None:
+    """Resolve video duration from Telegram attributes, ffprobe header probe, or verified episode runtime."""
+    from scraper.telethon_moderator_pipeline import extract_message_duration
+
+    for cand in (sent_msg, msg):
+        dur = extract_message_duration(cand)
+        if dur and int(dur) > 0:
+            return int(dur)
+    existing = parsed.get("duration_seconds")
+    if existing and int(existing) > 0:
+        return int(existing)
+    probed = await _probe_duration_with_ffprobe(client, sent_msg or msg)
+    if probed and int(probed) > 0:
+        return int(probed)
+    fsize = int(parsed.get("file_size_bytes") or 0)
+    rt_min = meta.get("runtime")
+    if kind == "episode" and fsize >= 25_000_000 and rt_min and int(rt_min) > 0:
+        return int(rt_min) * 60
+    return None
+
+
 async def _run_post_upload_gates(
     db: Any,
     *,
@@ -355,6 +433,8 @@ async def _run_post_upload_gates(
         raise ValueError(multi_defect.get("message") or "duplicate_storage_file")
 
     dur_val = parsed.get("duration_seconds") or ((parsed.get("duration_minutes") or 0) * 60) or None
+    if not dur_val:
+        dur_val = None
     payload = {
         "telegram_file_id": bot_file_id,
         "storage_channel_message_id": storage_msg_id,
@@ -659,6 +739,14 @@ async def _publish_forwarded_movie(
     title = meta.get("title") or parsed["title"]
     year = meta.get("release_year") or parsed.get("year")
     caption = f"🎬 <b>{title}</b>" + (f" ({year})" if year else "")
+    dur_resolved = await _extract_video_duration_sec(client, msg, None, parsed=parsed, meta=meta, kind="movie")
+    if dur_resolved:
+        parsed["duration_seconds"] = dur_resolved
+        parsed["duration_minutes"] = max(1, round(dur_resolved / 60))
+    if not _is_movie_runtime_compatible(parsed.get("duration_minutes"), meta.get("runtime")):
+        raise ValueError("runtime_mismatch")
+    if not parsed.get("duration_seconds"):
+        raise ValueError("duration_missing")
     peer = await client.get_input_entity(storage_id)
     if progress_cb:
         await progress_cb("Storage ga uzatilmoqda", 55, title, "movie")
@@ -857,6 +945,12 @@ async def _publish_forwarded_series_episode(
         media_to_send = getattr(msg.media, "document", msg.media) if hasattr(msg, "media") and msg.media else msg
         caption = f"📺 <b>{title}</b> ({s_num}-mavsum, {ep_num}-qism)"
         ep_label = f"{title} ({s_num}-mavsum, {ep_num}-qism)"
+        dur_resolved = await _extract_video_duration_sec(client, msg, None, parsed=parsed, meta=meta, kind="episode")
+        if dur_resolved:
+            parsed["duration_seconds"] = dur_resolved
+            parsed["duration_minutes"] = max(1, round(dur_resolved / 60))
+        if not parsed.get("duration_seconds"):
+            raise ValueError("duration_missing")
         if progress_cb:
             await progress_cb("Storage ga uzatilmoqda", 55, ep_label, "series")
         peer = await client.get_input_entity(storage_id)
@@ -1021,18 +1115,29 @@ def normalize_series_episode_number(
     season_number: int,
     episode_number: int,
     season_ep_counts: dict[int, int],
-) -> tuple[int, str | None]:
-    """Convert cumulative episode numbers (e.g. S7E134 -> S7E2) or reject impossible bounds."""
+    *,
+    season_explicit: bool = True,
+) -> tuple[int, int, str | None]:
+    """Convert cumulative episode numbers (with or without season label) or reject impossible bounds."""
     s = int(season_number or 1)
     ep = int(episode_number)
     s_count = int(season_ep_counts.get(s) or 0)
     if s_count <= 0 or ep <= s_count:
-        return ep, None
+        return s, ep, None
+    if not season_explicit and len(season_ep_counts) > 1:
+        rem = ep
+        for sn in sorted(season_ep_counts):
+            cnt = int(season_ep_counts[sn] or 0)
+            if cnt <= 0:
+                break
+            if rem <= cnt:
+                return sn, rem, None
+            rem -= cnt
     if s > 1 and all(int(season_ep_counts.get(k) or 0) > 0 for k in range(1, s)):
         cum_before = sum(int(season_ep_counts[k]) for k in range(1, s))
         if cum_before < ep <= cum_before + s_count:
-            return ep - cum_before, None
-    return ep, "episode_count_exceeds_tmdb"
+            return s, ep - cum_before, None
+    return s, ep, "episode_count_exceeds_tmdb"
 
 
 async def _resolve_existing_series_tmdb_and_seasons(db: Any, series_id: int) -> tuple[int | None, dict[int, int]]:
@@ -1425,15 +1530,17 @@ async def scan_donor_channel_with_client(
                 continue
             season_counts = _build_season_counts_map(meta.get("season_counts") or meta.get("tmdb_seasons"))
             if season_counts:
-                norm_ep, ep_err = normalize_series_episode_number(
+                norm_s, norm_ep, ep_err = normalize_series_episode_number(
                     int(parsed.get("season_number") or 1),
                     int(parsed["episode_number"]),
                     season_counts,
+                    season_explicit=bool(parsed.get("season_explicit", True)),
                 )
                 if ep_err:
                     skipped += 1
                     items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "status": ep_err})
                     continue
+                parsed["season_number"] = norm_s
                 parsed["episode_number"] = norm_ep
             if dry_run:
                 forwarded += 1
