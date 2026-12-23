@@ -444,3 +444,15 @@ async def test_enqueue_does_not_requeue_movie_sent_today_even_if_created_yesterd
     finally:
         await engine.dispose()
 
+
+@pytest.mark.asyncio
+async def test_flush_due_channel_digest_skips_when_advisory_lock_busy():
+    from app.core.channel_digest import flush_due_channel_digest
+
+    with patch("app.core.channel_digest._acquire_digest_advisory_lock", new=AsyncMock(return_value=False)):
+        fake_db = AsyncMock()
+        res = await flush_due_channel_digest(fake_db, bot_token="123:test", channel_id="-100999", force=True)
+        assert res == 0
+        fake_db.execute.assert_not_called()
+
+

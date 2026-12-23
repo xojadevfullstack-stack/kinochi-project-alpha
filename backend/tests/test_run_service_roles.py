@@ -133,3 +133,12 @@ def test_worker_db_pool_settings_respected_on_render(monkeypatch):
     kwargs = db_session.get_engine_kwargs("postgresql+asyncpg://user:pass@host/db")
     assert kwargs["pool_size"] == 2
     assert kwargs["max_overflow"] == 2
+
+
+def test_should_run_standalone_channel_digest_for_api_bot_without_smm():
+    run_mod = _load_root_run_module()
+    assert run_mod.should_run_standalone_channel_digest({"api": True, "bot": True, "smm": False}) is True
+    assert run_mod.should_run_standalone_channel_digest({"api": True, "bot": False, "smm": False}) is True
+    assert run_mod.should_run_standalone_channel_digest({"api": False, "bot": False, "smm": True}) is False
+    assert run_mod.should_run_standalone_channel_digest({"api": True, "bot": True, "smm": True}) is False
+    assert run_mod.should_run_standalone_channel_digest({"api": False, "bot": False, "catalog": True, "smm": False}) is False

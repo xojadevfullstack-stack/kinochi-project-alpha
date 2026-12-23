@@ -258,6 +258,31 @@ async def safe_run_redirect_bot():
             await asyncio.sleep(3600)
 
 
+def should_run_standalone_channel_digest(flags: Mapping[str, str | bool]) -> bool:
+    """Run lightweight channel digest/announcer loop on api_bot/api/bot when dedicated smm worker is off."""
+    return not bool(flags.get("smm")) and (bool(flags.get("api")) or bool(flags.get("bot")))
+
+
+async def safe_run_channel_digest_loop() -> None:
+    """Run channel_digest + channel_announcer every 180s independently of SMM_AUTOPILOT_ENABLED."""
+    interval = max(60, int(os.getenv("CHANNEL_DIGEST_POLL_SEC", "180") or "180"))
+    startup_delay = max(0, int(os.getenv("CHANNEL_DIGEST_STARTUP_DELAY_SEC", "20") or "20"))
+    if startup_delay > 0:
+        await asyncio.sleep(startup_delay)
+    while True:
+        try:
+            from scraper.smm_worker import run_channel_announcer_cycle
+
+            sent = await run_channel_announcer_cycle()
+            if sent:
+                logging.info("[DIGEST_LOOP] Kanalga %s ta e'lon/dayjest yuborildi", sent)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            logging.warning("[DIGEST_LOOP] Kanal dayjest sikli xatosi (API/Bot faol qoladi): %s", exc)
+        await asyncio.sleep(interval)
+
+
 async def safe_run_catalog_worker():
     """Run Render-safe forward-only catalog worker while isolating startup/runtime faults."""
     try:
@@ -298,6 +323,8 @@ async def main():
         tasks.append(safe_run_redirect_bot())
     if flags["smm"]:
         tasks.append(safe_run_smm_worker())
+    elif should_run_standalone_channel_digest(flags):
+        tasks.append(safe_run_channel_digest_loop())
     if flags["catalog"]:
         tasks.append(safe_run_catalog_worker())
 

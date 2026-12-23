@@ -522,11 +522,28 @@ async def _load_digest_view(
     return None
 
 
+async def _acquire_digest_advisory_lock(db: AsyncSession) -> bool:
+    """Prevent concurrent Render workers from flushing the same digest batch simultaneously."""
+    try:
+        from sqlalchemy import text
+
+        bind = getattr(db, "bind", None)
+        dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
+        if dialect_name != "postgresql":
+            return True
+        locked = (await db.execute(text("SELECT pg_try_advisory_xact_lock(74291001)"))).scalar()
+        return bool(locked)
+    except Exception:
+        return True
+
+
 async def flush_due_channel_digest(
     db: AsyncSession, *, bot_token: Optional[str] = None, channel_id: Optional[str] = None, bot_username: Optional[str] = None,
     force: bool = False, now_utc: Optional[datetime] = None,
 ) -> int:
     if os.getenv("CHANNEL_DIGEST_ENABLED", "1").strip().lower() not in {"1", "true", "yes", "on"}:
+        return 0
+    if not await _acquire_digest_advisory_lock(db):
         return 0
     now = _as_utc(now_utc or datetime.now(timezone.utc))
     cfg = (await db.execute(select(SmmSettingsModel).where(SmmSettingsModel.id == 1))).scalar_one_or_none()
