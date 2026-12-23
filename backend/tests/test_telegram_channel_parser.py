@@ -1286,6 +1286,46 @@ async def test_scan_donor_ignores_pre_dup_when_series_year_differs():
 
 
 @pytest.mark.asyncio
+async def test_restore_series_from_topic_restores_missing_in_order_and_skips_donor_stamped():
+    from scraper.telegram_channel_parser import restore_series_from_topic_with_client
+
+    msgs = [
+        SimpleNamespace(id=10, text="Yigitlar 2-mavsum 1-qism", message="Yigitlar 2-mavsum 1-qism", video=True, media=True, file=SimpleNamespace(name="2_1.mp4", size=200_000_000, duration=2500, mime_type="video/mp4")),
+        SimpleNamespace(id=12, text="Yigitlar 3-mavsum 1-qism", message="Yigitlar 3-mavsum 1-qism", video=True, media=True, file=SimpleNamespace(name="3_1.mp4", size=200_000_000, duration=2500, mime_type="video/mp4")),
+        SimpleNamespace(id=11, text="Yigitlar 2-mavsum 3-qism", message="Yigitlar 2-mavsum 3-qism", video=True, media=True, file=SimpleNamespace(name="2_3.mp4", size=200_000_000, duration=2500, mime_type="video/mp4")),
+        SimpleNamespace(id=13, text="📺 Yigitlar (2-mavsum, 4-qism)\n✅ Bazaga avtomatik indekslandi", message="📺 Yigitlar (2-mavsum, 4-qism)\n✅ Bazaga avtomatik indekslandi", video=True, media=True, file=SimpleNamespace(name="fake.mp4", size=200_000_000, duration=2500, mime_type="video/mp4")),
+        SimpleNamespace(id=14, text="Yigitlar 2-mavsum 4-qism", message="Yigitlar 2-mavsum 4-qism", video=True, media=True, file=SimpleNamespace(name="2_4.mp4", size=200_000_000, duration=2500, mime_type="video/mp4")),
+    ]
+
+    class _FakeClient:
+        async def get_input_entity(self, chat_id):
+            return chat_id
+
+        async def iter_messages(self, *_a, **_kw):
+            for m in msgs:
+                yield m
+
+    restored_order = []
+
+    async def _fake_save(_client, _db, series_row, _msg, parsed, **_kw):
+        restored_order.append((parsed["season_number"], parsed["episode_number"]))
+        return True
+
+    fake_series = SimpleNamespace(id=1000, title="Yigitlar", original_title="The Boys", title_en="The Boys", release_year=2019, source_id=1049)
+    fake_source = SimpleNamespace(id=1049, chat_id=-1003847632555, topic_id=3041)
+
+    with (
+        patch("scraper.telegram_channel_parser._load_series_restore_context", new=AsyncMock(return_value=(fake_series, fake_source, {(2, 1)}))),
+        patch("scraper.telegram_channel_parser._restore_one_topic_episode", new=AsyncMock(side_effect=_fake_save)),
+    ):
+        res1 = await restore_series_from_topic_with_client(_FakeClient(), None, series_id=1000, max_forward=2)
+        assert restored_order == [(2, 3), (2, 4)]
+        assert res1["restored"] == 2
+        assert res1["remaining"] == 1
+
+
+
+@pytest.mark.asyncio
 async def test_scan_donor_normalizes_cumulative_episode_and_blocks_exceeding_season_bound():
     from scraper.telegram_channel_parser import scan_donor_channel_with_client
 

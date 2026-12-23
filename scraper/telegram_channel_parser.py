@@ -1714,8 +1714,170 @@ async def _count_today_donor_published(db: Any) -> int:
     return int(m_cnt) + int(ep_cnt)
 
 
+async def _load_series_restore_context(db: Any, series_id: int) -> tuple[Any, Any, set[tuple[int, int]]]:
+    from sqlalchemy import select as sa_select
+    from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
+    from app.infrastructure.db.models.source import SourceModel
+    from app.infrastructure.db.models.translation import EpisodeTranslationModel
+
+    s_row = await db.get(SeriesModel, int(series_id))
+    if not s_row or not getattr(s_row, "source_id", None):
+        return s_row, None, set()
+    src_row = await db.get(SourceModel, int(s_row.source_id))
+    ep_rows = (
+        await db.execute(
+            sa_select(SeasonModel.season_number, EpisodeModel.episode_number)
+            .join(EpisodeModel, EpisodeModel.season_id == SeasonModel.id)
+            .join(EpisodeTranslationModel, EpisodeTranslationModel.episode_id == EpisodeModel.id)
+            .where(SeasonModel.series_id == int(series_id))
+        )
+    ).all()
+    existing = {(int(sn), int(ep)) for sn, ep in ep_rows if sn is not None and ep is not None}
+    return s_row, src_row, existing
+
+
+async def _restore_one_topic_episode(
+    client: Any,
+    db: Any,
+    series_row: Any,
+    msg: Any,
+    parsed: dict[str, Any],
+    tmdb_seasons: dict[int, int] | None = None,
+    src_row: Any = None,
+) -> bool:
+    from sqlalchemy import select as sa_select
+    from telethon.utils import pack_bot_file_id
+    from app.application.series.series_service import SeriesService
+    from app.core.admission_gate import promote_to_published
+    from app.core.cache import invalidate_media_cache
+    from app.core.config import settings as _cfg
+    from app.domain.series.entities import EpisodeCreate, SeasonCreate
+    from app.infrastructure.db.models.series import EpisodeModel, SeasonModel
+    from app.infrastructure.db.models.translation import EpisodeTranslationModel
+    from app.infrastructure.db.repositories.series_repository import SeriesRepository
+    from app.infrastructure.telegram.telegram_client import telegram_client
+    from scraper.config import STORAGE_CHANNEL_ID
+
+    storage_id = int(os.getenv("STORAGE_CHANNEL_ID") or STORAGE_CHANNEL_ID or "0")
+    if not storage_id:
+        raise RuntimeError("STORAGE_CHANNEL_ID sozlanmagan")
+    dur_sec = await _extract_video_duration_sec(client, msg, None, parsed=parsed, meta={}, kind="episode")
+    if not dur_sec:
+        raise ValueError("duration_missing")
+    parsed["duration_seconds"] = dur_sec
+    parsed["duration_minutes"] = max(1, round(dur_sec / 60))
+
+    s_num, ep_num = int(parsed.get("season_number") or 1), int(parsed.get("episode_number") or 1)
+    title = str(series_row.title or "Serial")
+    media_to_send = getattr(msg.media, "document", msg.media) if hasattr(msg, "media") and msg.media else msg
+    caption = f"📺 <b>{title}</b> ({s_num}-mavsum, {ep_num}-qism)"
+    sent = await client.send_file(await client.get_input_entity(storage_id), file=media_to_send, caption=caption, supports_streaming=True, parse_mode="html")
+    bot_file_id = pack_bot_file_id(sent.media)
+
+    try:
+        meta_gate = {"tmdb_seasons": tmdb_seasons} if tmdb_seasons else {}
+        await _run_post_upload_gates(db, kind="episode", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta_gate)
+        await _verify_vision_match(
+            client, sent, title, kind="episode", season_number=s_num, episode_number=ep_num,
+            original_title=getattr(series_row, "original_title", None), title_en=getattr(series_row, "title_en", None), release_year=getattr(series_row, "release_year", None),
+        )
+    except Exception:
+        await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
+        raise
+
+    repo = SeriesRepository(db)
+    svc = SeriesService(repo, telegram_client)
+    season = (await db.execute(sa_select(SeasonModel).where(SeasonModel.series_id == int(series_row.id), SeasonModel.season_number == s_num).limit(1))).scalar_one_or_none()
+    season_id = int(season.id) if season else int((await svc.create_season(SeasonCreate(series_id=int(series_row.id), season_number=s_num, title=f"{s_num}-mavsum"))).id)
+    ep = (await db.execute(sa_select(EpisodeModel).where(EpisodeModel.season_id == season_id, EpisodeModel.episode_number == ep_num).limit(1))).scalar_one_or_none()
+    ep_id = int(ep.id) if ep else int((await svc.create_episode(EpisodeCreate(season_id=season_id, episode_number=ep_num, title=f"{ep_num}-qism"))).id)
+    if ep and (await db.execute(sa_select(EpisodeTranslationModel.id).where(EpisodeTranslationModel.episode_id == ep_id).limit(1))).scalar_one_or_none():
+        await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
+        return False
+
+    await repo.add_episode_translation(
+        episode_id=ep_id, language=parsed.get("language") or "O'zbekcha", telegram_file_id=bot_file_id,
+        storage_channel_message_id=sent.id, file_size_bytes=parsed.get("file_size_bytes"), quality=parsed.get("quality"),
+    )
+    await promote_to_published(db, series_row, source="topic_restore", source_key=f"series:{series_row.id}:S{s_num}E{ep_num}")
+    await db.commit()
+
+    ep_row = await db.get(EpisodeModel, ep_id)
+    ep_code = str(getattr(ep_row, "short_code", None) or getattr(ep_row, "code", None) or f"s_{series_row.id}")
+    reply_html = _build_donor_indexed_reply(
+        title=title, year=getattr(series_row, "release_year", None), is_series=True, season_number=s_num, episode_number=ep_num,
+        code_label=ep_code, primary_code=ep_code, series_id=int(series_row.id), language=parsed.get("language") or "O'zbekcha",
+        duration_sec=dur_sec, storage_msg_id=sent.id, bot_username=getattr(_cfg, "BOT_USERNAME", "MediaPlusOfficialBot"),
+        website_url=getattr(_cfg, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
+    )
+    if getattr(src_row, "chat_id", None) and getattr(src_row, "topic_id", None):
+        await _send_topic_indexed_via_bot(int(src_row.chat_id), int(src_row.topic_id), int(msg.id), reply_html)
+    await invalidate_media_cache("series")
+    await _notify_backend_cache_invalidate()
+    return True
+
+
+async def restore_series_from_topic_with_client(
+    client: Any,
+    db: Any,
+    *,
+    series_id: int,
+    max_forward: int | None = 4,
+    progress_cb: Any = None,
+) -> dict[str, int]:
+    """Chronologically scan a series forum topic and restore missing episodes sorted by (season, episode)."""
+    series_row, src_row, existing = await _load_series_restore_context(db, series_id)
+    if not series_row or not src_row or not getattr(src_row, "chat_id", None) or not getattr(src_row, "topic_id", None):
+        return {"restored": 0, "remaining": 0, "skipped": 0, "errors": 0}
+
+    peer = await client.get_input_entity(int(src_row.chat_id))
+    cur_season = 1
+    candidates: dict[tuple[int, int], tuple[int, Any, dict[str, Any]]] = {}
+    async for m in client.iter_messages(peer, reply_to=int(src_row.topic_id), reverse=True, limit=250):
+        if not _is_video_msg(m):
+            continue
+        raw_text = (getattr(m, "text", None) or getattr(m, "message", None) or "").strip()
+        if "bazaga avtomatik indekslandi" in raw_text.lower():
+            continue
+        f = getattr(m, "file", None)
+        parsed = parse_channel_video_post(
+            text=raw_text, filename=getattr(f, "name", "") or "", duration_sec=int(getattr(f, "duration", 0) or 0),
+            media_type_hint="series", file_size_bytes=int(getattr(f, "size", 0) or 0),
+        )
+        if parsed.get("season_explicit") and parsed.get("season_number"):
+            cur_season = int(parsed["season_number"])
+        elif parsed.get("episode_number") is not None:
+            parsed["season_number"] = cur_season
+        ep_num, s_num = parsed.get("episode_number"), parsed.get("season_number")
+        if not s_num or not ep_num:
+            continue
+        key = (int(s_num), int(ep_num))
+        if key not in existing and key not in candidates:
+            candidates[key] = (int(getattr(m, "id", 0) or 0), m, parsed)
+
+    ordered = [candidates[k] for k in sorted(candidates)]
+    _, tmdb_seasons = await _resolve_existing_series_tmdb_and_seasons(db, series_id) if db is not None else (None, {})
+    restored = skipped = errors = 0
+    processed_keys: set[tuple[int, int]] = set()
+    for _mid, m, parsed in ordered:
+        if max_forward is not None and restored >= int(max_forward):
+            break
+        key = (int(parsed["season_number"]), int(parsed["episode_number"]))
+        if progress_cb:
+            await progress_cb(f"{series_row.title} ({key[0]}-mavsum, {key[1]}-qism)", 60)
+        try:
+            ok = await _restore_one_topic_episode(client, db, series_row, m, parsed, tmdb_seasons=tmdb_seasons, src_row=src_row)
+            restored += 1 if ok else 0
+            skipped += 0 if ok else 1
+        except Exception:
+            errors += 1
+        processed_keys.add(key)
+
+    return {"restored": restored, "remaining": max(0, len(ordered) - len(processed_keys)), "skipped": skipped, "errors": errors}
+
+
 async def process_donor_channel_requests() -> int:
-    """Execute explicit admin UI probe/scan requests queued in DB on Render B worker."""
+    """Execute explicit admin UI probe/scan/topic-restore requests queued in DB on Render B worker."""
     from sqlalchemy import select as sa_select
     from app.core.quota_budget import ensure_render_memory_headroom, get_render_media_lock, trim_process_memory
     from app.infrastructure.db.models.donor_channel import DonorChannelModel
@@ -1726,7 +1888,7 @@ async def process_donor_channel_requests() -> int:
         req_rows = (
             await db.execute(
                 sa_select(DonorChannelModel)
-                .where(DonorChannelModel.last_status.in_(("probe_requested", "scan_requested", "dry_run_requested")))
+                .where(DonorChannelModel.last_status.in_(("probe_requested", "scan_requested", "dry_run_requested", "restore_topic_requested")))
                 .order_by(DonorChannelModel.updated_at.asc())
                 .limit(2)
             )
@@ -1745,7 +1907,26 @@ async def process_donor_channel_requests() -> int:
             for d in req_rows:
                 mode = d.last_status
                 try:
-                    if mode == "probe_requested":
+                    if mode == "restore_topic_requested" and str(d.channel_ref or "").startswith("restore:series:"):
+                        sid = int(str(d.channel_ref).split(":")[-1])
+                        async def _rest_cb(lbl: str, pct: int) -> None:
+                            await report_donor_live_activity(state="running", donor=d, title=lbl, media_type="series", stage="Topicdan qism tiklanmoqda", progress_pct=pct)
+
+                        async with get_render_media_lock():
+                            r_res = await restore_series_from_topic_with_client(client, db, series_id=sid, max_forward=4, progress_cb=_rest_cb)
+                        d.total_forwarded = int(d.total_forwarded or 0) + int(r_res["restored"])
+                        d.last_scanned_at = datetime.now(timezone.utc)
+                        d.last_status = "restore_topic_requested" if (r_res["remaining"] > 0 and r_res["restored"] > 0) else "ready"
+                        d.last_error = None if r_res["errors"] == 0 else f"restore_errors:{r_res['errors']}"
+                        await db.commit()
+                        await report_donor_live_activity(
+                            state="idle",
+                            donor=d,
+                            stage="Topic tiklash",
+                            progress_pct=0,
+                            last_summary=f"Yigitlar tiklandi: {r_res['restored']} ta qo'shildi, qoldi: {r_res['remaining']}",
+                        )
+                    elif mode == "probe_requested":
                         ent = await _resolve_telethon_entity(client, d.channel_ref)
                         d.forwards_allowed = not bool(getattr(ent, "noforwards", False))
                         raw_id = int(getattr(ent, "id", 0) or 0)
