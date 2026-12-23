@@ -893,6 +893,90 @@ async def test_build_unified_topic_reply_matches_auto_index_template():
     assert "https://kinochi-project-alpha.vercel.app/series/1201" in ep_html
 
 
+@pytest.mark.asyncio
+async def test_backfill_peeks_deeper_to_start_series_from_episode_1():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=2,
+        title="-",
+        channel_ref="kinozoneuzru",
+        media_type_hint="auto",
+        min_year=None,
+        newest_message_id=461,
+        oldest_message_id=429,
+        total_forwarded=3,
+        forwards_allowed=True,
+    )
+    entity = SimpleNamespace(id=9922, title="-", noforwards=False)
+    m_ep1 = SimpleNamespace(
+        id=411,
+        text="📺 Gravity Falls 1-mavsum 1-qism",
+        file=SimpleNamespace(name="gf_1.mp4", mime_type="video/mp4", size=140_000_000, duration=1320),
+        media=object(),
+        video=object(),
+    )
+    m_ep2 = SimpleNamespace(
+        id=412,
+        text="📺 Gravity Falls 1-mavsum 2-qism",
+        file=SimpleNamespace(name="gf_2.mp4", mime_type="video/mp4", size=140_000_000, duration=1320),
+        media=object(),
+        video=object(),
+    )
+    m_ep9 = SimpleNamespace(
+        id=419,
+        text="📺 Gravity Falls 1-mavsum 9-qism",
+        file=SimpleNamespace(name="gf_9.mp4", mime_type="video/mp4", size=140_000_000, duration=1320),
+        media=object(),
+        video=object(),
+    )
+    m_ep10 = SimpleNamespace(
+        id=420,
+        text="📺 Gravity Falls 1-mavsum 10-qism",
+        file=SimpleNamespace(name="gf_10.mp4", mime_type="video/mp4", size=140_000_000, duration=1320),
+        media=object(),
+        video=object(),
+    )
+
+    async def _fake_iter(_ent, **kw):
+        if "min_id" in kw:
+            return
+        mid_max = kw.get("max_id")
+        if mid_max == 429:
+            for m in (m_ep10, m_ep9):
+                yield m
+        elif mid_max == 419:
+            for m in (m_ep2, m_ep1):
+                yield m
+
+    client = MagicMock()
+    client.get_entity = AsyncMock(return_value=entity)
+    client.iter_messages = _fake_iter
+    fake_dup = MagicMock()
+    fake_dup.check = AsyncMock(return_value=SimpleNamespace(is_duplicate=False, match_type=None, matched_id=None))
+    pub_eps = []
+
+    async def _fake_pub_ep(_c, m, parsed, meta, _src, **_kw):
+        pub_eps.append(parsed["episode_number"])
+        return 1202, True
+
+    with (
+        patch(
+            "scraper.telegram_channel_parser.enrich_movie_smart",
+            new=AsyncMock(return_value={"tmdb_id": 40075, "title": "Gravity Falls", "release_year": 2012, "tmdb_content_type": "series"}),
+        ),
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=_fake_pub_ep),
+        patch("scraper.telegram_channel_parser._get_existing_season_episodes", new=AsyncMock(return_value=set())),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(
+            client, donor, db=None, dup_checker=fake_dup, limit=10, max_forward=2, dry_run=False
+        )
+        assert res["forwarded"] == 2
+        assert pub_eps == [1, 2]
+        assert donor.oldest_message_id == 429
+
+
 
 
 

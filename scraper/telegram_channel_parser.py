@@ -934,6 +934,114 @@ def _record_donor_msg_failure(
     return first_error_mid
 
 
+async def _get_existing_season_episodes(db: Any, title: str, season_number: int) -> set[int]:
+    """Return episode numbers with stored translations for matching series title and season."""
+    clean_t = (title or "").strip()
+    if not clean_t:
+        return set()
+    try:
+        from sqlalchemy import select as sa_select
+        from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
+        from app.infrastructure.db.models.translation import EpisodeTranslationModel
+        from app.infrastructure.db.session import async_session_factory
+
+        async def _query(sess: Any) -> set[int]:
+            rows = (
+                await sess.execute(
+                    sa_select(EpisodeModel.episode_number)
+                    .join(SeasonModel, EpisodeModel.season_id == SeasonModel.id)
+                    .join(SeriesModel, SeasonModel.series_id == SeriesModel.id)
+                    .join(EpisodeTranslationModel, EpisodeTranslationModel.episode_id == EpisodeModel.id)
+                    .where(
+                        SeriesModel.title.ilike(clean_t),
+                        SeasonModel.season_number == int(season_number),
+                    )
+                )
+            ).scalars().all()
+            return {int(x) for x in rows if x is not None}
+
+        if db is not None:
+            return await _query(db)
+        async with async_session_factory() as sess:
+            return await _query(sess)
+    except Exception:
+        return set()
+
+
+async def _peek_deeper_backfill_if_needed(
+    client: Any, entity: Any, donor: Any, msgs: list[Any], db: Any
+) -> tuple[list[Any], bool]:
+    """If backfill lands mid-series (ep > 1), peek deeper to ingest missing earlier episodes (starting from ep 1)."""
+    first_v = next((m for m in msgs if _is_video_msg(m)), None)
+    if first_v is None:
+        return msgs, False
+    f0 = getattr(first_v, "file", None)
+    p0 = parse_channel_video_post(
+        text=getattr(first_v, "text", None) or getattr(first_v, "message", None) or "",
+        filename=getattr(f0, "name", "") or "",
+        duration_sec=int(getattr(f0, "duration", 0) or 0),
+        media_type_hint=getattr(donor, "media_type_hint", "auto") or "auto",
+        min_year=getattr(donor, "min_year", None),
+        file_size_bytes=int(getattr(f0, "size", 0) or 0),
+    )
+    ep0 = p0.get("episode_number")
+    t0 = (p0.get("title") or "").strip().lower()
+    s0 = int(p0.get("season_number") or 1)
+    if p0.get("media_type") != "series" or not ep0 or int(ep0) <= 1 or not t0:
+        return msgs, False
+
+    existing = await _get_existing_season_episodes(db, p0["title"], s0)
+    if all(ep in existing for ep in range(1, int(ep0))):
+        return msgs, False
+
+    cur_min_id = min(int(getattr(m, "id", 0) or 0) for m in msgs if int(getattr(m, "id", 0) or 0) > 0)
+    collected_earlier: list[Any] = []
+    for _hop in range(2):
+        if cur_min_id <= 1:
+            break
+        batch: list[Any] = []
+        async for pm in client.iter_messages(entity, limit=15, max_id=cur_min_id):
+            batch.append(pm)
+        if not batch:
+            break
+        batch.sort(key=lambda m: int(getattr(m, "id", 0)))
+        next_min = min(int(getattr(m, "id", 0) or 0) for m in batch if int(getattr(m, "id", 0) or 0) > 0)
+        matched_batch = []
+        found_ep1 = False
+        for bm in batch:
+            if not _is_video_msg(bm):
+                continue
+            bf = getattr(bm, "file", None)
+            bp = parse_channel_video_post(
+                text=getattr(bm, "text", None) or getattr(bm, "message", None) or "",
+                filename=getattr(bf, "name", "") or "",
+                duration_sec=int(getattr(bf, "duration", 0) or 0),
+                media_type_hint=getattr(donor, "media_type_hint", "auto") or "auto",
+                min_year=getattr(donor, "min_year", None),
+                file_size_bytes=int(getattr(bf, "size", 0) or 0),
+            )
+            bt = (bp.get("title") or "").strip().lower()
+            bs = int(bp.get("season_number") or 1)
+            bep = bp.get("episode_number")
+            if bp.get("skip_reason") or bp.get("media_type") != "series" or not bep or bs != s0:
+                continue
+            if bt and bt != t0:
+                continue
+            if int(bep) < int(ep0) and int(bep) not in existing:
+                matched_batch.append(bm)
+                if int(bep) == 1:
+                    found_ep1 = True
+        collected_earlier = matched_batch + collected_earlier
+        if found_ep1 or next_min >= cur_min_id:
+            break
+        cur_min_id = next_min
+
+    if collected_earlier:
+        collected_earlier.sort(key=lambda m: int(getattr(m, "id", 0)))
+        return collected_earlier, True
+    return msgs, False
+
+
 async def scan_donor_channel_with_client(
     client: Any,
     donor: Any,
@@ -987,6 +1095,9 @@ async def scan_donor_channel_with_client(
         async for m in client.iter_messages(entity, limit=max(1, min(50, limit)), max_id=int(donor.oldest_message_id)):
             msgs.append(m)
     msgs.sort(key=lambda m: int(getattr(m, "id", 0)))
+    peeked = False
+    if is_backfill and msgs:
+        msgs, peeked = await _peek_deeper_backfill_if_needed(client, entity, donor, msgs, db)
 
     scanned = forwarded = skipped = errors = 0
     broke_early = False
@@ -1180,6 +1291,7 @@ async def scan_donor_channel_with_client(
             donor.newest_message_id = commit_max_id
         if (
             min_msg_id > 0
+            and not peeked
             and (not is_backfill or (not broke_early and first_error_mid is None))
             and (int(donor.oldest_message_id or 0) == 0 or min_msg_id < int(donor.oldest_message_id or 0))
         ):
