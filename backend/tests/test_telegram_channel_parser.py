@@ -1197,6 +1197,95 @@ async def test_extract_video_duration_sec_handles_mkv_document_without_telegram_
 
 
 @pytest.mark.asyncio
+async def test_verify_vision_match_passes_original_title_year_and_aliases():
+    from scraper.telegram_channel_parser import _verify_vision_match
+
+    captured = {}
+
+    async def _fake_gate(**kw):
+        captured.update(kw)
+        return True, None
+
+    with (
+        patch.dict("os.environ", {"APP_ENV": "production"}),
+        patch("app.core.gemini_keys.resolve_gemini_keys", return_value=["fake-key"]),
+        patch("scraper.autopilot_vision_gate.verify_autopilot_media_vision", new=AsyncMock(side_effect=_fake_gate)),
+    ):
+        await _verify_vision_match(
+            None,
+            SimpleNamespace(media=True),
+            "Yigitlar",
+            kind="episode",
+            season_number=2,
+            episode_number=4,
+            original_title="The Boys",
+            title_en="The Boys",
+            release_year=2019,
+        )
+
+    assert "The Boys" in captured["title"]
+    assert "2019" in captured["title"]
+    assert "The Boys" in (captured.get("expected_aliases") or [])
+    assert captured["chunk_size_mb"] >= 18
+
+
+@pytest.mark.asyncio
+async def test_scan_donor_ignores_pre_dup_when_series_year_differs():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=1,
+        channel_ref="kinobazabor_seriallar",
+        telegram_chat_id=-1001,
+        title="KINO BAZA SERIALLAR",
+        media_type_hint="series",
+        min_year=None,
+        newest_message_id=4600,
+        oldest_message_id=4077,
+        total_forwarded=0,
+        last_status="ready",
+        last_error=None,
+    )
+    msg = SimpleNamespace(
+        id=4601,
+        text="Yigitlar (2005) 2-mavsum 4-qism",
+        message="Yigitlar (2005) 2-mavsum 4-qism",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="ep4.mp4", size=200_000_000, duration=2500, mime_type="video/mp4"),
+    )
+
+    class _FakeClient:
+        async def get_entity(self, *_a, **_kw):
+            return SimpleNamespace(id=1001, title="KINO BAZA SERIALLAR", noforwards=False, forum=False)
+
+        async def iter_messages(self, *_a, **_kw):
+            yield msg
+
+    class _FakeDup:
+        async def refresh_cache(self):
+            return None
+
+        async def check(self, title="", year=None, original_title=None, media_type="tv", tmdb_id=None):
+            if media_type == "tv" and not tmdb_id:
+                return SimpleNamespace(is_duplicate=True, matched_id=1000, match_type="exact_slug", matched_title="Yigitlar", matched_year=2019)
+            return SimpleNamespace(is_duplicate=False, matched_id=None, match_type=None)
+
+    enrich_mock = AsyncMock(return_value={"tmdb_id": 1622, "title": "G'ayritabiiy", "original_title": "Supernatural", "release_year": 2005, "tmdb_content_type": "series"})
+    pub_mock = AsyncMock(return_value=(1235, True))
+
+    with (
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", new=enrich_mock),
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=pub_mock),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(_FakeClient(), donor, db=None, dup_checker=_FakeDup(), limit=10, dry_run=False)
+        assert enrich_mock.await_count == 1
+        assert res["forwarded"] == 1
+        assert pub_mock.await_args.args[3]["tmdb_id"] == 1622
+
+
+@pytest.mark.asyncio
 async def test_scan_donor_normalizes_cumulative_episode_and_blocks_exceeding_season_bound():
     from scraper.telegram_channel_parser import scan_donor_channel_with_client
 

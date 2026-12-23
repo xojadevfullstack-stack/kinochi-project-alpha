@@ -311,6 +311,9 @@ async def _verify_vision_match(
     kind: str,
     season_number: int | None = None,
     episode_number: int | None = None,
+    original_title: str | None = None,
+    title_en: str | None = None,
+    release_year: int | None = None,
 ) -> None:
     from app.core.gemini_keys import resolve_gemini_keys
 
@@ -320,16 +323,26 @@ async def _verify_vision_match(
     from scraper.video_verifier import VideoVerifier
 
     v_kind = "series" if kind == "episode" else "movie"
+    alt_eng = str(original_title or title_en or "").strip()
+    base_t = str(title or "").strip()
+    if alt_eng and alt_eng.lower() != base_t.lower():
+        vision_title = f"{base_t} ({alt_eng}, {int(release_year)})" if release_year else f"{base_t} ({alt_eng})"
+    elif release_year:
+        vision_title = f"{base_t} ({int(release_year)})"
+    else:
+        vision_title = base_t
+    aliases = list(dict.fromkeys(str(x).strip() for x in (base_t, original_title, title_en) if x and str(x).strip()))
     v_ok, v_err = await verify_autopilot_media_vision(
         client=client,
         verifier=VideoVerifier(),
         storage_msg=storage_msg,
-        title=title,
+        title=vision_title,
         kind=v_kind,
         season_number=season_number,
         episode_number=episode_number,
-        num_frames=3,
-        chunk_size_mb=12,
+        num_frames=4,
+        chunk_size_mb=18,
+        expected_aliases=aliases,
     )
     if not v_ok:
         err_str = str(v_err or "vision_mismatch")
@@ -758,7 +771,15 @@ async def _publish_forwarded_movie(
             await _run_post_upload_gates(db, kind="movie", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta)
             if progress_cb:
                 await progress_cb("Vision kadr tekshiruvi", 78, title, "movie")
-            await _verify_vision_match(client, sent, title, kind="movie")
+            await _verify_vision_match(
+                client,
+                sent,
+                title,
+                kind="movie",
+                original_title=meta.get("original_title"),
+                title_en=meta.get("title_en"),
+                release_year=year,
+            )
         except Exception:
             await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
             raise
@@ -957,11 +978,24 @@ async def _publish_forwarded_series_episode(
         sent = await client.send_file(peer, file=media_to_send, caption=caption, supports_streaming=True, parse_mode="html")
         bot_file_id = pack_bot_file_id(sent.media)
 
+        orig_t = (getattr(series_row, "original_title", None) if series_row else None) or meta.get("original_title")
+        en_t = (getattr(series_row, "title_en", None) if series_row else None) or meta.get("title_en")
+        rel_yr = (getattr(series_row, "release_year", None) if series_row else None) or year
         try:
             await _run_post_upload_gates(db, kind="episode", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta)
             if progress_cb:
                 await progress_cb("Vision kadr tekshiruvi", 78, ep_label, "series")
-            await _verify_vision_match(client, sent, title, kind="episode", season_number=s_num, episode_number=ep_num)
+            await _verify_vision_match(
+                client,
+                sent,
+                title,
+                kind="episode",
+                season_number=s_num,
+                episode_number=ep_num,
+                original_title=orig_t,
+                title_en=en_t,
+                release_year=rel_yr,
+            )
         except Exception:
             await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
             raise
@@ -1465,13 +1499,16 @@ async def scan_donor_channel_with_client(
                     media_type="tv",
                 )
                 matched_id = getattr(pre_dup, "matched_id", None)
-                if getattr(pre_dup, "is_duplicate", False) and matched_id and getattr(pre_dup, "match_type", None) in ("tmdb_id", "exact_slug"):
+                parsed_yr = parsed.get("year")
+                matched_yr = getattr(pre_dup, "matched_year", None)
+                yr_compatible = not (parsed_yr and matched_yr and abs(int(parsed_yr) - int(matched_yr)) > 1)
+                if yr_compatible and getattr(pre_dup, "is_duplicate", False) and matched_id and getattr(pre_dup, "match_type", None) in ("tmdb_id", "exact_slug"):
                     real_tid, s_counts = await _resolve_existing_series_tmdb_and_seasons(db, int(matched_id))
                     meta = {
                         "existing_series_id": int(matched_id),
                         "tmdb_id": real_tid or int(matched_id),
                         "title": getattr(pre_dup, "matched_title", None) or parsed["title"],
-                        "release_year": getattr(pre_dup, "matched_year", None) or parsed.get("year"),
+                        "release_year": matched_yr or parsed_yr,
                         "tmdb_content_type": "series",
                         "season_counts": s_counts,
                     }
