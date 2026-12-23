@@ -242,8 +242,9 @@ async def _sync_today_published_for_digest(db: AsyncSession, now_utc: datetime) 
                         )
                     ),
                 )
+                .limit(1)
             )
-        ).scalar_one_or_none()
+        ).scalars().first()
         if already_today is None:
             await enqueue_channel_digest(db, media_type="series", media_id=sid, now_utc=now_utc)
 

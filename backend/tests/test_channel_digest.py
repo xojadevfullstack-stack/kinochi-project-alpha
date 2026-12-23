@@ -456,3 +456,55 @@ async def test_flush_due_channel_digest_skips_when_advisory_lock_busy():
         fake_db.execute.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_sync_today_published_for_digest_handles_series_with_sent_and_pending_rows():
+    from app.core.channel_digest import ChannelDigestEntryModel, _sync_today_published_for_digest
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        now = datetime(2026, 12, 23, 4, 2, tzinfo=timezone.utc)
+        async with session_maker() as db:
+            s = SeriesModel(
+                title="Ko'rkam yigitlar",
+                release_year=2016,
+                publish_status="published",
+                updated_at=datetime(2026, 12, 22, 22, 49, 31),
+            )
+            db.add(s)
+            await db.flush()
+            db.add(
+                ChannelDigestEntryModel(
+                    media_type="series",
+                    media_id=s.id,
+                    season_number=1,
+                    episode_numbers=[1, 2],
+                    content_kind="series",
+                    status="sent",
+                    created_at=datetime(2026, 12, 22, 20, 42, tzinfo=timezone.utc),
+                    sent_at=datetime(2026, 12, 22, 20, 58, tzinfo=timezone.utc),
+                )
+            )
+            db.add(
+                ChannelDigestEntryModel(
+                    media_type="series",
+                    media_id=s.id,
+                    season_number=1,
+                    episode_numbers=[3, 4, 5],
+                    content_kind="series",
+                    status="pending",
+                    created_at=datetime(2026, 12, 22, 21, 55, tzinfo=timezone.utc),
+                )
+            )
+            await db.commit()
+
+            await _sync_today_published_for_digest(db, now)
+            rows = (await db.execute(select(ChannelDigestEntryModel).where(ChannelDigestEntryModel.media_id == s.id))).scalars().all()
+            assert len(rows) == 2
+    finally:
+        await engine.dispose()
+
+
+
