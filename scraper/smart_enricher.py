@@ -2,6 +2,7 @@ import os
 import sys
 import re
 import json
+import math
 import logging
 from typing import Optional, Dict, Any, List
 import httpx
@@ -707,9 +708,19 @@ def score_tmdb_candidate(
         if expected_original_title.strip().lower() == cand_orig.strip().lower():
             score += 40.0
 
-    # Reyting bonusi
-    vote_avg = candidate.get("vote_average") or 0.0
-    score += min(float(vote_avg), 10.0)
+    # Reyting, ovoz soni va mashhurlik bonusi (kam ovozli 2025/2026 homonimlarni cheklash)
+    vote_avg = float(candidate.get("vote_average") or 0.0)
+    has_vc = "vote_count" in candidate and candidate.get("vote_count") is not None
+    vote_count = int(candidate.get("vote_count") or 0)
+    popularity = float(candidate.get("popularity") or 0.0)
+    if has_vc:
+        score += min(vote_avg, 10.0) if vote_count >= 20 else min(vote_avg, 10.0) * 0.25
+        score += min(math.log10(vote_count + 1) * 7.5, 30.0)
+        score += min(popularity * 0.25, 10.0)
+        if not target_year and vote_count < 15:
+            score -= 20.0
+    else:
+        score += min(vote_avg, 10.0)
 
     # 4. Janr mosligi (Anime / Animatsiya filtri)
     cand_genre_ids = candidate.get("genre_ids") or []
@@ -1124,11 +1135,11 @@ async def enrich_movie_smart(
                     if score > best_score:
                         best_score = score
                         matched_tmdb = res
-                        if score >= 90.0:
+                        if score >= 130.0:
                             break
         except Exception as e:
             logger.warning(f"TMDb search error query '{query}' ({ctype}): {e}")
-        if best_score >= 90.0:
+        if best_score >= 130.0:
             break
 
     # Faqat mos natija topilmagan bo'lsagina muqobil turdan qidiramiz
@@ -1153,11 +1164,11 @@ async def enrich_movie_smart(
                         if score > best_score:
                             best_score = score
                             matched_tmdb = res
-                            if score >= 90.0:
+                            if score >= 130.0:
                                 break
             except Exception as e:
                 logger.warning(f"TMDb alt search error query '{query}' ({alt_type}): {e}")
-            if best_score >= 90.0:
+            if best_score >= 130.0:
                 break
 
     # 3. TMDb tafsilotlarini yuklash (Faqatgina ball yuqori va mos kelgandagina!)
@@ -1172,6 +1183,8 @@ async def enrich_movie_smart(
                     matched_tmdb["adult"] = True
                 metadata["tmdb_id"] = tmdb_id
                 metadata["tmdb_content_type"] = tmdb_type
+                if "vote_count" in matched_tmdb and matched_tmdb.get("vote_count") is not None:
+                    metadata["tmdb_vote_count"] = int(matched_tmdb["vote_count"])
                 if details.get("seasons"):
                     metadata["tmdb_seasons"] = details["seasons"]
                 if details.get("tmdb_status"):

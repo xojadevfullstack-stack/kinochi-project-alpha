@@ -296,7 +296,7 @@ class TMDbClient:
         is_tv_pref = content_type in ("tv", "series", "anime", "dorama")
         endpoint_type = "tv" if is_tv_pref else "movie"
         other_endpoint = "movie" if is_tv_pref else "tv"
-        cache_key = f"cache:tmdb:search:{endpoint_type}:{clean_query.lower()}"
+        cache_key = f"cache:tmdb:search:v2:{endpoint_type}:{clean_query.lower()}"
         cached = await get_cache(cache_key)
         if cached:
             return cached
@@ -331,6 +331,8 @@ class TMDbClient:
                                 "poster_url": d.get("poster_url"),
                                 "overview": d.get("overview") or "",
                                 "vote_average": d.get("tmdb_rating") or 0.0,
+                                "vote_count": int(d.get("vote_count") or 0),
+                                "popularity": float(d.get("popularity") or 0.0),
                                 "adult": bool(d.get("adult", False)),
                                 "genre_ids": [g["id"] for g in d.get("genres", []) if isinstance(g, dict) and "id" in g] or d.get("genre_ids") or [],
                             })
@@ -396,6 +398,8 @@ class TMDbClient:
                 "poster_url": poster_url,
                 "overview": item.get("overview") or "",
                 "vote_average": round(item.get("vote_average", 0.0), 1),
+                "vote_count": int(item.get("vote_count") or 0),
+                "popularity": float(item.get("popularity") or 0.0),
                 "adult": bool(item.get("adult", False)),
                 "genre_ids": item.get("genre_ids") or [],
             })

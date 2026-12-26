@@ -36,7 +36,7 @@ _EPISODE_RE = re.compile(
     r"(?:(\d{1,3})\s*[-_]?\s*(?:qism|seriya|серия|қисм|кисм|ep(?:isode)?)|(?<![A-Za-z0-9])(?:S\d{1,2})?E(\d{1,3})(?![A-Za-z0-9]))",
     re.IGNORECASE,
 )
-_QUALITY_RE = re.compile(r"(?<![A-Za-z0-9])(4K|2160p|1080p|720p|480p|360p)(?![A-Za-z0-9])", re.IGNORECASE)
+_QUALITY_RE = re.compile(r"(?<![A-Za-z0-9])(4K|2160p|1080p|720p|480p|360p|240p)(?![A-Za-z0-9])", re.IGNORECASE)
 _NOMI_RE = re.compile(r"(?:🎬|🎥|🍿)?\s*(?:Nomi|Nomlanishi|Title)\s*[:\-]\s*(.+)", re.IGNORECASE)
 _YEAR_RE = re.compile(r"\b(19[5-9]\d|20[0-3]\d)\b")
 _ONLY_EP_RE = re.compile(
@@ -668,7 +668,33 @@ _SKIP_REASON_LABELS: dict[str, str] = {
     "tmdb_type_mismatch": "tur mos emas",
     "series_no_episode_number": "qism raqami yo'q",
     "episode_count_exceeds_tmdb": "qism raqami xato",
+    "low_quality_240p": "past sifat (240p)",
 }
+
+
+async def _find_duplicate_movie_by_size_and_duration(
+    db: Any, file_size_bytes: int | None, duration_minutes: int | None
+) -> int | None:
+    """Catch cross-channel identical movie files even when TMDb queries diverge."""
+    if db is None or not file_size_bytes or int(file_size_bytes) < 100_000_000:
+        return None
+    from sqlalchemy import select as sa_select
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.translation import MovieTranslationModel
+
+    rows = (
+        await db.execute(
+            sa_select(MovieModel.id, MovieModel.runtime)
+            .join(MovieTranslationModel, MovieTranslationModel.movie_id == MovieModel.id)
+            .where(MovieTranslationModel.file_size_bytes == int(file_size_bytes))
+            .limit(5)
+        )
+    ).all()
+    for mid, rt in rows:
+        if duration_minutes and rt and abs(int(duration_minutes) - int(rt)) > 3:
+            continue
+        return int(mid)
+    return None
 
 
 def _format_skip_summary(ch_label: str, scanned: int, forwarded: int, skipped: int, items_out: list[dict[str, Any]]) -> str:
@@ -781,6 +807,7 @@ async def _publish_forwarded_movie(
                 original_title=meta.get("original_title"),
                 title_en=meta.get("title_en"),
                 release_year=year,
+                strict_identity=bool(meta.get("require_strict_vision")),
             )
         except Exception:
             await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
@@ -805,6 +832,7 @@ async def _publish_forwarded_movie(
             poster_url=meta.get("poster_url"),
             trailer_url=meta.get("trailer_url"),
             category_ids=meta.get("category_ids"),
+            page_ids=meta.get("page_ids"),
             source_type=source_name,
             publish_status="pending",
         )
@@ -934,6 +962,7 @@ async def _publish_forwarded_series_episode(
                     publish_status="pending",
                     source_type=source_name,
                     category_ids=meta.get("category_ids"),
+                    page_ids=meta.get("page_ids"),
                 )
             )
             series_id = int(created.id)
@@ -1482,6 +1511,11 @@ async def scan_donor_channel_with_client(
             items_out.append({"msg_id": mid, "status": parsed.get("skip_reason") or "no_title"})
             continue
 
+        if str(parsed.get("quality") or "").lower() == "240p":
+            skipped += 1
+            items_out.append({"msg_id": mid, "title": parsed["title"], "status": "low_quality_240p"})
+            continue
+
         tmdb_kind = "tv" if parsed["media_type"] == "series" else "movie"
         await _progress("TMDb ma'lumot qidirilmoqda", 35, parsed["title"], parsed.get("category_hint") or parsed["media_type"])
         cat_hint = parsed.get("category_hint")
@@ -1546,6 +1580,29 @@ async def scan_donor_channel_with_client(
             skipped += 1
             items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "runtime_mismatch"})
             continue
+
+        from types import SimpleNamespace
+        from scraper.telethon_moderator_pipeline import resolve_page_ids
+
+        if not meta.get("page_ids"):
+            p_ids = resolve_page_ids(
+                SimpleNamespace(media_type=cat_hint or parsed.get("media_type"), title=meta.get("title") or parsed["title"]),
+                meta,
+            )
+            if p_ids:
+                meta["page_ids"] = p_ids
+        if not parsed.get("year") and meta.get("tmdb_vote_count") is not None and int(meta["tmdb_vote_count"]) < 50:
+            meta["require_strict_vision"] = True
+
+        if tmdb_kind == "movie":
+            dup_size_id = await _find_duplicate_movie_by_size_and_duration(
+                db, parsed.get("file_size_bytes"), parsed.get("duration_minutes")
+            )
+            if dup_size_id:
+                seen_movie_tmdb_ids.add(int(tmdb_id))
+                skipped += 1
+                items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "already_exists"})
+                continue
 
         dup = await dup_checker.check(
             title=meta.get("title") or parsed["title"],

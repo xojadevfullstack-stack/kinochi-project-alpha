@@ -1683,6 +1683,195 @@ async def test_restore_series_from_topic_survives_rollback_expiration_without_mi
         assert "duration_missing" in (res.get("last_error") or "")
 
 
+def test_score_tmdb_candidate_prefers_popular_canonical_over_obscure_high_avg_homonym():
+    from scraper.smart_enricher import score_tmdb_candidate
+
+    hancock_obscure_2025 = {
+        "id": 1558343,
+        "title": "Hancock",
+        "original_title": "Hancock",
+        "release_year": 2025,
+        "poster_url": "https://image.tmdb.org/t/p/w500/a.jpg",
+        "content_type": "movie",
+        "vote_average": 9.5,
+        "vote_count": 1,
+        "popularity": 0.6,
+        "genre_ids": [18],
+    }
+    hancock_2008 = {
+        "id": 8960,
+        "title": "Хэнкок",
+        "original_title": "Hancock",
+        "release_year": 2008,
+        "poster_url": "https://image.tmdb.org/t/p/w500/b.jpg",
+        "content_type": "movie",
+        "vote_average": 6.4,
+        "vote_count": 9500,
+        "popularity": 45.0,
+        "genre_ids": [28, 35],
+    }
+    s_obscure = score_tmdb_candidate(hancock_obscure_2025, query="Hancock", target_year=None, media_type="movie")
+    s_real = score_tmdb_candidate(hancock_2008, query="Hancock", target_year=None, media_type="movie")
+    assert s_real > s_obscure
+
+    divergente_2023 = {
+        "id": 1190479,
+        "title": "Divergent",
+        "original_title": "Divergente",
+        "release_year": 2023,
+        "poster_url": "https://image.tmdb.org/t/p/w500/c.jpg",
+        "content_type": "movie",
+        "vote_average": 9.0,
+        "vote_count": 2,
+        "popularity": 0.5,
+        "genre_ids": [18],
+    }
+    divergent_2014 = {
+        "id": 157350,
+        "title": "Дивергент",
+        "original_title": "Divergent",
+        "release_year": 2014,
+        "poster_url": "https://image.tmdb.org/t/p/w500/d.jpg",
+        "content_type": "movie",
+        "vote_average": 7.0,
+        "vote_count": 12500,
+        "popularity": 55.0,
+        "genre_ids": [28, 12, 878],
+    }
+    assert score_tmdb_candidate(divergent_2014, query="Divergent", target_year=None, media_type="movie") > score_tmdb_candidate(divergente_2023, query="Divergent", target_year=None, media_type="movie")
+
+
+@pytest.mark.asyncio
+async def test_scan_donor_blocks_240p_and_cross_source_duplicate_file_size():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=4,
+        channel_ref="kinolartime",
+        telegram_chat_id=-1004,
+        title="Kinolar Time",
+        media_type_hint="movie",
+        min_year=None,
+        newest_message_id=100,
+        oldest_message_id=50,
+        total_forwarded=0,
+        last_status="ready",
+        last_error=None,
+    )
+    msg_240p = SimpleNamespace(
+        id=101,
+        text="Vijdon amri bilan 2016 240p",
+        message="Vijdon amri bilan 2016 240p",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="vijdon_240p.mp4", size=650_000_000, duration=8300, mime_type="video/mp4"),
+    )
+    msg_dup_size = SimpleNamespace(
+        id=102,
+        text="Divergent 720p",
+        message="Divergent 720p",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="divergent.mp4", size=488_860_306, duration=8040, mime_type="video/mp4"),
+    )
+
+    class _FakeClient:
+        async def get_entity(self, *_a, **_kw):
+            return SimpleNamespace(id=1004, title="Kinolar Time", noforwards=False, forum=False)
+
+        async def iter_messages(self, *_a, **_kw):
+            yield msg_240p
+            yield msg_dup_size
+
+    class _FakeDup:
+        async def refresh_cache(self):
+            return None
+
+        async def check(self, **_kw):
+            return SimpleNamespace(is_duplicate=False, matched_id=None, match_type=None)
+
+    enrich_mock = AsyncMock(return_value={"tmdb_id": 1190479, "title": "Divergent", "release_year": 2023, "runtime": 139, "tmdb_content_type": "movie", "tmdb_vote_count": 1})
+    with (
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", new=enrich_mock),
+        patch("scraper.telegram_channel_parser._find_duplicate_movie_by_size_and_duration", new=AsyncMock(return_value=1180)),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(_FakeClient(), donor, db=None, dup_checker=_FakeDup(), limit=10, dry_run=True)
+        assert res["forwarded"] == 0
+        assert res["skipped"] == 2
+        statuses = [it["status"] for it in res["items"]]
+        assert "low_quality_240p" in statuses
+        assert "already_exists" in statuses
+        assert enrich_mock.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_scan_donor_yearless_low_vote_sets_strict_vision_and_resolves_cartoon_page_id():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=5,
+        channel_ref="kinozone_multfilm",
+        telegram_chat_id=-1005,
+        title="KinoZone | Multfilm",
+        media_type_hint="cartoon",
+        min_year=None,
+        newest_message_id=200,
+        oldest_message_id=150,
+        total_forwarded=0,
+        last_status="ready",
+        last_error=None,
+    )
+    msg = SimpleNamespace(
+        id=201,
+        text="Super oila 720p",
+        message="Super oila 720p",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="incredibles.mp4", size=900_000_000, duration=6900, mime_type="video/mp4"),
+    )
+
+    class _FakeClient:
+        async def get_entity(self, *_a, **_kw):
+            return SimpleNamespace(id=1005, title="KinoZone | Multfilm", noforwards=False, forum=False)
+
+        async def iter_messages(self, *_a, **_kw):
+            yield msg
+
+    class _FakeDup:
+        async def refresh_cache(self):
+            return None
+
+        async def check(self, **_kw):
+            return SimpleNamespace(is_duplicate=False, matched_id=None, match_type=None)
+
+    pub_mock = AsyncMock(return_value=1200)
+    enrich_res = {
+        "tmdb_id": 9806,
+        "title": "Super oila",
+        "original_title": "The Incredibles",
+        "release_year": 2004,
+        "runtime": 115,
+        "tmdb_content_type": "movie",
+        "category_ids": [22, 18],
+        "tmdb_genre_ids": [16, 10751],
+        "genres": "Animatsiya, Oilaviy",
+        "tmdb_vote_count": 3,
+    }
+    with (
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", new=AsyncMock(return_value=enrich_res)),
+        patch("scraper.telegram_channel_parser._find_duplicate_movie_by_size_and_duration", new=AsyncMock(return_value=None)),
+        patch("scraper.telegram_channel_parser._publish_forwarded_movie", new=pub_mock),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(_FakeClient(), donor, db=None, dup_checker=_FakeDup(), limit=10, dry_run=False)
+        assert res["forwarded"] == 1
+        passed_meta = pub_mock.await_args.args[3]
+        assert passed_meta.get("require_strict_vision") is True
+        assert 8 in (passed_meta.get("page_ids") or [])
+
+
+
 
 
 
