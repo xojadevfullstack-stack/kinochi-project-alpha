@@ -590,10 +590,12 @@ async def autofix_item_from_tmdb(
             fixed_fields.append("Poster")
 
         # 2. Description
-        if (not movie.description or len(movie.description.strip()) < 30) and details.get("overview"):
-            trans_desc, _ = await translator_service.translate_to_uzbek(details["overview"])
-            movie.description = trans_desc or details["overview"]
-            fixed_fields.append("Tasnif (O'zbekcha)")
+        from app.infrastructure.external.translator import contains_cyrillic_prose
+        if (not movie.description or len(movie.description.strip()) < 30 or contains_cyrillic_prose(movie.description)) and details.get("overview"):
+            trans_desc, trans_ok = await translator_service.translate_to_uzbek(details["overview"])
+            if trans_ok and trans_desc and not contains_cyrillic_prose(trans_desc):
+                movie.description = trans_desc
+                fixed_fields.append("Tasnif (O'zbekcha)")
 
         # 3. Genres
         if (not movie.genres or not movie.genres.strip()) and details.get("genres"):
@@ -687,10 +689,12 @@ async def autofix_item_from_tmdb(
             fixed_fields.append("Poster")
 
         # 2. Description
-        if (not series.description or len(series.description.strip()) < 30) and details.get("overview"):
-            trans_desc, _ = await translator_service.translate_to_uzbek(details["overview"])
-            series.description = trans_desc or details["overview"]
-            fixed_fields.append("Tasnif (O'zbekcha)")
+        from app.infrastructure.external.translator import contains_cyrillic_prose
+        if (not series.description or len(series.description.strip()) < 30 or contains_cyrillic_prose(series.description)) and details.get("overview"):
+            trans_desc, trans_ok = await translator_service.translate_to_uzbek(details["overview"])
+            if trans_ok and trans_desc and not contains_cyrillic_prose(trans_desc):
+                series.description = trans_desc
+                fixed_fields.append("Tasnif (O'zbekcha)")
 
         # 3. Trailer
         if not series.trailer_url or not series.trailer_url.strip():

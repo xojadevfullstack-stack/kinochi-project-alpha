@@ -82,6 +82,11 @@ def extract_gemini_text(data: dict) -> str:
     return ""
 
 
+def contains_cyrillic_prose(text: str) -> bool:
+    """Return True if text contains a contiguous Cyrillic word/phrase (4+ Cyrillic letters)."""
+    return bool(re.search(r"[\u0400-\u04FF]{4,}", text or ""))
+
+
 def normalize_uzbek_title_orthography(title: str) -> str:
     """Standardize Uzbek apostrophes, common hyphenation, franchise typos/names, and whitespace."""
     if not title:
@@ -93,7 +98,15 @@ def normalize_uzbek_title_orthography(title: str) -> str:
     norm = re.sub(r"\bfast\s*&\s*furious\s+(\d+)\b", r"Forsaj \1", norm, flags=re.IGNORECASE)
     norm = re.sub(r"\bfast\s+five\b", "Forsaj 5", norm, flags=re.IGNORECASE)
     norm = re.sub(r"\bfast\s+x\b", "Forsaj 10", norm, flags=re.IGNORECASE)
-    return re.sub(r"\s+", " ", norm).strip()
+    norm = re.sub(r"\bo'yinlar\s+ochko'zi\b", "Hayot-mamot o'yinlari", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\b(?:the\s+)?hunger\s+games\b", "Hayot-mamot o'yinlari", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\bruhlar\s+dengizida\s+yo'qolganlar\b", "Ruhlar olami", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\bspirited\s+away\b", "Ruhlar olami", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\bit's\s+what's\s+inside\b", "Ichimizdagi sir", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\s+", " ", norm).strip()
+    if re.fullmatch(r"thor", norm, flags=re.IGNORECASE):
+        return "Tor"
+    return norm
 
 
 def clean_translated_title_output(raw_text: str, fallback: str = "") -> str:
@@ -296,7 +309,10 @@ class TranslatorService:
                 "1. Agar film/serial O'zbekistonda ma'lum bir o'zbekcha nom bilan mashhur bo'lsa "
                 "(masalan: 'Один дома' -> 'Uyda yolg'iz', 'Истребитель демонов' -> 'Iblislar qotili', "
                 "'Стальной алхимик: Братство' / 'Fullmetal Alchemist: Brotherhood' -> 'Po'lat alximik: Birodarlik', "
-                "'Человек-паук' -> 'O'rgimchak odam', 'Побег из Шоушенка' -> 'Shoushenkdan qochish'), aynan o'sha o'zbekcha nomini qaytar.\n"
+                "'Человек-паук' -> 'O'rgimchak odam', 'Побег из Шоушенка' -> 'Shoushenkdan qochish', "
+                "'Голодные игры' / 'Hunger Games' -> 'Hayot-mamot o'yinlari', "
+                "'Унесённые призраками' / 'Spirited Away' -> 'Ruhlar olami', "
+                "'Тор' / 'Thor' -> 'Tor'), aynan o'sha o'zbekcha nomini qaytar.\n"
                 "2. So'zma-so'z robot kalka tarjima qilma! Ma'nosiga qarab tabiiy o'zbekcha nom tuz "
                 "(masalan: 'Дорогая, я увеличил ребёнка' / 'Honey, I Blew Up the Kid' -> 'Azizam, bolani katta qilib qo'ydim' ['kattalashtirdim' emas]; "
                 "'Блуждающая Земля' / 'The Wandering Earth' -> 'Darbadar Yer' ['Qochgan Yer' emas]; "

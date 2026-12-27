@@ -69,11 +69,16 @@ async def get_content_details(
             detail="TMDb ma'lumotlari topilmadi yoki xizmat vaqtincha javob bermayapti.",
         )
 
-    # 1. Translate overview to Uzbek
+    # 1. Translate overview to Uzbek (never leak untranslated Russian prose)
+    from app.infrastructure.external.translator import contains_cyrillic_prose
     raw_overview = details.get("overview") or ""
     translated_desc, is_translated = await translator_service.translate_to_uzbek(raw_overview)
-    details["description"] = translated_desc
-    details["is_translated"] = is_translated
+    if not is_translated and contains_cyrillic_prose(translated_desc):
+        details["description"] = ""
+        details["is_translated"] = False
+    else:
+        details["description"] = translated_desc
+        details["is_translated"] = is_translated
 
     # 2. Translate title to Uzbek
     raw_title = details.get("title") or ""
