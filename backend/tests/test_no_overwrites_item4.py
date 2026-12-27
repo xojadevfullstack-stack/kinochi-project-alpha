@@ -264,10 +264,53 @@ async def test_link_movie_video_check_only_rejects_runtime_mismatch_without_muta
                 "message_id": 15344,
                 "language": "O'zbekcha",
                 "telegram_file_id": "vid_thor",
-                "duration": 6888,  # 114.8 daq vs 130 daq -> >10%
+                "duration": 4800,  # 80.0 daq vs 130 daq -> 38.5% (>25% rad etiladi)
             })
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert any(d["code"] == "runtime_mismatch" for d in resp.json()["detail"]["defects"])
+        assert not mock_session.commit.called
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+        app.dependency_overrides.pop(get_admin_or_bot, None)
+
+
+@pytest.mark.asyncio
+async def test_link_movie_video_check_only_allows_cut_dub_within_25_percent():
+    """Qo'lda link-video (auto_index) 25% tolerantlik ichidagi kesilgan/25fps dublyajlarni o'tkazishi kerak."""
+    from app.domain.movies.entities import Movie
+
+    mock_session = AsyncMock(spec=AsyncSession)
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    app.dependency_overrides[get_admin_or_bot] = lambda: {"role": "admin"}
+
+    try:
+        mock_movie = MagicMock(spec=MovieModel)
+        mock_movie.id = 1183
+        mock_movie.title = "Hobbit: Kutilmagan sayohat"
+        mock_movie.tmdb_id = 49051
+        mock_movie.runtime = 169
+        mock_movie.translations = []
+        mock_session.get.return_value = mock_movie
+
+        mock_domain = Movie(
+            id=1183,
+            title="Hobbit: Kutilmagan sayohat",
+            code="HOB1",
+            publish_status="pending",
+            translations=[],
+            categories=[],
+            pages=[],
+        )
+        with patch("app.infrastructure.db.repositories.movie_repo.MovieRepositoryImpl.get_by_id", AsyncMock(return_value=mock_domain)):
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.post("/api/v1/movies/1183/link-video?check_only=true", json={
+                    "message_id": 15389,
+                    "language": "O'zbekcha",
+                    "telegram_file_id": "vid_hobbit",
+                    "duration": 8508,  # 141.8 daq vs 169 daq -> 16.1% <= 25%
+                })
+        assert resp.status_code == status.HTTP_200_OK
         assert not mock_session.commit.called
     finally:
         app.dependency_overrides.pop(get_db_session, None)

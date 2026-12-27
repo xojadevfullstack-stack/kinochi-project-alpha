@@ -908,11 +908,15 @@ class TelethonModeratorPipeline:
         duplicate_checker: DuplicateChecker,
         notify_user: Optional[int] = None,
         copy_only: bool = False,
+        allow_local_download_max_mb: Optional[float] = None,
+        mtproto_connection_count: int = 6,
     ):
         self.client = client
         self.dup_checker = duplicate_checker
         self.notify_user = notify_user
         self.copy_only = copy_only
+        self.allow_local_download_max_mb = allow_local_download_max_mb
+        self.mtproto_connection_count = max(1, int(mtproto_connection_count or 6))
         self.qm = QueueManager()
         self._last_card_msg: Optional[Message] = None
         self._last_chosen_quality: Optional[str] = None
@@ -5451,6 +5455,14 @@ class TelethonModeratorPipeline:
             "duration": actual_duration,
             "file_size": actual_size,
         }
+        from scraper.telegram_channel_parser import classify_movie_runtime_fit
+
+        dur_minutes = (float(actual_duration) / 60.0) if actual_duration else None
+        rt_fit = classify_movie_runtime_fit(dur_minutes, meta.get("runtime"))
+        strict_runtime_vision = False
+        if rt_fit == "vision_fallback":
+            fin_meta["runtime_tolerance_percent"] = 30
+            strict_runtime_vision = True
         src_name = str(getattr(item, "source", "scraper") or "scraper").lower()
         src_id = str(getattr(item, "source_id", None) or str(getattr(item, "id", "")).replace(f"{src_name}_", ""))
         unified_source_key = f"{src_name}:{src_id}"
@@ -5467,6 +5479,7 @@ class TelethonModeratorPipeline:
                 chunk_size_mb=12,
                 pre_extracted_frames=v_frames or None,
                 pre_verified_result=vg_movie_res or None,
+                strict_identity=strict_runtime_vision,
             )
             if not v_ok:
                 if (v_err or "").startswith("vision_unavailable:"):
@@ -6067,7 +6080,12 @@ class TelethonModeratorPipeline:
                         break
 
         if is_kinochilar:
-            return await self._fetch_kinochilar_video(item=item, query=exact_code or (item.title if item else ""), year=item.year if item else None)
+            return await self._fetch_kinochilar_video(
+                item=item,
+                query=exact_code or (item.title if item else ""),
+                year=item.year if item else None,
+                max_file_size_mb=self.allow_local_download_max_mb,
+            )
 
         if is_uzmovie:
             # M3: Sayt ID si kodga ega bo'lmasa needs_review ('no_exact_code'); faqat tg_inline:// bot-inline ruxsat etiladi
@@ -6595,7 +6613,11 @@ class TelethonModeratorPipeline:
                 logger.warning("⛔ copy_only rejimi faol: server-side nusxalash bajarilmadi, lokal yuklash bekor qilindi.")
                 return None
 
-            max_upload_mb = await self.get_max_file_size_mb()
+            max_upload_mb = (
+                float(self.allow_local_download_max_mb)
+                if self.allow_local_download_max_mb is not None
+                else await self.get_max_file_size_mb()
+            )
             if file_bytes > max_upload_mb * 1024 * 1024:
                 file_mb = round(file_bytes / 1024 / 1024, 1)
                 logger.warning(f"⚠️ Fayl hajmi juda katta ({file_mb} MB > {max_upload_mb} MB). Limit tufayli o'tkazib yuborildi.")
@@ -6628,7 +6650,7 @@ class TelethonModeratorPipeline:
                     location_or_msg=video_msg,
                     out_file_path=target_file_path,
                     progress_callback=dl_progress,
-                    connection_count=6,
+                    connection_count=self.mtproto_connection_count,
                     part_size_kb=512
                 )
             except Exception as dl_err:
@@ -6665,7 +6687,7 @@ class TelethonModeratorPipeline:
                     client=self.client,
                     file_path=file_path,
                     progress_callback=ul_progress,
-                    connection_count=6,
+                    connection_count=self.mtproto_connection_count,
                     part_size_kb=512
                 )
                 # Original video atributlaridan foydalanish (aniq duration, width, height va streaming saqlanadi):

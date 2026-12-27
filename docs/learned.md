@@ -608,3 +608,17 @@
 ## Batch-Flushed DB Reservation & Pre-Storage Gate
 - Concept: **Single-Flush Batching + Non-Mutating Dry Pre-Check (`check_only=true`)** — Loop ichida har bir qator uchun alohida `flush()` qilish o'rniga barcha yangi qismlarni bitta `flush()` da yuborish tarmoq kechikishini `N` barobar kamaytiradi; videoni Storage kanalga ko'chirishdan oldin `check_only=true` bilan davomiylikni tekshirish esa rad etiladigan yetim fayllarni oldindan to'xtatadi.
 - Analogy: Kassaga 10 ta mahsulotni bittadan olib borib alohida chek urdirish (`10` marta navbat) o'rniga bitta savatda bir martada o'tkazish va posilkani omborga joylashdan oldin og'irligi qoidaga mosligini eshik oldidayoq o'lchab ko'rish.
+
+## HTTP Byte-Range Passthrough Streaming
+- Concept: **HTTP Byte-Range (`206 Partial Content`) Passthrough** — Videoni VPS diskiga saqlamasdan, Telegramdagi fayldan faqat tomoshabin so'ragan `1 MiB` bo'laklarni RAM orqali brauzerga uzatish usuli (katta disk o'rniga asosan tarmoq trafigi sarflanadi).
+- Analogy: Butun kitobni nusxa ko'chirib javonda saqlamasdan, o'quvchi aynan ochib o'qiyotgan sahifasini ombordan shu zahoti uzatib berishga o'xshaydi.
+
+
+## Decoupled Discovery Timer & Idempotent Multi-Feed Upsert
+- Concept: **Decoupled Discovery Timer + Idempotent Feed Upsert** — `catalog_worker.py` ichida `next_discovery_at` taymerini `next_catalog_at` (flood cooldown) dan ajratib qo'yish bir manbadagi pauza butun kashfiyotni to'xtatmasligini ta'minlaydi; `harvest_tmdb_feeds()` esa mavjud `seed_candidates.status` ni buzmasdan `discovery_meta["feeds"]` ro'yxatini to'ldiradi.
+- Analogy: Yuk mashinasi tirbandlikda turgan paytda ham buyurtmalar bo'limi yangi talablar ro'yxatini tuzishda davom etishi va allaqachon navbatda turgan buyurtmani boshqatdan bekor qilib yozmasligi.
+
+
+## Two-Tier Runtime Gate (Manual 25% vs Scraper 10–30% Vision Fallback)
+- Concept: **Context-Aware Runtime Tolerance + Strict Vision Fallback** — Qo‘lda topicga yuklanadigan kinolarda 25fps/TV dublyajlar uchun `25%` tolerantlik (`<45m` treyler himoyasi bilan), avtomat manbalarda esa `10%–30%` (`>=50m`, `>=65%` runtime) oralig‘ini Vision `strict_identity=True` tasdig‘idan o‘tkazib qabul qilish kesilgan dublyajlarni o‘tkazib, noto‘g‘ri TMDb (`5–14m`) xatolarini bloklab qoladi.
+- Analogy: Qo‘lda keltirilgan yuk qutisida kichik og‘irlik farqiga (15–20%) ruxsat beriladi, avtomatik lentadagi shubhali qutini esa chiqindiga otmay, skanerdan (`Vision`) o‘tkazib ichida haqiqatan o‘sha tovar borligi tasdiqlansagina qabul qilinadi.

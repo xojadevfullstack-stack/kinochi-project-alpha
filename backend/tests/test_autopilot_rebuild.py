@@ -622,3 +622,18 @@ async def test_validate_anime_movie_final_check_before_create_blocks_pending_db_
     rej_mock.assert_awaited_once()
     del_mock.assert_awaited_once()
 
+
+def test_classify_movie_runtime_fit_bands():
+    from scraper.telegram_channel_parser import classify_movie_runtime_fit
+
+    # <= 10% -> ok
+    assert classify_movie_runtime_fit(95, 100) == "ok"
+    # 10%..30% and >= 50m and >= 65% of runtime -> vision_fallback
+    assert classify_movie_runtime_fit(142, 169) == "vision_fallback"
+    assert classify_movie_runtime_fit(84, 100) == "vision_fallback"
+    assert classify_movie_runtime_fit(115, 130) == "vision_fallback"
+    # Short film / trailer (<50m for 90m feature) or >30% mismatch -> mismatch
+    assert classify_movie_runtime_fit(40, 90) == "mismatch"
+    assert classify_movie_runtime_fit(95, 10) == "mismatch"
+    assert classify_movie_runtime_fit(60, 120) == "mismatch"
+

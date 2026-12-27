@@ -830,9 +830,16 @@ async def link_movie_video(
     if request.duration is not None:
         gate_payload["duration"] = request.duration
         # Only enforce TMDb runtime tolerance when the movie actually has a TMDb ID;
-        # manual movies without TMDb should not be blocked by a fallback/legacy runtime.
+        # manual uploads allow up to 25% for cut/25fps dubs while still blocking <45m trailers on features.
         if getattr(movie_model, "tmdb_id", None):
             gate_payload["runtime"] = movie_model.runtime
+            dur_val = float(request.duration)
+            dur_min = (dur_val / 60.0) if dur_val > 300 else dur_val
+            rt_val = float(movie_model.runtime or 0)
+            if rt_val >= 70 and 0 < dur_min < 45:
+                gate_payload["runtime_tolerance_percent"] = 10
+            else:
+                gate_payload["runtime_tolerance_percent"] = 25
     is_valid, defects = final_check("movie", gate_payload, allow_replace=is_replace)
     if not is_valid:
         logger.warning(f"Admission gate final_check failed for movie {movie_id}: {defects}")

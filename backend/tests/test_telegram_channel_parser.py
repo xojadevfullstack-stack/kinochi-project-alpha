@@ -1997,6 +1997,77 @@ async def test_scan_blocks_movie_when_series_tmdb_id_already_in_db():
     assert any(it.get("status") == "tmdb_type_mismatch" for it in res["items"])
 
 
+@pytest.mark.asyncio
+async def test_donor_runtime_10_to_30_percent_uses_vision_fallback_strict_identity():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=11,
+        channel_ref="kinolartime",
+        title="Kinolar Time",
+        media_type_hint="movie",
+        min_year=0,
+        newest_message_id=0,
+        oldest_message_id=0,
+        total_forwarded=0,
+        last_status="ready",
+        last_error=None,
+    )
+    # 90 min dub of a 110 min film (18.2% diff -> 10%..30% Vision fallback)
+    msg_cut = SimpleNamespace(
+        id=401,
+        text="Himoyachilar (2017) 720p",
+        message="Himoyachilar (2017) 720p",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="guardians.mp4", size=700_000_000, duration=5400, mime_type="video/mp4"),
+    )
+    # 105 min video vs 10 min wrong TMDb short film -> must still reject!
+    msg_bad_tmdb = SimpleNamespace(
+        id=402,
+        text="Iflos pullar 720p",
+        message="Iflos pullar 720p",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="money.mp4", size=800_000_000, duration=6300, mime_type="video/mp4"),
+    )
+
+    class _FakeClient:
+        async def get_entity(self, *_a, **_kw):
+            return SimpleNamespace(id=1011, title="Kinolar Time", noforwards=False, forum=False)
+
+        async def iter_messages(self, *_a, **_kw):
+            for m in (msg_cut, msg_bad_tmdb):
+                yield m
+
+    class _FakeDup:
+        async def refresh_cache(self):
+            return None
+
+        async def check(self, **_kw):
+            return SimpleNamespace(is_duplicate=False, matched_id=None, match_type=None)
+
+    async def _fake_enrich(title, *_a, **_kw):
+        if "Himoyachilar" in title:
+            return {"tmdb_id": 354556, "title": "Himoyachilar", "release_year": 2017, "runtime": 110, "tmdb_content_type": "movie"}
+        return {"tmdb_id": 999111, "title": "Iflos pullar", "release_year": 2024, "runtime": 10, "tmdb_content_type": "movie"}
+
+    pub_mock = AsyncMock(return_value=1205)
+    with (
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", side_effect=_fake_enrich),
+        patch("scraper.telegram_channel_parser._find_duplicate_movie_by_size_and_duration", new=AsyncMock(return_value=None)),
+        patch("scraper.telegram_channel_parser._publish_forwarded_movie", new=pub_mock),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(_FakeClient(), donor, db=None, dup_checker=_FakeDup(), limit=10, dry_run=False)
+
+    assert res["forwarded"] == 1
+    passed_meta = pub_mock.await_args.args[3]
+    assert passed_meta.get("require_strict_vision") is True
+    assert passed_meta.get("runtime_tolerance_percent") == 30
+    assert any(it.get("status") == "runtime_mismatch" and it.get("msg_id") == 402 for it in res["items"])
+
+
 
 
 

@@ -80,9 +80,9 @@ def test_final_check_type_consistency_series_requires_season_and_episode():
     assert defects2 == []
 
 
-def test_final_check_movie_duration_vs_tmdb_runtime_tolerance():
+def test_final_check_movie_duration_vs_tmdb_runtime_tolerance(monkeypatch):
     """Kino video davomiyligi TMDb davomiyligi bilan taqqoslanadi va nisbiy tolerantlikdan (15%) oshsa rad etiladi."""
-    settings.MOVIE_RUNTIME_TOLERANCE_PERCENT = 15
+    monkeypatch.setattr(settings, "MOVIE_RUNTIME_TOLERANCE_PERCENT", 15)
 
     # 1. Katta farq: TMDb 120 daqiqa, lekin video atigi 30 daqiqa (1800 soniya)
     # 120 daqiqaning 15% tolerantligi = 18 daqiqa. Farq 90 daqiqa > 18 daqiqa.
@@ -111,9 +111,9 @@ def test_final_check_movie_duration_vs_tmdb_runtime_tolerance():
     assert defects2 == []
 
 
-def test_final_check_relative_tolerance_minimum_5_minutes():
+def test_final_check_relative_tolerance_minimum_5_minutes(monkeypatch):
     """Qisqa film (20 daqiqa) uchun 15% = 3 daqiqa bo'lsa ham, minimal 5 daqiqa tolerantlik qo'llanilishi kerak."""
-    settings.MOVIE_RUNTIME_TOLERANCE_PERCENT = 15
+    monkeypatch.setattr(settings, "MOVIE_RUNTIME_TOLERANCE_PERCENT", 15)
 
     # 20 daqiqali film, video 24 daqiqa (farq 4 daqiqa <= min 5 daqiqa) -> o'tishi kerak
     media_min_tolerated = {

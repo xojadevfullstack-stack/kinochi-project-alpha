@@ -123,8 +123,14 @@ def parse_channel_video_post(
     combined = f"{raw_text}\n{raw_file}".strip()
     rip_check_text = re.sub(r"@[A-Za-z0-9_]+|https?://\S+", " ", f"{raw_text}\n{file_stem}")
 
-    if _BAD_RIP_RE.search(rip_check_text):
-        return {"skip_reason": "camrip_or_ts"}
+    allow_ts = os.getenv("ALLOW_TS_LEAKS", "false").strip().lower() in {"1", "true", "yes", "on"}
+    leak_quality: str | None = None
+    bad_rip_m = _BAD_RIP_RE.search(rip_check_text)
+    if bad_rip_m:
+        if not allow_ts:
+            return {"skip_reason": "camrip_or_ts"}
+        tok = bad_rip_m.group(0).lower()
+        leak_quality = "CAMRip" if "cam" in tok else "TS"
     if (duration_sec and duration_sec < 120) or (_TRASH_RE.search(combined) and (not duration_sec or duration_sec < 2400)):
         return {"skip_reason": "trash_or_trailer"}
 
@@ -180,6 +186,8 @@ def parse_channel_video_post(
         quality = "4K"
     elif quality:
         quality = quality.lower()
+    if leak_quality:
+        quality = leak_quality
 
     return {
         "title": final_title,
@@ -200,11 +208,22 @@ def parse_channel_video_post(
     }
 
 
-def _is_movie_runtime_compatible(duration_min: int | None, tmdb_runtime_min: int | None) -> bool:
+def classify_movie_runtime_fit(duration_min: float | None, tmdb_runtime_min: float | None) -> str:
+    """Classify movie duration fit vs TMDb runtime: 'ok' (<=10%), 'vision_fallback' (10-30%, >=50m, >=65%), or 'mismatch'."""
     if not duration_min or not tmdb_runtime_min or duration_min <= 0 or tmdb_runtime_min <= 0:
-        return True
-    tol = max(float(tmdb_runtime_min) * 0.10, 5.0)
-    return abs(float(duration_min) - float(tmdb_runtime_min)) <= tol
+        return "ok"
+    dur = float(duration_min)
+    rt = float(tmdb_runtime_min)
+    diff = abs(dur - rt)
+    if diff <= max(rt * 0.10, 5.0):
+        return "ok"
+    if dur >= 50.0 and dur >= rt * 0.65 and diff <= max(rt * 0.30, 5.0):
+        return "vision_fallback"
+    return "mismatch"
+
+
+def _is_movie_runtime_compatible(duration_min: int | None, tmdb_runtime_min: int | None) -> bool:
+    return classify_movie_runtime_fit(duration_min, tmdb_runtime_min) == "ok"
 
 
 def resolve_series_post_context(parsed: dict[str, Any], prev_series_ctx: dict[str, Any] | None) -> dict[str, Any]:
@@ -460,6 +479,8 @@ async def _run_post_upload_gates(
         "episode_number": parsed.get("episode_number"),
     }
     meta_for_gate: dict[str, Any] = {"runtime": meta.get("runtime"), "duration": dur_val}
+    if meta.get("runtime_tolerance_percent"):
+        meta_for_gate["runtime_tolerance_percent"] = int(meta["runtime_tolerance_percent"])
     sc = _build_season_counts_map(meta.get("tmdb_seasons") or meta.get("season_counts"))
     s_cur = parsed.get("season_number")
     if kind == "episode" and s_cur is not None and int(s_cur) in sc:
@@ -784,8 +805,11 @@ async def _publish_forwarded_movie(
     if dur_resolved:
         parsed["duration_seconds"] = dur_resolved
         parsed["duration_minutes"] = max(1, round(dur_resolved / 60))
-    if not _is_movie_runtime_compatible(parsed.get("duration_minutes"), meta.get("runtime")):
+    rt_fit = classify_movie_runtime_fit(parsed.get("duration_minutes"), meta.get("runtime"))
+    if rt_fit == "mismatch":
         raise ValueError("runtime_mismatch")
+    if rt_fit == "vision_fallback":
+        meta = {**meta, "require_strict_vision": True, "runtime_tolerance_percent": 30}
     if not parsed.get("duration_seconds"):
         raise ValueError("duration_missing")
     peer = await client.get_input_entity(storage_id)
@@ -1465,6 +1489,17 @@ async def scan_donor_channel_with_client(
 
     await _progress("Kanal o'qilmoqda...", 15)
 
+    from scraper.media_cascade import get_donor_max_file_bytes
+    _is_premium = False
+    if hasattr(client, "get_me"):
+        try:
+            _me = await client.get_me()
+            _prem = getattr(_me, "premium", False)
+            _is_premium = _prem if isinstance(_prem, bool) else False
+        except Exception:
+            _is_premium = False
+    max_donor_bytes = get_donor_max_file_bytes(is_premium=_is_premium)
+
     for m in msgs:
         if max_forward is not None and forwarded >= max_forward:
             broke_early = True
@@ -1479,7 +1514,7 @@ async def scan_donor_channel_with_client(
         scanned += 1
         f = getattr(m, "file", None)
         fsize = int(getattr(f, "size", 0) or 0)
-        if fsize > 1990 * 1024 * 1024:
+        if fsize > max_donor_bytes:
             skipped += 1
             items_out.append({"msg_id": mid, "status": "skipped_over_2gb"})
             continue
@@ -1589,10 +1624,14 @@ async def scan_donor_channel_with_client(
             items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "already_exists_in_batch"})
             continue
 
-        if tmdb_kind == "movie" and not _is_movie_runtime_compatible(parsed.get("duration_minutes"), meta.get("runtime")):
-            skipped += 1
-            items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "runtime_mismatch"})
-            continue
+        if tmdb_kind == "movie":
+            rt_fit = classify_movie_runtime_fit(parsed.get("duration_minutes"), meta.get("runtime"))
+            if rt_fit == "mismatch":
+                skipped += 1
+                items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "runtime_mismatch"})
+                continue
+            if rt_fit == "vision_fallback":
+                meta = {**meta, "require_strict_vision": True, "runtime_tolerance_percent": 30}
 
         from types import SimpleNamespace
         from scraper.telethon_moderator_pipeline import resolve_page_ids
