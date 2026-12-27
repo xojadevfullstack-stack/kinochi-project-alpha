@@ -176,16 +176,34 @@ class APIClient:
             return None
 
     async def reserve_episodes(self, season_id: int, items: list[dict]) -> Optional[list[dict]]:
-        try:
-            response = await self.client.post(
-                f"/series/seasons/{season_id}/reserve-episodes",
-                json={"items": items}
-            )
-            response.raise_for_status()
-            return response.json()
-        except httpx.HTTPError as e:
-            logger.error(f"Error reserving episodes for season {season_id}: {e}")
-            return None
+        import asyncio
+
+        for attempt in range(2):
+            try:
+                response = await self.client.post(
+                    f"/series/seasons/{season_id}/reserve-episodes",
+                    json={"items": items},
+                    timeout=45.0,
+                )
+                if response.status_code in (502, 503, 504) and attempt == 0:
+                    logger.warning(f"Transient HTTP {response.status_code} reserving episodes for season {season_id}, retrying...")
+                    await asyncio.sleep(1.0)
+                    continue
+                response.raise_for_status()
+                return response.json()
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
+                if attempt == 0:
+                    logger.warning(f"Transient network/timeout reserving episodes for season {season_id}, retrying: {e}")
+                    await asyncio.sleep(1.0)
+                    continue
+                logger.error(f"Error reserving episodes for season {season_id} after retry: {e}")
+                return None
+            except httpx.HTTPError as e:
+                resp = getattr(e, "response", None)
+                detail = f" status={resp.status_code} body={resp.text[:250]}" if resp is not None else ""
+                logger.error(f"Error reserving episodes for season {season_id}: {e}{detail}")
+                return None
+        return None
 
 
     async def get_active_channels(self) -> list[Dict[str, Any]]:

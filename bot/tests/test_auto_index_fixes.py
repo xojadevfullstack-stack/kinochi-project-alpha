@@ -245,3 +245,56 @@ async def test_enqueue_video_message_ignores_donor_already_indexed_topic_message
 
     assert "-1003847632555:14688" not in source_batches
 
+
+@pytest.mark.asyncio
+async def test_reserve_episodes_retries_once_on_timeout():
+    import httpx
+    from services.api_client import APIClient
+
+    client_obj = APIClient()
+    resp_ok = MagicMock()
+    resp_ok.status_code = 200
+    resp_ok.raise_for_status = MagicMock()
+    resp_ok.json.return_value = [{"id": 1, "episode_number": 2, "code": "abc", "display_code": "S4-CH2"}]
+
+    with patch.object(
+        client_obj.client,
+        "post",
+        AsyncMock(side_effect=[httpx.ReadTimeout("timed out"), resp_ok]),
+    ) as post_mock, patch("asyncio.sleep", AsyncMock()):
+        res = await client_obj.reserve_episodes(2281, [{"source_message_id": 1, "explicit_episode_number": 2}])
+    await client_obj.close()
+
+    assert res is not None and len(res) == 1
+    assert post_mock.await_count == 2
+    assert post_mock.call_args.kwargs.get("timeout", 0) >= 45.0
+
+
+@pytest.mark.asyncio
+async def test_process_movie_message_skips_storage_copy_when_precheck_fails_runtime():
+    msg = MagicMock(spec=Message)
+    msg.message_id = 15344
+    msg.message_thread_id = 15343
+    msg.chat = Chat(id=-1003847632555, type="supergroup")
+    msg.video = MagicMock(file_id="vid_thor", file_name="thor.mp4", duration=6888)
+    msg.document = None
+    msg.reply = AsyncMock()
+
+    resp_400 = MagicMock()
+    resp_400.status_code = 400
+    resp_400.json.return_value = {
+        "detail": {"defects": [{"code": "runtime_mismatch", "message": "Video davomiyligi mos kelmadi"}]}
+    }
+    copy_mock = AsyncMock()
+    movie = {"id": 1173, "title": "Thor", "code": "THOR1", "tmdb_id": 10195, "runtime": 130, "translations": []}
+
+    with patch.object(settings, "STORAGE_CHANNEL_ID", -1003762157591), \
+         patch.object(settings, "AUTO_INDEX_DRY_RUN", False), \
+         patch("handlers.auto_index.safe_copy_message_with_retry", copy_mock), \
+         patch("handlers.auto_index.api_client.client.post", AsyncMock(return_value=resp_400)):
+        await process_movie_message(msg, MagicMock(), movie)
+
+    copy_mock.assert_not_awaited()
+    assert any("Video qabul qilinmadi" in c.args[0] for c in msg.reply.call_args_list)
+
+

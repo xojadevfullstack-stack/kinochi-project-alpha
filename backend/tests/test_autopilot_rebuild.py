@@ -586,3 +586,39 @@ def test_verify_season_episode_consistency_both_arg_styles():
     assert ok is False
     assert "season_number_conflict" in reason
 
+
+@pytest.mark.asyncio
+async def test_validate_anime_movie_final_check_before_create_blocks_pending_db_row():
+    from types import SimpleNamespace
+    from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
+
+    pipe = TelethonModeratorPipeline.__new__(TelethonModeratorPipeline)
+    pipe.client = AsyncMock()
+    pipe.notify_user = False
+
+    session = AsyncMock()
+    create_movie_mock = AsyncMock()
+    item = SimpleNamespace(id="anitoob_1", source="anitoob", code="ani1", url="https://t.me/c/1/1")
+    storage_msg = SimpleNamespace(id=9901, media=None)
+    video_msg = SimpleNamespace(id=100, media=None)
+
+    with (
+        patch("scraper.telethon_moderator_pipeline.extract_message_duration", return_value=0),
+        patch("scraper.telethon_moderator_pipeline.record_rejection", AsyncMock()) as rej_mock,
+        patch("scraper.telethon_moderator_pipeline.delete_storage_message_safe", AsyncMock()) as del_mock,
+    ):
+        ok, payload = await pipe._validate_movie_final_check_before_create(
+            session=session,
+            item=item,
+            title="Broken Anime",
+            bot_file_id="fid_1",
+            storage_msg=storage_msg,
+            current_video_msg=video_msg,
+            storage_chat=-1003762157591,
+        )
+
+    assert ok is False
+    create_movie_mock.assert_not_awaited()
+    rej_mock.assert_awaited_once()
+    del_mock.assert_awaited_once()
+

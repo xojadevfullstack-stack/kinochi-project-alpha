@@ -1001,6 +1001,49 @@ class TelethonModeratorPipeline:
             return False
         return True
 
+    async def _validate_movie_final_check_before_create(
+        self,
+        *,
+        session: Any,
+        item: Any,
+        title: str,
+        bot_file_id: str | None,
+        storage_msg: Any,
+        current_video_msg: Any,
+        storage_chat: Any,
+        runtime_min: int | float | None = None,
+        default_source: str = "anitoob",
+    ) -> tuple[bool, dict]:
+        """Run admission final_check before inserting a movie row so broken videos never leave pending DB records."""
+        fin_payload = {
+            "telegram_file_id": bot_file_id,
+            "storage_channel_message_id": getattr(storage_msg, "id", None),
+            "language": "O'zbekcha",
+            "duration": extract_message_duration(storage_msg) or extract_message_duration(current_video_msg),
+        }
+        if runtime_min:
+            fin_payload["runtime"] = runtime_min
+        f_ok, f_defects = final_check("movie", fin_payload, fin_payload)
+        if f_ok:
+            return True, fin_payload
+
+        src_name = str(getattr(item, "source", default_source) or default_source)
+        src_key = str(getattr(item, "code", None) or getattr(item, "url", None) or title)
+        await record_rejection(
+            session=session,
+            media_type="movie",
+            source=src_name,
+            source_key=src_key,
+            title=title,
+            payload=fin_payload,
+            defects=f_defects,
+        )
+        await delete_storage_message_safe(self.client, storage_chat, getattr(storage_msg, "id", None))
+        if hasattr(item, "id"):
+            d_codes = ",".join(str(d.get("code") or d.get("defect") or "unknown") for d in f_defects)
+            QueueManager().update_status(item.id, "rejected", error_message=f"final_check_failed:{d_codes}")
+        return False, fin_payload
+
     async def safe_click(self, msg: Message, row: int, col: int) -> tuple[bool, int]:
         """
         Tugmani xavfsiz bosadi.
@@ -3501,6 +3544,22 @@ class TelethonModeratorPipeline:
                     item=item
                 )
                 if not pre_ok:
+                    await delete_storage_message_safe(self.client, storage_chat, getattr(storage_msg, "id", None))
+                    return False
+
+                f_ok, fin_payload = await self._validate_movie_final_check_before_create(
+                    session=session,
+                    item=item,
+                    title=title,
+                    bot_file_id=bot_file_id,
+                    storage_msg=storage_msg,
+                    current_video_msg=current_video_msg,
+                    storage_chat=storage_chat,
+                    runtime_min=meta.get("runtime"),
+                    default_source="animeelar",
+                )
+                if not f_ok:
+                    await session.commit()
                     return False
 
                 repo = MovieRepositoryImpl(session)
@@ -3536,35 +3595,16 @@ class TelethonModeratorPipeline:
                     language="O'zbekcha",
                     telegram_file_id=bot_file_id
                 )
-                fin_payload = {
-                    "telegram_file_id": bot_file_id,
-                    "storage_channel_message_id": storage_msg.id,
-                    "language": "O'zbekcha",
-                    "duration": extract_message_duration(storage_msg) or extract_message_duration(current_video_msg)
-                }
-                f_ok, f_defects = final_check("movie", fin_payload, fin_payload)
-
-                if f_ok:
-                    m_db_obj = await session.get(MovieModel, movie_id)
-                    if m_db_obj:
-                        await promote_to_published(
-                            session,
-                            m_db_obj,
-                            source=getattr(item, 'source', 'animeelar'),
-                            source_key=str(getattr(item, 'code', None) or getattr(item, 'url', None) or title)
-                        )
-                    await maybe_enqueue_smm_for_movie(session, movie_id=movie_id, movie_code=str(created_movie.code), title=title)
-                    await maybe_enqueue_channel_announcement(session, media_type="movie", media_id=movie_id)
-                else:
-                    await record_rejection(
-                        session=session,
-                        media_type="movie",
+                m_db_obj = await session.get(MovieModel, movie_id)
+                if m_db_obj:
+                    await promote_to_published(
+                        session,
+                        m_db_obj,
                         source=getattr(item, 'source', 'animeelar'),
-                        source_key=str(getattr(item, 'code', None) or getattr(item, 'url', None) or title),
-                        title=title,
-                        payload=fin_payload,
-                        defects=f_defects
+                        source_key=str(getattr(item, 'code', None) or getattr(item, 'url', None) or title)
                     )
+                await maybe_enqueue_smm_for_movie(session, movie_id=movie_id, movie_code=str(created_movie.code), title=title)
+                await maybe_enqueue_channel_announcement(session, media_type="movie", media_id=movie_id)
                 await session.commit()
 
             if f_ok:
@@ -4412,6 +4452,22 @@ class TelethonModeratorPipeline:
                     item=item
                 )
                 if not pre_ok:
+                    await delete_storage_message_safe(self.client, storage_chat, getattr(storage_msg, "id", None))
+                    return False
+
+                f_ok, fin_payload = await self._validate_movie_final_check_before_create(
+                    session=session,
+                    item=item,
+                    title=title,
+                    bot_file_id=bot_file_id,
+                    storage_msg=storage_msg,
+                    current_video_msg=current_video_msg,
+                    storage_chat=storage_chat,
+                    runtime_min=meta.get("runtime"),
+                    default_source="anitoob",
+                )
+                if not f_ok:
+                    await session.commit()
                     return False
 
                 repo = MovieRepositoryImpl(session)
@@ -4447,35 +4503,16 @@ class TelethonModeratorPipeline:
                     language="O'zbekcha",
                     telegram_file_id=bot_file_id
                 )
-                fin_payload = {
-                    "telegram_file_id": bot_file_id,
-                    "storage_channel_message_id": storage_msg.id,
-                    "language": "O'zbekcha",
-                    "duration": extract_message_duration(storage_msg) or extract_message_duration(current_video_msg)
-                }
-                f_ok, f_defects = final_check("movie", fin_payload, fin_payload)
-
-                if f_ok:
-                    m_db_obj = await session.get(MovieModel, movie_id)
-                    if m_db_obj:
-                        await promote_to_published(
-                            session,
-                            m_db_obj,
-                            source=getattr(item, 'source', 'anitoob'),
-                            source_key=str(getattr(item, 'code', None) or getattr(item, 'url', None) or title)
-                        )
-                    await maybe_enqueue_smm_for_movie(session, movie_id=movie_id, movie_code=str(created_movie.code), title=title)
-                    await maybe_enqueue_channel_announcement(session, media_type="movie", media_id=movie_id)
-                else:
-                    await record_rejection(
-                        session=session,
-                        media_type="movie",
+                m_db_obj = await session.get(MovieModel, movie_id)
+                if m_db_obj:
+                    await promote_to_published(
+                        session,
+                        m_db_obj,
                         source=getattr(item, 'source', 'anitoob'),
-                        source_key=str(getattr(item, 'code', None) or getattr(item, 'url', None) or title),
-                        title=title,
-                        payload=fin_payload,
-                        defects=f_defects
+                        source_key=str(getattr(item, 'code', None) or getattr(item, 'url', None) or title)
                     )
+                await maybe_enqueue_smm_for_movie(session, movie_id=movie_id, movie_code=str(created_movie.code), title=title)
+                await maybe_enqueue_channel_announcement(session, media_type="movie", media_id=movie_id)
                 await session.commit()
 
             if f_ok:

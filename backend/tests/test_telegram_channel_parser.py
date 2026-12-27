@@ -1871,6 +1871,132 @@ async def test_scan_donor_yearless_low_vote_sets_strict_vision_and_resolves_cart
         assert 8 in (passed_meta.get("page_ids") or [])
 
 
+@pytest.mark.asyncio
+async def test_scan_blocks_movie_when_tmdb_content_type_is_series():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=9,
+        channel_ref="kdrama_doramalar",
+        title="KDrama",
+        media_type_hint="dorama",
+        min_year=0,
+        newest_message_id=0,
+        oldest_message_id=0,
+        total_forwarded=0,
+        last_status="ready",
+        last_error=None,
+    )
+    msg = SimpleNamespace(
+        id=301,
+        text="To'rt qo'l, ikki sonata (2026) 720p",
+        message="To'rt qo'l, ikki sonata (2026) 720p",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="four_hands.mp4", size=480_414_056, duration=3600, mime_type="video/mp4"),
+    )
+
+    class _FakeClient:
+        async def get_entity(self, *_a, **_kw):
+            return SimpleNamespace(id=1009, title="KDrama", noforwards=False, forum=False)
+
+        async def iter_messages(self, *_a, **_kw):
+            yield msg
+
+    class _FakeDup:
+        async def refresh_cache(self):
+            return None
+
+        async def check(self, **_kw):
+            return SimpleNamespace(is_duplicate=False, matched_id=None, match_type=None)
+
+    pub_mock = AsyncMock(return_value=1194)
+    enrich_res = {
+        "tmdb_id": 305644,
+        "title": "To'rt qo'l, ikki sonata",
+        "release_year": 2026,
+        "runtime": 60,
+        "tmdb_content_type": "series",
+    }
+    with (
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", new=AsyncMock(return_value=enrich_res)),
+        patch("scraper.telegram_channel_parser._find_duplicate_movie_by_size_and_duration", new=AsyncMock(return_value=None)),
+        patch("scraper.telegram_channel_parser._publish_forwarded_movie", new=pub_mock),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(_FakeClient(), donor, db=None, dup_checker=_FakeDup(), limit=10, dry_run=True)
+
+    pub_mock.assert_not_awaited()
+    assert res["forwarded"] == 0
+    assert any(it.get("status") == "tmdb_type_mismatch" for it in res["items"])
+
+
+@pytest.mark.asyncio
+async def test_scan_blocks_movie_when_series_tmdb_id_already_in_db():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=10,
+        channel_ref="kdrama_doramalar",
+        title="KDrama",
+        media_type_hint="movie",
+        min_year=0,
+        newest_message_id=0,
+        oldest_message_id=0,
+        total_forwarded=0,
+        last_status="ready",
+        last_error=None,
+    )
+    msg = SimpleNamespace(
+        id=302,
+        text="To'rt qo'l, ikki sonata (2026) 720p",
+        message="To'rt qo'l, ikki sonata (2026) 720p",
+        video=True,
+        media=True,
+        file=SimpleNamespace(name="four_hands.mp4", size=480_414_056, duration=3600, mime_type="video/mp4"),
+    )
+
+    class _FakeClient:
+        async def get_entity(self, *_a, **_kw):
+            return SimpleNamespace(id=1010, title="KDrama", noforwards=False, forum=False)
+
+        async def iter_messages(self, *_a, **_kw):
+            yield msg
+
+    class _FakeDup:
+        async def refresh_cache(self):
+            return None
+
+        async def check(self, **_kw):
+            return SimpleNamespace(is_duplicate=False, matched_id=None, match_type=None)
+
+    fake_db = MagicMock()
+    exec_res = MagicMock()
+    exec_res.scalar_one_or_none.return_value = 1258
+    fake_db.execute = AsyncMock(return_value=exec_res)
+    fake_db.commit = AsyncMock()
+
+    pub_mock = AsyncMock(return_value=1194)
+    enrich_res = {
+        "tmdb_id": 305644,
+        "title": "To'rt qo'l, ikki sonata",
+        "release_year": 2026,
+        "runtime": 60,
+        "tmdb_content_type": "movie",
+    }
+    with (
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", new=AsyncMock(return_value=enrich_res)),
+        patch("scraper.telegram_channel_parser._find_duplicate_movie_by_size_and_duration", new=AsyncMock(return_value=None)),
+        patch("scraper.telegram_channel_parser._publish_forwarded_movie", new=pub_mock),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(_FakeClient(), donor, db=fake_db, dup_checker=_FakeDup(), limit=10, dry_run=True)
+
+    pub_mock.assert_not_awaited()
+    assert res["forwarded"] == 0
+    assert any(it.get("status") == "tmdb_type_mismatch" for it in res["items"])
+
+
 
 
 

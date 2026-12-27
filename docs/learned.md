@@ -602,3 +602,9 @@
 ## Presentation-Layer Decoupling (Public UI vs Internal Metadata)
 - Concept: **Presentation-Layer Decoupling** — Ma'lumotlar bazasi va scraper izolyatsiyasida zarur bo'lgan texnik maydonlarni (`source_type`, `custom_source_name`) o'chirmasdan, faqat foydalanuvchi ko'radigan taqdimot qatlamidan (Bot caption va Vebsayt UI badge) olib tashlash tashqi brending sizishini to'xtatib, admin/moder boshqaruvini saqlab qoladi.
 - Analogy: Restoran oshxonasida mahsulot qutisida qaysi yetkazib beruvchidan kelgani yozib qo'yiladi, lekin mijoz dasturxoniga qo'yiladigan taomdan begona ombor yorlig'i olib tashlanadi.
+
+
+
+## Batch-Flushed DB Reservation & Pre-Storage Gate
+- Concept: **Single-Flush Batching + Non-Mutating Dry Pre-Check (`check_only=true`)** — Loop ichida har bir qator uchun alohida `flush()` qilish o'rniga barcha yangi qismlarni bitta `flush()` da yuborish tarmoq kechikishini `N` barobar kamaytiradi; videoni Storage kanalga ko'chirishdan oldin `check_only=true` bilan davomiylikni tekshirish esa rad etiladigan yetim fayllarni oldindan to'xtatadi.
+- Analogy: Kassaga 10 ta mahsulotni bittadan olib borib alohida chek urdirish (`10` marta navbat) o'rniga bitta savatda bir martada o'tkazish va posilkani omborga joylashdan oldin og'irligi qoidaga mosligini eshik oldidayoq o'lchab ko'rish.

@@ -206,3 +206,70 @@ async def test_link_episode_video_endpoint_returns_409_on_overwrite():
     finally:
         app.dependency_overrides.pop(get_db_session, None)
         app.dependency_overrides.pop(get_admin_or_bot, None)
+
+
+@pytest.mark.asyncio
+async def test_reserve_episodes_atomic_flushes_once_for_batch():
+    """Ko'p qismli batchda reserve_episodes_atomic har bir qismda alohida flush qilmasligi (1 marta flush) kerak."""
+    session = AsyncMock(spec=AsyncSession)
+    added_models = []
+    session.add = MagicMock(side_effect=lambda obj: added_models.append(obj))
+
+    def _assign_ids():
+        for idx, obj in enumerate(added_models, start=501):
+            if getattr(obj, "id", None) is None:
+                obj.id = idx
+
+    session.flush = AsyncMock(side_effect=_assign_ids)
+    repo = SeriesRepository(session)
+
+    mock_season = MagicMock()
+    mock_season.id = 2281
+    mock_season.season_number = 4
+    res_season = MagicMock()
+    res_season.scalar_one_or_none.return_value = mock_season
+    res_episodes = MagicMock()
+    res_episodes.scalars.return_value.all.return_value = []
+    session.execute.side_effect = [res_season, res_episodes]
+
+    items = [
+        {"source_message_id": 100 + ep, "explicit_episode_number": ep, "telegram_file_id": f"fid_{ep}", "title": f"{ep}-qism"}
+        for ep in range(2, 11)
+    ]
+    reserved = await repo.reserve_episodes_atomic(season_id=2281, items=items)
+    assert len(reserved) == 9
+    assert [r["id"] for r in reserved] == list(range(501, 510))
+    assert session.flush.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_link_movie_video_check_only_rejects_runtime_mismatch_without_mutation():
+    """check_only=true rejimida runtime_mismatch 400 qaytarishi va DB/storage mutatsiyasi bo'lmasligi kerak."""
+    mock_session = AsyncMock(spec=AsyncSession)
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    app.dependency_overrides[get_admin_or_bot] = lambda: {"role": "admin"}
+
+    try:
+        mock_movie = MagicMock(spec=MovieModel)
+        mock_movie.id = 1173
+        mock_movie.title = "Thor"
+        mock_movie.tmdb_id = 10195
+        mock_movie.runtime = 130
+        mock_movie.translations = []
+        mock_session.get.return_value = mock_movie
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post("/api/v1/movies/1173/link-video?check_only=true", json={
+                "message_id": 15344,
+                "language": "O'zbekcha",
+                "telegram_file_id": "vid_thor",
+                "duration": 6888,  # 114.8 daq vs 130 daq -> >10%
+            })
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert any(d["code"] == "runtime_mismatch" for d in resp.json()["detail"]["defects"])
+        assert not mock_session.commit.called
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+        app.dependency_overrides.pop(get_admin_or_bot, None)
+

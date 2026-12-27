@@ -1566,10 +1566,23 @@ async def scan_donor_channel_with_client(
             items_out.append({"msg_id": mid, "title": parsed["title"], "status": "missing_tmdb"})
             continue
 
-        if tmdb_kind == "tv" and meta.get("tmdb_content_type") == "movie":
+        if (tmdb_kind == "tv" and meta.get("tmdb_content_type") == "movie") or (
+            tmdb_kind == "movie" and meta.get("tmdb_content_type") == "series"
+        ):
             skipped += 1
             items_out.append({"msg_id": mid, "title": parsed["title"], "tmdb_id": tmdb_id, "status": "tmdb_type_mismatch"})
             continue
+
+        if tmdb_kind == "movie" and db is not None:
+            from sqlalchemy import select
+            from app.infrastructure.db.models.series import SeriesModel
+            series_tmdb_hit = (
+                await db.execute(select(SeriesModel.id).where(SeriesModel.tmdb_id == int(tmdb_id)).limit(1))
+            ).scalar_one_or_none()
+            if series_tmdb_hit is not None:
+                skipped += 1
+                items_out.append({"msg_id": mid, "title": parsed["title"], "tmdb_id": tmdb_id, "status": "tmdb_type_mismatch"})
+                continue
 
         if tmdb_kind == "movie" and int(tmdb_id) in seen_movie_tmdb_ids:
             skipped += 1

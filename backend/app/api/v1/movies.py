@@ -790,6 +790,7 @@ async def link_movie_video(
     request: LinkVideoRequest,
     replace: bool = Query(False),
     reason: str | None = Query(None),
+    check_only: bool = Query(False),
     service: MovieService = Depends(get_movie_service),
     db: AsyncSession = Depends(get_db_session),
     admin: dict = Depends(get_admin_or_bot)
@@ -835,28 +836,35 @@ async def link_movie_video(
     is_valid, defects = final_check("movie", gate_payload, allow_replace=is_replace)
     if not is_valid:
         logger.warning(f"Admission gate final_check failed for movie {movie_id}: {defects}")
-        await record_rejection(
-            session=db,
-            media_type="movie",
-            source=getattr(movie_model, "custom_source_name", None) or "auto_index",
-            source_key=f"movie_{movie_id}",
-            title=movie_model.title,
-            payload={
-                "telegram_file_id": request.telegram_file_id,
-                "storage_channel_message_id": request.message_id,
-                "language": request.language,
-                "duration": request.duration,
-                "source_url": request.source_url
-            },
-            defects=defects,
-            media_id=movie_id,
-            status="rejected"
-        )
-        await db.commit()
+        if not check_only:
+            await record_rejection(
+                session=db,
+                media_type="movie",
+                source=getattr(movie_model, "custom_source_name", None) or "auto_index",
+                source_key=f"movie_{movie_id}",
+                title=movie_model.title,
+                payload={
+                    "telegram_file_id": request.telegram_file_id,
+                    "storage_channel_message_id": request.message_id,
+                    "language": request.language,
+                    "duration": request.duration,
+                    "source_url": request.source_url
+                },
+                defects=defects,
+                media_id=movie_id,
+                status="rejected"
+            )
+            await db.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"message": "Admission gate final_check xatosi", "defects": defects}
         )
+
+    if check_only:
+        existing_movie = await service.movie_repo.get_by_id(movie_id)
+        if not existing_movie:
+            raise HTTPException(status_code=404, detail="Movie not found")
+        return existing_movie
 
     try:
         link_kwargs: dict[str, Any] = {

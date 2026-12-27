@@ -453,6 +453,47 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
         )
         return
 
+    # Storage nusxalashdan OLDIN Admission Gate pre-check (runtime_mismatch bo'lsa Storage'ga tashlamaymiz)
+    video_duration = getattr(message.video, "duration", None) if message.video else None
+    should_precheck = (
+        isinstance(video_duration, (int, float))
+        and video_duration > 0
+        and bool(movie.get("tmdb_id"))
+        and bool(movie.get("runtime"))
+    )
+    if should_precheck:
+        try:
+            pre_resp = await api_client.client.post(
+                f"/movies/{movie['id']}/link-video",
+                params={"check_only": "true"},
+                json={
+                    "message_id": message.message_id,
+                    "language": "O'zbekcha",
+                    "telegram_file_id": telegram_file_id,
+                    "duration": video_duration,
+                },
+            )
+            if pre_resp.status_code == 400:
+                reason_txt = _format_gate_rejection_reason(pre_resp)
+                _record_diag(message, "REJECTED_GATE", reason_txt)
+                logger.warning(
+                    f"[AUTO_INDEX DECISION] chat={message.chat.id} topic={message.message_thread_id} msg_id={message.message_id} "
+                    f"decision=REJECTED_GATE reason={reason_txt}"
+                )
+                try:
+                    await message.reply(f"⚠️ Video qabul qilinmadi: {reason_txt}")
+                except Exception as reply_err:
+                    logger.debug(f"400 rad etish xabarini yuborishda xatolik: {reply_err}")
+                return
+            if pre_resp.status_code == 409:
+                logger.warning(
+                    f"[AUTO_INDEX DECISION] chat={message.chat.id} topic={message.message_thread_id} msg_id={message.message_id} "
+                    f"decision=REJECTED_OVERWRITE reason=movie {movie.get('id')} already has video or file attached to another title"
+                )
+                return
+        except Exception as pre_err:
+            logger.debug(f"Pre-storage gate check skipped for movie {movie.get('id')}: {pre_err}")
+
     # Copy video to storage channel with flood control retry
     try:
         storage_msg = await safe_copy_message_with_retry(
@@ -477,7 +518,6 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
         return
 
     # Link video to movie
-    video_duration = getattr(message.video, "duration", None) if message.video else None
     link_ok = False
     try:
         resp = await api_client.client.post(f"/movies/{movie['id']}/link-video", json={

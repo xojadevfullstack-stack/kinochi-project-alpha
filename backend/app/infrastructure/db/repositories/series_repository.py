@@ -739,7 +739,8 @@ class SeriesRepository:
 
         current_max = max(existing_by_num.keys(), default=0)
 
-        reserved_results = []
+        reserved_pairs: list[tuple[EpisodeModel, dict]] = []
+        needs_flush = False
 
         for item in items:
             source_msg_id = item.get("source_message_id")
@@ -756,7 +757,7 @@ class SeriesRepository:
 
             if duplicate_ep is not None:
                 # Dublikat: yangi qism YARATILMAYDI va qayta indekslanmaydi
-                reserved_results.append({
+                reserved_pairs.append((duplicate_ep, {
                     "id": duplicate_ep.id,
                     "episode_number": duplicate_ep.episode_number,
                     "code": duplicate_ep.code,
@@ -765,7 +766,7 @@ class SeriesRepository:
                     "season_number": season.season_number,
                     "is_update": False,
                     "is_duplicate": True
-                })
+                }))
                 continue
 
             if explicit_ep is not None:
@@ -780,7 +781,7 @@ class SeriesRepository:
                 # Agar ushbu qismda allaqachon video bo'lsa, uni almashtirmaslik kerak (No overwrite)
                 has_video = any(tr.telegram_file_id or tr.storage_channel_message_id for tr in ep.translations)
                 if has_video:
-                    reserved_results.append({
+                    reserved_pairs.append((ep, {
                         "id": ep.id,
                         "episode_number": ep.episode_number,
                         "code": ep.code,
@@ -789,11 +790,15 @@ class SeriesRepository:
                         "season_number": season.season_number,
                         "is_update": True,
                         "is_duplicate": True
-                    })
+                    }))
                     continue
 
                 if source_msg_id:
                     ep.source_message_id = source_msg_id
+                    existing_by_msg[source_msg_id] = ep
+                    needs_flush = True
+                if telegram_file_id:
+                    file_to_ep[telegram_file_id] = ep
                 is_update = True
             else:
                 code = uuid.uuid4().hex[:8]
@@ -804,17 +809,19 @@ class SeriesRepository:
                     code=code,
                     display_code=display_code,
                     title=title or f"{ep_num}-qism",
-                    source_message_id=source_msg_id
+                    source_message_id=source_msg_id,
+                    translations=[],
                 )
                 self.session.add(ep)
                 existing_by_num[ep_num] = ep
                 if source_msg_id:
                     existing_by_msg[source_msg_id] = ep
+                if telegram_file_id:
+                    file_to_ep[telegram_file_id] = ep
+                needs_flush = True
                 is_update = False
 
-            await self.session.flush()
-
-            reserved_results.append({
+            reserved_pairs.append((ep, {
                 "id": ep.id,
                 "episode_number": ep.episode_number,
                 "code": ep.code,
@@ -823,7 +830,15 @@ class SeriesRepository:
                 "season_number": season.season_number,
                 "is_update": is_update,
                 "is_duplicate": False
-            })
+            }))
+
+        if needs_flush:
+            await self.session.flush()
+
+        reserved_results = []
+        for ep, payload in reserved_pairs:
+            payload["id"] = ep.id
+            reserved_results.append(payload)
 
         return reserved_results
 
