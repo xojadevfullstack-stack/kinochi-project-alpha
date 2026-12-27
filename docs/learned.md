@@ -631,3 +631,7 @@
 ## EOF `moov` Thumbnail Fallback & Trusted-Topic Fail-Open
 - Concept: **Thumbnail-Assisted Vision Fallback + Trusted-Topic Fail-Open** — Katta MP4 fayl boshida `moov` mundarijasi bo'lmaganda (`frames=[]`) Telegram video muqovasi (`thumb_b64`) orqali Vision tekshiruvi o'tkazish va tasdiqlangan serial forum topic'ini tiklashda (`_restore_one_topic_episode`) faqat texnik `vision_unavailable:` da davom etib, haqiqiy `Vision Mismatch` ni baribir bloklash.
 - Analogy: Qalin kitobning sahifalari yopiq bo'lsa, muqovadagi rasmga qarab tekshirish; allaqachon saralangan maxsus tokchadan kitob ko'chirayotganda esa skaner qotib qolsa texnik sababdan ishni to'xtatmasdan, faqat boshqa muallif kitobi chiqsa qaytarish.
+
+## Channel Context Injection & Deadlock-Free Peek Cursor
+- Concept: **Prompt Context Injection + Zero-Forward Cursor Advance** — Telegram donor postlari ichida davlat/tur yozilmaganda `Kanal: <donor.title>` prefiksini Gemini'ga uzatish original nom aniqligini keskin oshiradi; `peeked` backfill `0` yuklab xatosiz tugasa `oldest_message_id` ni siljitish cheksiz qayta skan siklini yo'qotadi.
+- Analogy: Kitob sahifasida qaysi mamlakat asari ekani yozilmaganda javon yorlig'iga ("Turk seriallari") qarab izlash va bitta yaroqsiz quti ustida soatlab to'xtab qolmasdan keyingi qutiga o'tish.

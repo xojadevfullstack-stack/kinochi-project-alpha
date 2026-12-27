@@ -163,3 +163,38 @@ async def test_run_worker_cycle_step_triggers_discovery_timer_independently(monk
     mock_discovery.assert_awaited_once()
     assert state["next_discovery_at"] == 1900.0
     assert sleep_for <= 20.0
+
+
+@pytest.mark.asyncio
+async def test_harvest_tmdb_feeds_skips_news_soap_talk_tv_genres(setup_test_db, engine):
+    from scraper.tmdb_feed_planner import harvest_tmdb_feeds
+
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_factory() as db:
+        await db.execute(text("DELETE FROM seed_candidates"))
+        await db.commit()
+
+    async def _fake_popular(kind: str = "movie", page: int = 1):
+        if kind != "tv":
+            return {"results": []}
+        return {
+            "results": [
+                {"id": 9401, "name": "Daily News", "original_name": "Daily News", "genre_ids": [10763], "first_air_date": "2020-01-01"},
+                {"id": 9402, "name": "Long Soap", "original_name": "Long Soap", "genre_ids": [18, 10766], "first_air_date": "1990-01-01"},
+                {"id": 9403, "name": "Late Talk", "original_name": "Late Talk", "genre_ids": [35, 10767], "first_air_date": "2014-01-01"},
+                {"id": 9404, "name": "Real Drama", "original_name": "Real Drama", "genre_ids": [18, 9648], "first_air_date": "2025-01-01"},
+            ]
+        }
+
+    with (
+        patch.object(tmdb_client, "get_feed", AsyncMock(return_value={"results": []})),
+        patch.object(tmdb_client, "list_top_rated", AsyncMock(return_value={"results": []})),
+        patch.object(tmdb_client, "list_popular", side_effect=_fake_popular),
+    ):
+        stats = await harvest_tmdb_feeds(session_factory=session_factory, feeds=("popular",), pages_per_feed=1)
+
+    assert stats["added"] == 1
+    assert stats["skipped_noise"] == 3
+    async with session_factory() as db:
+        ids = [r.tmdb_id for r in (await db.execute(select(SeedCandidateModel))).scalars().all()]
+    assert ids == [9404]

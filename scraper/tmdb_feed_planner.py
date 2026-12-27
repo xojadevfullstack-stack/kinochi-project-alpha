@@ -26,6 +26,7 @@ TMDB_DISCOVERY_FEEDS: tuple[str, ...] = (
     "popular",
 )
 DEFAULT_NOT_FOUND_RETRY_DAYS = 7
+EXCLUDED_TV_GENRE_IDS: frozenset[int] = frozenset({10763, 10766, 10767})  # News, Soap, Talk
 
 
 def is_discovery_enabled() -> bool:
@@ -74,7 +75,7 @@ async def harvest_tmdb_feeds(
         from app.infrastructure.db.session import async_session_factory
         session_factory = async_session_factory
 
-    stats = {"added": 0, "updated": 0, "skipped_adult": 0, "skipped_existing": 0}
+    stats = {"added": 0, "updated": 0, "skipped_adult": 0, "skipped_existing": 0, "skipped_noise": 0}
     async with session_factory() as db:
         movie_ids = {int(x) for x in (await db.execute(select(MovieModel.tmdb_id).where(MovieModel.tmdb_id.isnot(None)))).scalars().all()}
         series_ids = {int(x) for x in (await db.execute(select(SeriesModel.tmdb_id).where(SeriesModel.tmdb_id.isnot(None)))).scalars().all()}
@@ -98,6 +99,9 @@ async def harvest_tmdb_feeds(
                     tmdb_id_int = int(tmdb_id)
                     if item.get("adult"):
                         stats["skipped_adult"] += 1
+                        continue
+                    if kind == "tv" and EXCLUDED_TV_GENRE_IDS.intersection(int(g) for g in (item.get("genre_ids") or []) if str(g).isdigit()):
+                        stats["skipped_noise"] += 1
                         continue
                     if (kind == "movie" and tmdb_id_int in movie_ids) or (kind == "tv" and tmdb_id_int in series_ids):
                         stats["skipped_existing"] += 1
