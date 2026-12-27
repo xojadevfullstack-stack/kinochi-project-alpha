@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from scraper.smm_clipper import build_clip_cover_image, build_scene_uz_ass, compute_clip_window, download_sparse_clip_source, render_scene_hud_png, render_vertical_clip, resolve_ffmpeg_bin
+from scraper.smm_clipper import build_clip_cover_image, build_scene_uz_ass, compute_clip_window, download_sparse_clip_source, is_hallucinated_subtitle, render_scene_hud_png, render_vertical_clip, resolve_ffmpeg_bin
 from scraper.smm_scene_finder import (
     fallback_hook_for_genres,
     find_viral_scene_target,
@@ -137,10 +137,13 @@ async def _transcribe_whisper_cf_uz(
                 for it in cleaned["lines"]
                 if isinstance(it, dict) and "i" in it
             }
-            out = [(st, en, u_map[i]) for i, (st, en, _) in enumerate(raw_cands[:16]) if u_map.get(i)]
-            if out:
-                return out
-        return raw_cands[:16]
+            out = [
+                (st, en, u_map[i])
+                for i, (st, en, _) in enumerate(raw_cands[:16])
+                if u_map.get(i) and not is_hallucinated_subtitle(u_map[i])
+            ]
+            return out
+        return []
     except Exception as exc:
         logger.debug("Cloudflare Whisper Uzbek subtitle helper skipped: %s", exc)
         return []
@@ -158,85 +161,86 @@ async def transcribe_clip_uz_subtitles(
     duration_sec: float,
     api_key: Optional[str] = None,
 ) -> List[Tuple[float, float, str]]:
-    """Extract clip audio and transcribe spoken Uzbek dialogue (Whisper-turbo+LLM primary, Gemini audio fallback)."""
+    """Extract clip audio and transcribe spoken Uzbek dialogue (Gemini audio primary, filtered Whisper fallback)."""
     if not os.path.exists(raw_path) or os.path.getsize(raw_path) < 1024:
         return []
     ffmpeg = resolve_ffmpeg_bin()
-    cf_phrases = await _transcribe_whisper_cf_uz(ffmpeg, raw_path, start_sec, duration_sec, api_key=api_key)
-    if cf_phrases:
-        return cf_phrases
-
     from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown, resolve_gemini_keys
 
     keys = resolve_gemini_keys("smm", api_key=api_key)
-    if not keys:
-        return []
-    fd, wav_path = tempfile.mkstemp(suffix=".wav")
-    os.close(fd)
-    try:
-        proc = await asyncio.to_thread(
-            subprocess.run,
-            [ffmpeg, "-y", "-ss", f"{start_sec:.2f}", "-t", f"{duration_sec:.2f}", "-i", raw_path, "-vn", "-ar", "16000", "-ac", "1", wav_path],
-            capture_output=True,
-            timeout=25,
-        )
-        if proc.returncode != 0 or not os.path.exists(wav_path) or os.path.getsize(wav_path) < 1024:
-            return []
-        with open(wav_path, "rb") as f:
-            wav_b64 = base64.b64encode(f.read()).decode("ascii")
-        import httpx
+    if keys:
+        fd, wav_path = tempfile.mkstemp(suffix=".wav")
+        os.close(fd)
+        try:
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                [
+                    ffmpeg, "-y", "-threads", "1", "-ss", f"{start_sec:.2f}", "-t", f"{duration_sec:.2f}",
+                    "-i", raw_path, "-vn", "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5",
+                    "-ar", "16000", "-ac", "1", wav_path,
+                ],
+                capture_output=True,
+                timeout=25,
+            )
+            if proc.returncode == 0 and os.path.exists(wav_path) and os.path.getsize(wav_path) >= 1024:
+                with open(wav_path, "rb") as f:
+                    wav_b64 = base64.b64encode(f.read()).decode("ascii")
+                import httpx
 
-        prompt = (
-            f"Listen to this {duration_sec:.1f}s Uzbek movie clip audio and transcribe EVERY spoken sentence accurately in Latin Uzbek (o', g', sh, ch).\n"
-            "Skip pure silence/sound effects. Split long lines into short 3-6 word phrases synced to when each phrase is spoken.\n"
-            'Return STRICT JSON ONLY: [{"start": 0.2, "end": 2.4, "text": "..."}]'
-        )
-        payload = {
-            "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "audio/wav", "data": wav_b64}}]}],
-            "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
-        }
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            from scraper.smm_scene_finder import extract_gemini_response_text
+                prompt = (
+                    f"Listen carefully to this {duration_sec:.1f}s Uzbek-dubbed movie clip audio and transcribe EVERY clearly spoken Uzbek word/sentence in Latin Uzbek (o', g', sh, ch).\n"
+                    "IGNORE background music, screams, roars, breathing, crying, and sound effects (do NOT invent words for non-speech!).\n"
+                    "If there is no real speech in a moment, emit nothing for that moment. Split long sentences into short 3-6 word phrases synced to when each phrase is spoken.\n"
+                    'Return STRICT JSON ONLY: [{"start": 0.2, "end": 2.4, "text": "..."}]'
+                )
+                payload = {
+                    "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "audio/wav", "data": wav_b64}}]}],
+                    "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+                }
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    from scraper.smm_scene_finder import extract_gemini_response_text
 
-            for model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.5-transcribe"):
-                for key in keys:
-                    if is_key_model_cooled_down(key, model):
-                        continue
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-                    try:
-                        resp = await client.post(url, json=payload)
-                        if resp.status_code != 200:
-                            if resp.status_code in (401, 403, 404, 429, 503):
-                                mark_key_model_cooldown(key, model, resp.status_code)
-                            continue
-                        txt = extract_gemini_response_text(resp.json())
-                        m = re.search(r"(\[[\s\S]*\])", txt)
-                        items = json.loads(m.group(1) if m else txt)
-                        if not isinstance(items, list):
-                            continue
-                        phrases: List[Tuple[float, float, str]] = []
-                        for item in items:
-                            if not isinstance(item, dict):
+                    for model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.5-transcribe"):
+                        for key in keys:
+                            if is_key_model_cooled_down(key, model):
                                 continue
-                            t_uz = str(item.get("text") or "").strip()
-                            if not t_uz:
+                            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+                            try:
+                                resp = await client.post(url, json=payload)
+                                if resp.status_code != 200:
+                                    if resp.status_code in (401, 403, 404, 429, 503):
+                                        mark_key_model_cooldown(key, model, resp.status_code)
+                                    continue
+                                txt = extract_gemini_response_text(resp.json())
+                                m = re.search(r"(\[[\s\S]*\])", txt)
+                                if not m and not txt.strip().startswith("["):
+                                    continue
+                                items = json.loads(m.group(1) if m else txt)
+                                if not isinstance(items, list):
+                                    continue
+                                phrases: List[Tuple[float, float, str]] = []
+                                for item in items:
+                                    if not isinstance(item, dict):
+                                        continue
+                                    t_uz = re.sub(r"\s+", " ", str(item.get("text") or "")).strip()
+                                    if not t_uz or is_hallucinated_subtitle(t_uz):
+                                        continue
+                                    st = max(0.0, min(duration_sec, float(item.get("start") or 0.0)))
+                                    en = max(st + 0.3, min(duration_sec, float(item.get("end") or (st + 2.0))))
+                                    phrases.append((round(st, 2), round(en, 2), t_uz))
+                                return phrases
+                            except Exception:
                                 continue
-                            st = max(0.0, min(duration_sec, float(item.get("start") or 0.0)))
-                            en = max(st + 0.3, min(duration_sec, float(item.get("end") or (st + 2.0))))
-                            phrases.append((round(st, 2), round(en, 2), t_uz))
-                        return phrases
-                    except Exception:
-                        continue
-        return []
-    except Exception as exc:
-        logger.debug("Clip subtitle transcription skipped: %s", exc)
-        return []
-    finally:
-        if os.path.exists(wav_path):
-            try:
-                os.remove(wav_path)
-            except OSError:
-                pass
+        except Exception as exc:
+            logger.debug("Gemini audio subtitle transcription skipped: %s", exc)
+        finally:
+            if os.path.exists(wav_path):
+                try:
+                    os.remove(wav_path)
+                except OSError:
+                    pass
+
+    return await _transcribe_whisper_cf_uz(ffmpeg, raw_path, start_sec, duration_sec, api_key=api_key)
 
 
 async def create_smart_smm_clip(

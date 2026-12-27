@@ -214,6 +214,7 @@ def build_cinematic_filter_complex(
         "asetpts=PTS-STARTPTS",
         "highpass=f=80",
         "loudnorm=I=-15:TP=-1.5:LRA=9",
+        "aresample=48000",
         "afade=t=in:st=0:d=0.20",
         f"afade=t=out:st={fade_out_st:.2f}:d=0.4",
     ]
@@ -373,6 +374,29 @@ def _ass_ts_scene(sec: float) -> str:
     return f"{int(sec // 3600)}:{int((sec % 3600) // 60):02d}:{sec % 60:05.2f}"
 
 
+_SUBTITLE_BAD_SCRIPT_RE = re.compile(r"[\u0590-\u06ff\u0750-\u077f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]")
+_SUBTITLE_HALLUCINATION_RE = re.compile(
+    r"(?:"
+    r"tomosha\s+qilganingiz\s+uchun\s+rahmat|"
+    r"e['ʻ’]?tiboringiz\s+uchun\s+rahmat|"
+    r"thank\s+you\s+for\s+watching|"
+    r"thanks\s+for\s+watching|"
+    r"спасибо\s+за\s+просмотр|"
+    r"subtitr|субтитр|dimatorzok|перевод|müzik|muzik|"
+    r"^\s*(?:fu|yuck|music|applause|laughter|sigh)\s*[!.?…]*\s*$"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_hallucinated_subtitle(text: str) -> bool:
+    """Return True for non-Uzbek scripts (Arabic/Persian/CJK) and known Whisper hallucinations."""
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if not clean or _SUBTITLE_BAD_SCRIPT_RE.search(clean) or _SUBTITLE_HALLUCINATION_RE.search(clean):
+        return True
+    return len(re.findall(r"[A-Za-zА-Яа-яЎҒҚҲўғқҳЁё]", clean)) < 2
+
+
 def build_scene_uz_ass(
     context_hook: str,
     dialog_phrases: List[Tuple[float, float, str]],
@@ -398,16 +422,26 @@ def build_scene_uz_ass(
         en_ctx = _ass_ts_scene(max(cover_offset + 0.5, clip_dur))
         lines.append(f"Dialogue: 1,{st_ctx},{en_ctx},ContextHook,,0,0,0,,{wrapped}\n")
 
+    max_time = max(cover_offset + 0.4, float(clip_dur) * pts_scale)
     for sp_st, sp_en, raw_txt in dialog_phrases or []:
         txt = re.sub(r"\s+", " ", (raw_txt or "").strip()).strip("—–- ")
-        if not txt:
+        if not txt or is_hallucinated_subtitle(txt):
             continue
         st = max(cover_offset, float(sp_st) * pts_scale - 0.05)
-        en = min(clip_dur * pts_scale, max(st + 0.35, float(sp_en) * pts_scale))
-        if st >= clip_dur:
+        en = min(max_time, max(st + 0.35, float(sp_en) * pts_scale))
+        if st >= max_time:
             continue
-        wrapped_sub = r"\N".join(textwrap.wrap(txt.upper(), width=28)[:2])
-        lines.append(f"Dialogue: 0,{_ass_ts_scene(st)},{_ass_ts_scene(en)},SceneSub,,0,0,0,,{wrapped_sub}\n")
+        wrapped_lines = textwrap.wrap(txt.upper(), width=28) or [txt.upper()]
+        chunks = [wrapped_lines[i : i + 2] for i in range(0, len(wrapped_lines), 2)]
+        total_w = sum(max(1, len(" ".join(c))) for c in chunks)
+        cur_t = st
+        for idx, chunk in enumerate(chunks):
+            share = max(0.35, (en - st) * (max(1, len(" ".join(chunk))) / total_w))
+            c_en = en if idx == len(chunks) - 1 else min(en, cur_t + share)
+            lines.append(f"Dialogue: 0,{_ass_ts_scene(cur_t)},{_ass_ts_scene(c_en)},SceneSub,,0,0,0,,{r'\N'.join(chunk)}\n")
+            cur_t = c_en
+            if cur_t >= en:
+                break
 
     os.makedirs(os.path.dirname(os.path.abspath(out_ass)), exist_ok=True)
     with open(out_ass, "w", encoding="utf-8") as f:

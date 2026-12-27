@@ -218,7 +218,7 @@ async def generate_rubric_script_uz(
         "Qoidalar:\n"
         "1) TAQIQLANGAN: 'MediaPlus', 'SMM', 'taqdim etadi', 'salom', 'aziz do\\'stlar', 'ushbu videoda', 'kanalimizga obuna', 'bu kino ... haqida' kabi klishe va zerikarli retsept-tavsiflarni ASLO yozma!\n"
         "2) Asarning haqiqiy, aniq faktlari va asosiy hissiy konfliktidan foydalan; aslo soxta mukofot yoki o'ylab topilgan raqam qo'shma.\n"
-        "3) Gaplar qisqa, keskin, jonli o'zbekcha suhbat ohangida bo'lsin (har gap 6-10 so'z, 'IMDb' o'rniga 'reyting').\n"
+        "3) Gaplar qisqa, keskin, jonli o'zbekcha suhbat ohangida bo'lsin (har gap 6-10 so'z, 'IMDb' o'rniga 'reyting', raqamlarni so'z bilan emas raqam bilan yoz: masalan '7.6', '2025').\n"
         "4) 'headline' asar nomini takrorlamasin — 3-5 so'zli kuchli o'zbekcha ilgak bo'lsin.\n"
         "Return STRICT JSON ONLY: {\"headline\":\"3-5 so'zli ilgak\",\"segments\":[\"4-5 ta kuchli, jonli o'zbekcha gap\"]}"
     )
@@ -509,11 +509,17 @@ def align_single_take_rubric_audio(
 
     voice_dur = len(trimmed) / float(max(1, sr_out))
     disp_texts = [disp for _, disp, _ in segments]
-    # Detect natural pauses >= 0.10s first, then fall back to align_clauses_to_pauses proportions
+    spoken_texts = [sp if (sp or "").strip() else disp for sp, disp, _ in segments]
+    # Adaptive RMS silence threshold so quiet/noisy Gemini TTS pauses are still detected cleanly
     hop = max(1, int(0.02 * sr_out))
     rms = np.array([float(np.sqrt(np.mean(trimmed[i : i + hop] ** 2))) for i in range(0, max(1, len(trimmed) - hop), hop)])
+    if len(rms) >= 5:
+        p15, p85 = float(np.percentile(rms, 15)), float(np.percentile(rms, 85))
+        sil_thr = max(0.008, min(0.025, p15 + (p85 - p15) * 0.10))
+    else:
+        sil_thr = 0.015
     gaps, in_gap, g_start = [], False, 0.0
-    for idx, silent in enumerate(rms < 0.015):
+    for idx, silent in enumerate(rms < sil_thr):
         t = idx * 0.02
         if silent and not in_gap:
             in_gap, g_start = True, t
@@ -529,7 +535,12 @@ def align_single_take_rubric_audio(
         ends = [g[0] for g in chosen] + [voice_dur]
         aligned = [(round(starts[i], 3), round(ends[i], 3), disp_texts[i]) for i in range(len(disp_texts))]
     else:
-        aligned = align_clauses_to_pauses(trimmed, sr_out, disp_texts)
+        # Weight proportional fallback by SPOKEN length (e.g. 48-char spoken CTA vs 11-char display code)
+        sp_aligned = align_clauses_to_pauses(trimmed, sr_out, spoken_texts)
+        aligned = [
+            (st, en, disp_texts[i] if i < len(disp_texts) else txt)
+            for i, (st, en, txt) in enumerate(sp_aligned)
+        ]
 
     clauses: List[Tuple[float, float, float, str]] = []
     story_ends: List[float] = []
