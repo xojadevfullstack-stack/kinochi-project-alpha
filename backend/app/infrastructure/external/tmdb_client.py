@@ -602,6 +602,7 @@ class TMDbClient:
             "original_language": data.get("original_language"),
             "tmdb_status": data.get("status"),
             "release_date": release_date,
+            "belongs_to_collection": data.get("belongs_to_collection"),
         }
 
         # TV-specific metadata

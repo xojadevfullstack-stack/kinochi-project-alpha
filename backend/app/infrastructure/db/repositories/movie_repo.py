@@ -64,45 +64,12 @@ class MovieRepositoryImpl(IMovieRepository):
         await self.session.flush()
         await self.session.refresh(model)
 
-        # Automatic franchise canonical placement
+        # Automatic collection placement (canon aliases, TMDb franchise >=2 auto-create, existing actor/director)
         try:
-            from app.core.franchise_canon import find_canon_match
-            from app.infrastructure.db.models.collection import CollectionModel, CollectionItemModel
-            canon_match = find_canon_match(model.tmdb_id, model.title)
-            if not canon_match and model.original_title:
-                canon_match = find_canon_match(model.tmdb_id, model.original_title)
-
-            if canon_match:
-                from app.core.franchise_canon import COLLECTION_SLUG_ALIASES
-                f_slug, canon_item = canon_match
-                candidate_slugs = COLLECTION_SLUG_ALIASES.get(f_slug, (f_slug,))
-                col_res = await self.session.execute(
-                    select(CollectionModel).where(CollectionModel.slug.in_(candidate_slugs)).limit(1)
-                )
-                col = col_res.scalar_one_or_none()
-                if col:
-                    ci_res = await self.session.execute(
-                        select(CollectionItemModel).where(
-                            CollectionItemModel.collection_id == col.id,
-                            or_(
-                                CollectionItemModel.movie_id == model.id,
-                                CollectionItemModel.chronological_order == canon_item["chronological_order"],
-                            ),
-                        )
-                    )
-                    if not ci_res.scalar_one_or_none():
-                        new_ci = CollectionItemModel(
-                            collection_id=col.id,
-                            movie_id=model.id,
-                            chronological_order=canon_item["chronological_order"],
-                            release_order=canon_item["release_order"],
-                            timeline_event_desc=canon_item.get("timeline_event_desc"),
-                            is_locked=False,
-                        )
-                        self.session.add(new_ci)
-                        await self.session.flush()
+            from app.core.collection_auto_assign import auto_assign_movie_collections
+            await auto_assign_movie_collections(self.session, model)
         except Exception as e:
-            logger.warning(f"Avtomatik franshiza kanonik joylashtirishda xatolik: {e}")
+            logger.warning(f"Avtomatik to'plam joylashtirishda xatolik: {e}")
 
         return self._to_domain(model)
 
