@@ -154,3 +154,11 @@ async def test_tmdb_extension_endpoints_recommendations_enrich_and_changes():
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()
+
+
+def test_movie_response_exposes_tmdb_extension_fields():
+    from app.api.v1.movies import MovieResponse
+
+    for field in ("logo_url", "backdrop_url", "age_rating", "digital_release_date", "imdb_id"):
+        assert field in MovieResponse.model_fields, f"MovieResponse missing {field}"
+
