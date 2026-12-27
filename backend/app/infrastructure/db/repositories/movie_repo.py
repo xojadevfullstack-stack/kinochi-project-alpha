@@ -73,8 +73,12 @@ class MovieRepositoryImpl(IMovieRepository):
                 canon_match = find_canon_match(model.tmdb_id, model.original_title)
 
             if canon_match:
+                from app.core.franchise_canon import COLLECTION_SLUG_ALIASES
                 f_slug, canon_item = canon_match
-                col_res = await self.session.execute(select(CollectionModel).where(CollectionModel.slug == f_slug))
+                candidate_slugs = COLLECTION_SLUG_ALIASES.get(f_slug, (f_slug,))
+                col_res = await self.session.execute(
+                    select(CollectionModel).where(CollectionModel.slug.in_(candidate_slugs)).limit(1)
+                )
                 col = col_res.scalar_one_or_none()
                 if col:
                     ci_res = await self.session.execute(

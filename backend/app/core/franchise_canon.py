@@ -29,6 +29,10 @@ class FranchiseBlueprint(TypedDict):
     items: list[CanonItemBlueprint]
 
 
+COLLECTION_SLUG_ALIASES: dict[str, tuple[str, ...]] = {
+    "fast-and-furious": ("fast-and-furious", "forsaj"),
+}
+
 CANON_FRANCHISES: dict[str, FranchiseBlueprint] = {
     "mcu": {
         "slug": "mcu",

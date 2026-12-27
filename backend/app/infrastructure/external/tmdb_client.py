@@ -1130,10 +1130,10 @@ class TMDbClient:
         return out
 
     async def get_person_combined_credits(self, person_id: int) -> list[dict[str, Any]]:
-        """Fetch deduplicated movie & TV credits with role_type ('cast' | 'director' | 'crew')."""
+        """Fetch deduplicated movie & TV credits with role_type ('cast' | 'director' | 'composer' | 'writer')."""
         if not self.api_key or not person_id:
             return []
-        cache_key = f"tmdb:person_combined:{person_id}"
+        cache_key = f"tmdb:person_combined:v2:{person_id}"
         cached = await get_cache(cache_key)
         if cached is not None:
             return cached
@@ -1164,15 +1164,25 @@ class TMDbClient:
                 "role_type": "cast",
                 "vote_count": entry.get("vote_count") or 0,
             })
+        crew_role_map = {
+            "Director": "director",
+            "Series Director": "director",
+            "Original Music Composer": "composer",
+            "Music": "composer",
+            "Screenplay": "writer",
+            "Writer": "writer",
+            "Story": "writer",
+        }
         for entry in data.get("crew") or []:
             job = str(entry.get("job") or "")
-            if job not in {"Director", "Series Director"}:
+            role_type = crew_role_map.get(job)
+            if not role_type:
                 continue
             mtype = "series" if entry.get("media_type") == "tv" else "movie"
             tid = entry.get("id")
-            if not tid or (mtype, tid, "director") in seen:
+            if not tid or (mtype, tid, role_type) in seen:
                 continue
-            seen.add((mtype, tid, "director"))
+            seen.add((mtype, tid, role_type))
             rel = entry.get("release_date") or entry.get("first_air_date") or ""
             yr = int(rel[:4]) if len(rel) >= 4 and rel[:4].isdigit() else None
             items.append({
@@ -1184,12 +1194,139 @@ class TMDbClient:
                 "release_date": rel,
                 "poster_url": f"{TMDB_IMAGE_BASE}{entry['poster_path']}" if entry.get("poster_path") else None,
                 "role": job,
-                "role_type": "director",
+                "role_type": role_type,
                 "vote_count": entry.get("vote_count") or 0,
             })
         items.sort(key=lambda x: (x.get("release_date") or "9999-99-99", x["tmdb_id"]))
         await set_cache(cache_key, items, ttl_seconds=86400)
         return items
+
+    async def search_company(self, query: str) -> list[dict[str, Any]]:
+        """Search TMDb production studios/companies (Pixar, Marvel Studios, Ghibli, etc.)."""
+        q = (query or "").strip()
+        if not self.api_key or len(q) < 2:
+            return []
+        cache_key = f"tmdb:search_company:{q.lower()}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry("search/company", params={"query": q})
+        out = [
+            {
+                "id": r["id"],
+                "name": r.get("name") or "",
+                "overview": r.get("origin_country") or "",
+                "poster_url": f"{TMDB_IMAGE_BASE}{r['logo_path']}" if r.get("logo_path") else None,
+            }
+            for r in ((data or {}).get("results") or [])[:12]
+            if r.get("id")
+        ]
+        await set_cache(cache_key, out, ttl_seconds=86400)
+        return out
+
+    async def search_keyword(self, query: str) -> list[dict[str, Any]]:
+        """Search TMDb thematic keywords (time travel, zombie, space, survival, etc.)."""
+        q = (query or "").strip()
+        if not self.api_key or len(q) < 2:
+            return []
+        cache_key = f"tmdb:search_keyword:{q.lower()}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry("search/keyword", params={"query": q})
+        out = [
+            {"id": r["id"], "name": r.get("name") or "", "overview": f"TMDb keyword #{r['id']}", "poster_url": None}
+            for r in ((data or {}).get("results") or [])[:12]
+            if r.get("id")
+        ]
+        await set_cache(cache_key, out, ttl_seconds=86400)
+        return out
+
+    async def discover_by_filters(
+        self,
+        *,
+        company_id: int | None = None,
+        keyword_id: int | None = None,
+        country: str | None = None,
+        language: str | None = None,
+        year: int | None = None,
+        min_rating: float | None = None,
+        content_type: str = "movie",
+        pages: int = 3,
+    ) -> list[dict[str, Any]]:
+        """Discover TMDb movies/TV series matching studio, keyword, country, language, year, or rating."""
+        if not self.api_key:
+            return []
+        ep_types = ["movie", "tv"] if content_type == "both" else (["tv"] if content_type in ("tv", "series") else ["movie"])
+        out: list[dict[str, Any]] = []
+        seen: set[tuple[str, int]] = set()
+        for ep in ep_types:
+            params: dict[str, Any] = {"language": "ru-RU", "sort_by": "popularity.desc"}
+            if company_id:
+                params["with_companies"] = str(company_id)
+            if keyword_id:
+                params["with_keywords"] = str(keyword_id)
+            if country:
+                params["with_origin_country"] = country.upper()
+            if language:
+                params["with_original_language"] = language.lower()
+            if year:
+                params["primary_release_year" if ep == "movie" else "first_air_date_year"] = int(year)
+            if min_rating is not None:
+                params["vote_average.gte"] = float(min_rating)
+                params["vote_count.gte"] = 50
+            for page in range(1, max(1, min(pages, 5)) + 1):
+                data = await self._request_with_retry(f"discover/{ep}", params={**params, "page": page})
+                results = (data or {}).get("results") or []
+                if not results:
+                    break
+                for r in results:
+                    tid = r.get("id")
+                    mtype = "series" if ep == "tv" else "movie"
+                    if not tid or (mtype, tid) in seen:
+                        continue
+                    seen.add((mtype, tid))
+                    rel = r.get("release_date") or r.get("first_air_date") or ""
+                    yr = int(rel[:4]) if len(rel) >= 4 and rel[:4].isdigit() else None
+                    out.append({
+                        "tmdb_id": tid,
+                        "content_type": mtype,
+                        "title": r.get("title") or r.get("name") or "",
+                        "original_title": r.get("original_title") or r.get("original_name"),
+                        "release_year": yr,
+                        "release_date": rel,
+                        "poster_url": f"{TMDB_IMAGE_BASE}{r['poster_path']}" if r.get("poster_path") else None,
+                    })
+                if page >= int((data or {}).get("total_pages") or 1):
+                    break
+        out.sort(key=lambda x: (x.get("release_date") or "9999-99-99", x["tmdb_id"]))
+        return out
+
+    async def get_similar_items(self, tmdb_id: int, content_type: str = "movie") -> list[dict[str, Any]]:
+        """Fetch recommended/similar movies or TV shows for a seed TMDb ID."""
+        if not self.api_key or not tmdb_id:
+            return []
+        ep = "tv" if content_type in ("tv", "series") else "movie"
+        out: list[dict[str, Any]] = []
+        seen: set[int] = set()
+        for sub in ("recommendations", "similar"):
+            data = await self._request_with_retry(f"{ep}/{tmdb_id}/{sub}", params={"language": "ru-RU", "page": 1})
+            for r in (data or {}).get("results") or []:
+                tid = r.get("id")
+                if not tid or tid in seen:
+                    continue
+                seen.add(tid)
+                rel = r.get("release_date") or r.get("first_air_date") or ""
+                yr = int(rel[:4]) if len(rel) >= 4 and rel[:4].isdigit() else None
+                out.append({
+                    "tmdb_id": tid,
+                    "content_type": "series" if ep == "tv" else "movie",
+                    "title": r.get("title") or r.get("name") or "",
+                    "release_year": yr,
+                    "release_date": rel,
+                    "poster_url": f"{TMDB_IMAGE_BASE}{r['poster_path']}" if r.get("poster_path") else None,
+                })
+        return out
 
 
 tmdb_client = TMDbClient()
