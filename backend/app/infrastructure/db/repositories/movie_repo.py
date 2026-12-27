@@ -19,6 +19,7 @@ from app.infrastructure.db.query_filters import (
     anime_condition,
     build_catalog_order_by,
     build_genre_conditions,
+    build_genre_search_conditions,
     build_multilingual_title_conditions,
     exclude_adult_media,
     exclude_anime_media,
@@ -225,11 +226,14 @@ class MovieRepositoryImpl(IMovieRepository):
         clean_q = str(title_query).strip()
         code_q = clean_q.lstrip("#").strip()
         conditions = build_multilingual_title_conditions(MovieModel, clean_q)
+        conditions.extend(build_genre_search_conditions(MovieModel, clean_q))
         if code_q:
             conditions.append(MovieModel.code.ilike(f"%{code_q}%"))
+            conditions.append(MovieModel.short_code == code_q)
             if code_q.isdigit():
                 conditions.append(MovieModel.id == int(code_q))
         elif clean_q.isdigit():
+            conditions.append(MovieModel.short_code == clean_q)
             conditions.append(MovieModel.id == int(clean_q))
 
         query = select(MovieModel).options(
@@ -309,9 +313,11 @@ class MovieRepositoryImpl(IMovieRepository):
             clean_s = search.strip()
             code_s = clean_s.lstrip("#").strip()
             s_conditions = build_multilingual_title_conditions(MovieModel, clean_s)
+            s_conditions.extend(build_genre_search_conditions(MovieModel, clean_s))
             s_conditions.append(MovieModel.genres.ilike(f'%{clean_s}%'))
             if code_s:
                 s_conditions.append(MovieModel.code.ilike(f'%{code_s}%'))
+                s_conditions.append(MovieModel.short_code == code_s)
                 if code_s.isdigit():
                     s_conditions.append(MovieModel.id == int(code_s))
             query = query.filter(or_(*s_conditions))

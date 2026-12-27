@@ -128,24 +128,86 @@ def exclude_adult_media(stmt: Select[Any], model: Any) -> Select[Any]:
     return stmt.where(non_adult_condition(model))
 
 
+_CYR_TO_LAT_SEARCH: dict[str, str] = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "j",
+    "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o",
+    "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "x", "ц": "s",
+    "ч": "ch", "ш": "sh", "щ": "sh", "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "yu",
+    "я": "ya", "ў": "o'", "қ": "q", "ғ": "g'", "ҳ": "h",
+}
+_LAT_TO_CYR_PAIRS: tuple[tuple[str, str], ...] = (
+    ("sh", "ш"), ("ch", "ч"), ("yo", "ё"), ("yu", "ю"), ("ya", "я"), ("ts", "ц"),
+    ("a", "а"), ("b", "б"), ("v", "в"), ("g", "г"), ("d", "д"), ("e", "е"),
+    ("j", "ж"), ("z", "з"), ("i", "и"), ("y", "й"), ("k", "к"), ("l", "л"),
+    ("m", "м"), ("n", "н"), ("o", "о"), ("p", "п"), ("r", "р"), ("s", "с"),
+    ("t", "т"), ("u", "у"), ("f", "ф"), ("x", "х"), ("h", "х"), ("q", "к"),
+)
+
+
+def _translit_search_variants(text: str) -> list[str]:
+    """Generate Cyrillic<->Latin phonetic variants for cross-script DB search."""
+    if not text:
+        return []
+    low = text.lower()
+    out: list[str] = []
+    if any("\u0400" <= ch <= "\u04FF" for ch in low):
+        lat = "".join(_CYR_TO_LAT_SEARCH.get(ch, ch) for ch in low)
+        if lat != low:
+            out.append(lat)
+            cap_lat = lat.capitalize()
+            if cap_lat not in out:
+                out.append(cap_lat)
+    elif re.search(r"[a-z]", low):
+        cyr = low
+        for lat_tok, cyr_tok in _LAT_TO_CYR_PAIRS:
+            cyr = cyr.replace(lat_tok, cyr_tok)
+        if cyr != low:
+            out.append(cyr)
+            cap_cyr = cyr.capitalize()
+            if cap_cyr not in out:
+                out.append(cap_cyr)
+    return out
+
+
+_KNOWN_SEARCH_GENRES: frozenset[str] = frozenset(
+    {k.lower() for k in UZ_GENRE_ALIASES}
+    | {v.lower() for vals in UZ_GENRE_ALIASES.values() for v in vals}
+    | {"dorama", "doramalar", "serial", "kino", "multfilm", "anime", "kriminal", "komediya", "jangari", "fantastika"}
+)
+
+
+def build_genre_search_conditions(model: Any, query_text: str) -> list[Any]:
+    """Match category/genre columns when the search query is a known genre/category keyword."""
+    clean_q = str(query_text or "").strip().lower()
+    if clean_q not in _KNOWN_SEARCH_GENRES:
+        return []
+    return build_genre_conditions(model, clean_q)
+
+
 def build_multilingual_title_conditions(model: Any, query_text: str) -> list[Any]:
     """Build ILIKE conditions across title, original_title, title_ru, title_en, and search_aliases."""
     clean_q = str(query_text or "").strip()
     if not clean_q:
         return []
-    words = [w for w in re.split(r"[\s\-_:]+", clean_q) if w]
-    word_wildcard = f"%{'%'.join(words)}%" if words else f"%{clean_q}%"
-    patterns = [f"%{clean_q}%"]
-    if word_wildcard != patterns[0]:
-        patterns.append(word_wildcard)
+    query_variants = [clean_q]
+    for tv in _translit_search_variants(clean_q):
+        if tv not in query_variants:
+            query_variants.append(tv)
 
-    stripped_q = re.sub(r"['ʻ’`´\u02bb\u02bc]", "", clean_q)
-    stripped_words = [w for w in re.split(r"[\s\-_:]+", stripped_q) if w]
-    stripped_patterns = [f"%{stripped_q}%"]
-    if stripped_words:
-        sw = f"%{'%'.join(stripped_words)}%"
-        if sw not in stripped_patterns:
-            stripped_patterns.append(sw)
+    patterns: list[str] = []
+    stripped_patterns: list[str] = []
+    for qv in query_variants:
+        words = [w for w in re.split(r"[\s\-_:]+", qv) if w]
+        word_wildcard = f"%{'%'.join(words)}%" if words else f"%{qv}%"
+        for pat in (f"%{qv}%", word_wildcard):
+            if pat not in patterns:
+                patterns.append(pat)
+
+        stripped_q = re.sub(r"['ʻ’`´\u2018\u02bb\u02bc]", "", qv)
+        stripped_words = [w for w in re.split(r"[\s\-_:]+", stripped_q) if w]
+        for spat in (f"%{stripped_q}%", f"%{'%'.join(stripped_words)}%" if stripped_words else f"%{stripped_q}%"):
+            if spat not in stripped_patterns:
+                stripped_patterns.append(spat)
 
     conditions: list[Any] = []
     for attr in ("title", "original_title", "title_ru", "title_en", "search_aliases"):
@@ -154,8 +216,24 @@ def build_multilingual_title_conditions(model: Any, query_text: str) -> list[Any
             for pat in patterns:
                 conditions.append(col.ilike(pat))
             norm_col = func.replace(
-                func.replace(func.replace(func.replace(col, "'", ""), "ʻ", ""), "’", ""),
-                "`",
+                func.replace(
+                    func.replace(
+                        func.replace(
+                            func.replace(
+                                func.replace(func.replace(col, "'", ""), "ʻ", ""),
+                                "’",
+                                "",
+                            ),
+                            "`",
+                            "",
+                        ),
+                        "\u2018",
+                        "",
+                    ),
+                    "\u02bc",
+                    "",
+                ),
+                "´",
                 "",
             )
             for pat in stripped_patterns:

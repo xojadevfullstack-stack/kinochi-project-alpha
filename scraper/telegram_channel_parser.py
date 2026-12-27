@@ -29,11 +29,29 @@ _UZ_SUPERLATIVE_ENG_RE = re.compile(
 )
 _LANG_LINE_RE = re.compile(r"(?:Til|Тил|Язык|Audio|Озвучка)\s*[:\-]\s*(.+)", re.IGNORECASE)
 _SEASON_RE = re.compile(
-    r"(?:(\d{1,2})\s*[-_]?\s*(?:mavsum|fasl|season|сезон)|(?<![A-Za-z0-9])S(\d{1,2})(?=E\d|[^A-Za-z0-9]|$))",
+    r"(?:(?<![A-Za-z0-9])(\d{1,2})[^\S\r\n]*[-_]?[^\S\r\n]*(?:mavsum|fasl|season|сезон)\b|"
+    r"\b(?:mavsum|fasl|season|сезон)[^\S\r\n]*[:\-]?[^\S\r\n]*(\d{1,2})(?![A-Za-z0-9])|"
+    r"(?<![A-Za-z0-9])S(\d{1,2})(?=[^\S\r\n]*E\d|[^A-Za-z0-9]|$)|"
+    r"(?<![A-Za-z0-9])(\d{1,2})x\d{1,3}(?![A-Za-z0-9]))",
+    re.IGNORECASE,
+)
+_EPISODE_PREFIX_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9])(?:S\d{1,2}[^\S\r\n]*)?E(?:p(?:isode)?)?\.?[^\S\r\n]*[:\-]?[^\S\r\n]*(\d{1,3})(?![A-Za-z0-9])|"
+    r"\b(?:qism(?:i)?|seriya(?:si)?|серия|қисм|кисм)[^\S\r\n]*[:\-]?[^\S\r\n]*(\d{1,3})(?![A-Za-z0-9])|"
+    r"(?<![A-Za-z0-9])\d{1,2}x(\d{1,3})(?![A-Za-z0-9]))",
+    re.IGNORECASE,
+)
+_EPISODE_SUFFIX_RE = re.compile(
+    r"(?<![A-Za-z0-9])(\d{1,3})[^\S\r\n]*[-_]?[^\S\r\n]*(?:qism(?:i)?|seriya(?:si)?|серия|қисм|кисм|ep(?:isode)?)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _EPISODE_RE = re.compile(
-    r"(?:(\d{1,3})\s*[-_]?\s*(?:qism|seriya|серия|қисм|кисм|ep(?:isode)?)|(?<![A-Za-z0-9])(?:S\d{1,2})?E(\d{1,3})(?![A-Za-z0-9]))",
+    f"(?:{_EPISODE_PREFIX_RE.pattern}|{_EPISODE_SUFFIX_RE.pattern})",
+    re.IGNORECASE,
+)
+_BARE_EP_FILE_RE = re.compile(r"(?:^|[\s\-_\[(/])(\d{1,3})(?:\s*[\[\(]|$)", re.IGNORECASE)
+_PROMO_PREFIX_RE = re.compile(
+    r"^(?:eng\s+(?:yaxshi|sara|zo['ʻ`’]?r|yangi|mashhur)\s*(?:koreys|xitoy|turk|hind)?\s*(?:dorama|serial|film|kino)?\s*[!:\-–—|]*\s*)+",
     re.IGNORECASE,
 )
 _QUALITY_RE = re.compile(r"(?<![A-Za-z0-9])(4K|2160p|1080p|720p|480p|360p|240p)(?![A-Za-z0-9])", re.IGNORECASE)
@@ -44,7 +62,10 @@ _ONLY_EP_RE = re.compile(
     re.IGNORECASE,
 )
 _ANIME_TAG_RE = re.compile(r"(?:^|[\s#|/(\[])(?:anime|аниме)\b", re.IGNORECASE)
-_DORAMA_TAG_RE = re.compile(r"(?:^|[\s#|/(\[])(?:dorama|дорама)\b", re.IGNORECASE)
+_DORAMA_TAG_RE = re.compile(
+    r"(?:^|[\s#|/(\[])(?:dorama|дорама|kdrama|k-drama|cdrama|c-drama|koreys|xitoy)\b",
+    re.IGNORECASE,
+)
 _CARTOON_TAG_RE = re.compile(
     r"(?:^|[\s#|/(\[])(?:multfilm|multserial|multik|мультфильм|мультсериал|animatsiya|анимация|cartoon)\b",
     re.IGNORECASE,
@@ -135,13 +156,27 @@ def parse_channel_video_post(
         return {"skip_reason": "trash_or_trailer"}
 
     season_m = _SEASON_RE.search(combined)
-    ep_m = _EPISODE_RE.search(combined)
-    season_num = int(season_m.group(1) or season_m.group(2)) if season_m else None
-    ep_num = int(ep_m.group(1) or ep_m.group(2)) if ep_m else None
+    ep_m = _EPISODE_PREFIX_RE.search(combined) or _EPISODE_SUFFIX_RE.search(combined)
+    season_num = int(next(g for g in season_m.groups() if g)) if season_m else None
+    ep_num = int(next(g for g in ep_m.groups() if g)) if ep_m else None
+    if ep_num is None and media_type_hint in ("dorama", "series", "anime") and file_stem:
+        clean_stem = re.sub(r"\b(?:19\d{2}|20\d{2}|4k|2160p|1080p|720p|480p|360p|240p)\b", " ", file_stem, flags=re.I).strip()
+        if re.fullmatch(r"\d{1,3}", clean_stem):
+            cand_ep = int(clean_stem)
+            if 1 <= cand_ep <= 200:
+                ep_num = cand_ep
+        else:
+            bare_m = re.search(r"[-_]\s*(\d{1,3})(?:\s*[\[\(]|$)", clean_stem)
+            if bare_m:
+                cand_ep = int(bare_m.group(1))
+                if 1 <= cand_ep <= 200:
+                    ep_num = cand_ep
 
     is_episodic = season_num is not None or ep_num is not None
     if media_type_hint in ("movie", "series"):
         mtype = media_type_hint
+    elif media_type_hint == "dorama" and not is_episodic and duration_sec and duration_sec < 2400:
+        mtype = "series"
     else:
         mtype = "series" if is_episodic else "movie"
     category_hint = _detect_category_hint(combined, media_type_hint)
@@ -157,16 +192,18 @@ def parse_channel_video_post(
         title_line = lines[0] if lines else raw_file.rsplit(".", 1)[0].replace("_", " ")
 
     stripped_line = _strip_channel_noise(title_line)
+    stripped_line = _PROMO_PREFIX_RE.sub("", stripped_line).strip(" .,:;-–—!")
     if mtype != "movie":
         stripped_line = _SEASON_RE.sub(" ", stripped_line)
-        stripped_line = _EPISODE_RE.sub(" ", stripped_line)
-        stripped_line = re.sub(r"\s+", " ", stripped_line).strip()
+        stripped_line = _EPISODE_PREFIX_RE.sub(" ", stripped_line)
+        stripped_line = _EPISODE_SUFFIX_RE.sub(" ", stripped_line)
+        stripped_line = re.sub(r"\s+", " ", stripped_line).strip(" .,:;-–—!")
     if _ONLY_EP_RE.match(_strip_channel_noise(title_line)) or not stripped_line:
         final_title = ""
         clean_res = {"title": "", "year": None}
     else:
         clean_res = clean_scraped_title(stripped_line, raw_file)
-        cand = (clean_res.get("title") or stripped_line).strip()
+        cand = (clean_res.get("title") or stripped_line).strip(" .,:;-–—!")
         final_title = "" if (not cand or (ep_num is not None and cand.isdigit())) else cand
     year = clean_res.get("year")
     if year is None:
@@ -1578,7 +1615,7 @@ async def scan_donor_channel_with_client(
                     real_tid, s_counts = await _resolve_existing_series_tmdb_and_seasons(db, int(matched_id))
                     meta = {
                         "existing_series_id": int(matched_id),
-                        "tmdb_id": real_tid or int(matched_id),
+                        "tmdb_id": real_tid,
                         "title": getattr(pre_dup, "matched_title", None) or parsed["title"],
                         "release_year": matched_yr or parsed_yr,
                         "tmdb_content_type": "series",
@@ -1596,7 +1633,7 @@ async def scan_donor_channel_with_client(
             if meta:
                 meta_cache[cache_key] = meta
         tmdb_id = (meta or {}).get("tmdb_id")
-        if not tmdb_id:
+        if not tmdb_id and not (meta or {}).get("existing_series_id"):
             skipped += 1
             items_out.append({"msg_id": mid, "title": parsed["title"], "status": "missing_tmdb"})
             continue

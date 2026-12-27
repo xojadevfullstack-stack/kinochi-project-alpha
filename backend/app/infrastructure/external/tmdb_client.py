@@ -347,13 +347,23 @@ class TMDbClient:
         results = (data or {}).get("results", [])
         curr_endpoint = endpoint_type
 
-        # Fallback to international search if Russian returned empty
+        # Fallback / merge international en-US search if Russian returned empty or sparse (<3 hits)
         if not results:
             data_en = await self._request_with_retry(
                 f"search/{endpoint_type}",
                 params={"query": clean_query, "language": "en-US", "include_adult": "true"},
             )
             results = (data_en or {}).get("results", [])
+        elif len(results) < 3:
+            data_en = await self._request_with_retry(
+                f"search/{endpoint_type}",
+                params={"query": clean_query, "language": "en-US", "include_adult": "true"},
+            )
+            existing_ids = {r.get("id") for r in results}
+            for en_item in (data_en or {}).get("results", []):
+                if en_item.get("id") not in existing_ids:
+                    results.append(en_item)
+                    existing_ids.add(en_item.get("id"))
 
         # Fallback to the other endpoint ONLY if content_type was not explicitly series/tv
         if not results and not is_tv_pref:

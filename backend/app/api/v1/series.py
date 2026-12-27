@@ -839,6 +839,13 @@ async def upload_episode_video(
                 caption_lines.append(f"📅 <b>Yili:</b> {series_obj.release_year}")
         ep_caption = "\n".join(caption_lines)
 
+    orig_filename = file.filename or "video.mp4"
+    orig_mime = file.content_type or "video/mp4"
+    ep_series_id = getattr(ep_detail, "series_id", None) if ep_detail else None
+    ep_season_num = getattr(ep_detail, "season_number", None) if ep_detail else None
+    ep_number_val = getattr(ep_detail, "episode_number", None) if ep_detail else getattr(ep_data, "episode_number", None)
+    ep_code_val = (getattr(ep_detail, "short_code", None) or getattr(ep_detail, "code", None)) if ep_detail else getattr(ep_data, "code", None)
+
     job_id = await job_manager.create_job(meta={"episode_id": episode_id, "language": language})
 
     async def _background_upload():
@@ -847,38 +854,76 @@ async def upload_episode_video(
             async def _on_progress(pct: int):
                 await job_manager.set_progress(job_id, pct)
 
+            from app.infrastructure.db.repositories.series_repository import SeriesRepository
+            from app.utils.video_upload import probe_video_duration_sec
+
             tmp_file_size = os.path.getsize(tmp_path) if os.path.exists(tmp_path) else None
+            tmp_duration = probe_video_duration_sec(tmp_path)
             file_id, message_id = await telegram_client.send_video_to_storage(
                 tmp_path=tmp_path,
-                filename=file.filename or "video.mp4",
-                mime_type=file.content_type or "video/mp4",
+                filename=orig_filename,
+                mime_type=orig_mime,
                 caption=ep_caption,
                 on_progress=lambda p: asyncio.ensure_future(_on_progress(p)),
             )
+            if tmp_duration is None:
+                try:
+                    t_meta = await telegram_client.get_video_meta_from_message(message_id)
+                    tmp_duration = t_meta.get("duration")
+                    if tmp_file_size is None:
+                        tmp_file_size = t_meta.get("file_size")
+                except Exception:
+                    tmp_duration = None
 
             from app.core.channel_digest import extract_quality_label, maybe_enqueue_channel_digest
 
-            episode = await service.add_episode_translation(
-                episode_id=episode_id,
-                language=language,
-                file_id=file_id,
-                message_id=message_id,
-                file_size_bytes=tmp_file_size,
-                quality=extract_quality_label(None, language),
-            )
-            if not episode:
-                await job_manager.set_failed(job_id, "Qism topilmadi.")
-                return
-
-            # Admission Gate final_check & parent series promotion
             is_valid, defects = final_check("episode", {
                 "telegram_file_id": file_id,
                 "storage_channel_message_id": message_id,
-                "language": language
+                "language": language,
+                "duration": tmp_duration,
+                "file_size": tmp_file_size,
+                "season_number": ep_season_num,
+                "episode_number": ep_number_val,
             })
             async with async_session_factory() as sess:
-                s_model = await sess.get(SeriesModel, ep_detail.series_id) if (ep_detail and ep_detail.series_id) else None
-                if is_valid and s_model:
+                s_model = await sess.get(SeriesModel, ep_series_id) if ep_series_id else None
+                if not is_valid:
+                    if s_model:
+                        await record_rejection(
+                            session=sess,
+                            media_type="episode",
+                            source=getattr(s_model, "custom_source_name", None) or "upload",
+                            source_key=f"ep_{episode_id}",
+                            title=f"{s_model.title} (Ep {ep_number_val})",
+                            payload={
+                                "telegram_file_id": file_id,
+                                "storage_channel_message_id": message_id,
+                                "language": language,
+                                "duration": tmp_duration,
+                            },
+                            defects=defects,
+                            media_id=ep_series_id,
+                        )
+                        await sess.commit()
+                    reason_str = "; ".join(d.get("code", "invalid") for d in defects)
+                    await job_manager.set_failed(job_id, f"Admission gate xatosi: {reason_str}")
+                    return
+
+                bg_repo = SeriesRepository(sess)
+                updated_ep = await bg_repo.add_episode_translation(
+                    episode_id=episode_id,
+                    language=language,
+                    telegram_file_id=file_id,
+                    storage_channel_message_id=message_id,
+                    file_size_bytes=tmp_file_size,
+                    quality=extract_quality_label(None, language),
+                )
+                if not updated_ep:
+                    await job_manager.set_failed(job_id, "Qism topilmadi.")
+                    return
+
+                if s_model:
                     if s_model.publish_status == "pending":
                         await promote_to_published(sess, s_model)
                     from app.core.channel_announcer import maybe_enqueue_channel_announcement
@@ -886,32 +931,23 @@ async def upload_episode_video(
                         sess,
                         media_type="series",
                         media_id=s_model.id,
-                        season_number=getattr(ep_detail, "season_number", None),
-                        episode_number=ep_detail.episode_number,
-                        episode_code=getattr(ep_detail, "short_code", None) or getattr(ep_detail, "code", None),
+                        season_number=ep_season_num,
+                        episode_number=ep_number_val,
+                        episode_code=ep_code_val,
                     )
                     await maybe_enqueue_channel_digest(
                         sess,
                         media_type="series",
                         media_id=s_model.id,
-                        season_number=getattr(ep_detail, "season_number", None),
-                        episode_number=ep_detail.episode_number,
+                        season_number=ep_season_num,
+                        episode_number=ep_number_val,
                     )
-                    await sess.commit()
-                elif s_model:
-                    await record_rejection(
-                        session=sess,
-                        media_type="episode",
-                        source=getattr(s_model, "custom_source_name", None) or "upload",
-                        source_key=f"ep_{episode_id}",
-                        title=f"{s_model.title} (Ep {ep_detail.episode_number})",
-                        payload={"telegram_file_id": file_id, "storage_channel_message_id": message_id, "language": language},
-                        defects=defects,
-                        media_id=ep_detail.series_id
-                    )
-                    await sess.commit()
+                await sess.commit()
 
             await delete_cache_pattern("cache:series:*")
+            await delete_cache_pattern("cache:episode:*")
+            await delete_cache_pattern("cache:search:*")
+            await delete_cache_pattern("cache:pages:*")
             await job_manager.set_done(job_id, result={"episode_id": episode_id, "language": language})
         except Exception as e:
             err_msg = str(e)
@@ -990,16 +1026,27 @@ async def link_episode_video(
 
     season_model = await db.get(SeasonModel, ep_model.season_id) if ep_model else None
 
+    resolved_file_id = request.telegram_file_id
+    resolved_duration = request.duration
+    resolved_file_size = None
+    if not resolved_file_id:
+        t_meta = await telegram_client.get_video_meta_from_message(request.message_id, source_url=request.source_url)
+        resolved_file_id = t_meta.get("file_id")
+        if resolved_duration is None:
+            resolved_duration = t_meta.get("duration")
+        resolved_file_size = t_meta.get("file_size")
+
     # Admission Gate final_check tekshiruvi (type consistency, season/episode numbers, limits)
     gate_payload = {
-        "telegram_file_id": request.telegram_file_id,
+        "telegram_file_id": resolved_file_id,
         "storage_channel_message_id": request.message_id,
         "language": request.language,
+        "file_size": resolved_file_size,
         "season_number": season_model.season_number if season_model else None,
         "episode_number": ep_model.episode_number if ep_model else None,
     }
-    if request.duration is not None:
-        gate_payload["duration"] = request.duration
+    if resolved_duration is not None:
+        gate_payload["duration"] = resolved_duration
     is_valid, defects = final_check("episode", gate_payload, allow_replace=is_replace)
     if not is_valid:
         title = ep_model.title or f"Episode {episode_id}"
@@ -1027,13 +1074,18 @@ async def link_episode_video(
         )
 
     try:
+        ep_link_kwargs = {
+            "source_url": request.source_url,
+            "telegram_file_id": resolved_file_id,
+            "allow_replace": is_replace,
+        }
+        if resolved_file_size is not None:
+            ep_link_kwargs["file_size_bytes"] = resolved_file_size
         episode = await service.link_episode_video_from_message(
             episode_id,
             request.message_id,
             request.language,
-            source_url=request.source_url,
-            telegram_file_id=request.telegram_file_id,
-            allow_replace=is_replace
+            **ep_link_kwargs,
         )
         if not episode:
             raise HTTPException(status_code=404, detail="Episode not found")

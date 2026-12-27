@@ -162,10 +162,10 @@ class TelegramClient:
             except Exception as cleanup_err:
                 logger.warning(f"Could not remove tmp file {tmp_path}: {cleanup_err}")
 
-    async def get_video_file_id_from_message(self, message_id: int, source_url: str | None = None) -> str:
+    async def get_video_meta_from_message(self, message_id: int, source_url: Optional[str] = None) -> dict:
         """
-        Retrieves the file_id of a video from a specific message in the storage channel
-        (or from a provided source_url) by forwarding it silently and deleting the forwarded message.
+        Inspect a Telegram message by forwarding it temporarily to storage channel,
+        returning {'file_id', 'duration', 'file_size'}.
         """
         if not self.bot_token or not self.storage_channel_id:
             raise HTTPException(status_code=500, detail="Telegram configuration is missing (.env)")
@@ -216,12 +216,17 @@ class TelegramClient:
                 message = result["result"]
                 new_message_id = message["message_id"]
                 
-                # 2. Extract video file_id
+                # 2. Extract video file_id, duration, and file_size
                 file_id = None
+                duration = None
+                file_size = None
                 if "video" in message:
                     file_id = message["video"]["file_id"]
+                    duration = message["video"].get("duration")
+                    file_size = message["video"].get("file_size")
                 elif "document" in message and message["document"].get("mime_type", "").startswith("video/"):
                     file_id = message["document"]["file_id"]
+                    file_size = message["document"].get("file_size")
                 
                 # 3. Immediately delete the forwarded message
                 url_delete = f"{self.base_url}/deleteMessage"
@@ -234,7 +239,7 @@ class TelegramClient:
                 if not file_id:
                     raise HTTPException(status_code=400, detail="Bu xabar video emas. Qaytadan tekshiring.")
                     
-                return file_id
+                return {"file_id": file_id, "duration": duration, "file_size": file_size}
                 
             except httpx.HTTPStatusError as e:
                 logger.error(f"Telegram forward HTTP error {e.response.status_code}")
@@ -244,6 +249,11 @@ class TelegramClient:
             except Exception as e:
                 logger.error(f"Telegram get_video generic error: {str(e)}", exc_info=True)
                 raise HTTPException(status_code=500, detail="Kutilmagan xatolik yuz berdi.")
+
+    async def get_video_file_id_from_message(self, message_id: int, source_url: Optional[str] = None) -> str:
+        """Return only the Telegram file_id extracted from a message."""
+        meta = await self.get_video_meta_from_message(message_id, source_url=source_url)
+        return meta["file_id"]
 
     async def send_message(
         self,

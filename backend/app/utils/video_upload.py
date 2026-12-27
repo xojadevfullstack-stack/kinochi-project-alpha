@@ -23,3 +23,34 @@ def is_allowed_video_upload(filename: str | None, content_type: str | None) -> b
         ext = os.path.splitext((filename or "").strip().lower())[1]
         return ext in ALLOWED_VIDEO_EXTENSIONS
     return False
+
+
+def probe_video_duration_sec(file_path: str | None) -> int | None:
+    """Return rounded duration in seconds using ffprobe when available, else None."""
+    if not file_path or not os.path.exists(file_path):
+        return None
+    import shutil
+    import subprocess
+
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    try:
+        out = subprocess.check_output(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                file_path,
+            ],
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+        val = float((out or b"").decode("utf-8", errors="ignore").strip() or "0")
+        return int(round(val)) if val > 0 else None
+    except Exception:
+        return None

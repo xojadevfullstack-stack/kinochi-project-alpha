@@ -213,19 +213,25 @@ async def external_search(
     # 3. Cross-reference with internal database
     tmdb_ids = [r["tmdb_id"] for r in raw_results if r.get("tmdb_id")]
 
-    # Check movies
+    # Check movies (published only so pending items don't falsely appear in library)
     local_movies_map: dict[int, MovieModel] = {}
     if tmdb_ids:
-        m_stmt = select(MovieModel).where(MovieModel.tmdb_id.in_(tmdb_ids))
+        m_stmt = select(MovieModel).where(
+            MovieModel.tmdb_id.in_(tmdb_ids),
+            MovieModel.publish_status == "published",
+        )
         m_res = await db.execute(m_stmt)
         for m in m_res.scalars().all():
             if m.tmdb_id:
                 local_movies_map[m.tmdb_id] = m
 
-    # Check series
+    # Check series (published only so pending items don't falsely appear in library)
     local_series_map: dict[int, SeriesModel] = {}
     if tmdb_ids:
-        s_stmt = select(SeriesModel).where(SeriesModel.tmdb_id.in_(tmdb_ids))
+        s_stmt = select(SeriesModel).where(
+            SeriesModel.tmdb_id.in_(tmdb_ids),
+            SeriesModel.publish_status == "published",
+        )
         s_res = await db.execute(s_stmt)
         for s in s_res.scalars().all():
             if s.tmdb_id:

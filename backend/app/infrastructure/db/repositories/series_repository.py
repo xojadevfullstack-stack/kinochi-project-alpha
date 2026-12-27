@@ -11,6 +11,7 @@ from app.infrastructure.db.query_filters import (
     anime_condition,
     build_catalog_order_by,
     build_genre_conditions,
+    build_genre_search_conditions,
     build_multilingual_title_conditions,
     exclude_adult_media,
     exclude_anime_media,
@@ -100,6 +101,7 @@ class SeriesRepository:
             clean_s = search.strip()
             search_pattern = f"%{clean_s}%"
             title_conditions = build_multilingual_title_conditions(SeriesModel, clean_s)
+            title_conditions.extend(build_genre_search_conditions(SeriesModel, clean_s))
             stmt = stmt.filter(
                 or_(
                     *title_conditions,
@@ -133,8 +135,20 @@ class SeriesRepository:
         code_q = clean_q.lstrip("#").strip()
 
         conditions = build_multilingual_title_conditions(SeriesModel, clean_q)
+        conditions.extend(build_genre_search_conditions(SeriesModel, clean_q))
         if code_q != clean_q and code_q:
             conditions.extend(build_multilingual_title_conditions(SeriesModel, code_q))
+        if code_q and " " not in code_q and len(code_q) <= 16:
+            conditions.append(
+                SeriesModel.seasons.any(
+                    SeasonModel.episodes.any(
+                        or_(
+                            EpisodeModel.short_code == code_q,
+                            func.lower(EpisodeModel.code) == func.lower(code_q),
+                        )
+                    )
+                )
+            )
 
         target_num = code_q if code_q.isdigit() else (clean_q if clean_q.isdigit() else None)
         if target_num:

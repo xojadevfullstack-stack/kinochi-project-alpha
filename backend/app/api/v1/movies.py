@@ -667,6 +667,15 @@ async def upload_movie_video(
         logger.error(f"Error saving tmp file: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Faylni saqlashda xato.")
 
+    # ── Snapshot metadata before response returns (avoid closed request DB session) ──
+    movie_title = movie.title
+    movie_code = movie.code
+    movie_year = movie.release_year
+    movie_runtime = movie.runtime
+    movie_tmdb_id = movie.tmdb_id
+    orig_filename = file.filename or "video.mp4"
+    orig_mime = file.content_type or "video/mp4"
+
     # ── Background job yaratish ──
     job_id = await job_manager.create_job(meta={"movie_id": movie_id, "language": language})
 
@@ -678,66 +687,96 @@ async def upload_movie_video(
                 await job_manager.set_progress(job_id, pct)
 
             import html
-            caption_lines = [f"🍿 <b>{html.escape(movie.title)}</b>"]
-            if movie.code:
-                caption_lines.append(f"🔑 <b>Kodi:</b> <code>{movie.code}</code>")
-            if movie.release_year:
-                caption_lines.append(f"📅 <b>Yili:</b> {movie.release_year}")
+            from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
+            from app.utils.video_upload import probe_video_duration_sec
+
+            caption_lines = [f"🍿 <b>{html.escape(movie_title)}</b>"]
+            if movie_code:
+                caption_lines.append(f"🔑 <b>Kodi:</b> <code>{movie_code}</code>")
+            if movie_year:
+                caption_lines.append(f"📅 <b>Yili:</b> {movie_year}")
             storage_caption = "\n".join(caption_lines)
 
             tmp_file_size = os.path.getsize(tmp_path) if os.path.exists(tmp_path) else None
+            tmp_duration = probe_video_duration_sec(tmp_path)
             file_id, message_id = await telegram_client.send_video_to_storage(
                 tmp_path=tmp_path,
-                filename=file.filename or "video.mp4",
-                mime_type=file.content_type or "video/mp4",
+                filename=orig_filename,
+                mime_type=orig_mime,
                 caption=storage_caption,
                 on_progress=lambda p: asyncio.ensure_future(_on_progress(p)),
             )
+            if tmp_duration is None:
+                try:
+                    t_meta = await telegram_client.get_video_meta_from_message(message_id)
+                    tmp_duration = t_meta.get("duration")
+                    if tmp_file_size is None:
+                        tmp_file_size = t_meta.get("file_size")
+                except Exception:
+                    tmp_duration = None
 
             from app.core.channel_digest import extract_quality_label, maybe_enqueue_channel_digest
 
-            updated_movie = await service.add_movie_translation(
-                movie_id=movie_id,
-                language=language,
-                file_id=file_id,
-                message_id=message_id,
-                part_number=part_number,
-                file_size_bytes=tmp_file_size,
-                quality=extract_quality_label(None, language),
-            )
-            if not updated_movie:
-                await job_manager.set_failed(job_id, "Kino topilmadi (ID noto'g'ri).")
-                return
-
-            # Admission Gate final_check
-            is_valid, defects = final_check("movie", {
+            # Admission Gate final_check BEFORE writing translation or reporting done
+            gate_payload: dict[str, Any] = {
                 "telegram_file_id": file_id,
                 "storage_channel_message_id": message_id,
                 "language": language,
                 "part_number": part_number,
-            })
+                "duration": tmp_duration,
+                "file_size": tmp_file_size,
+            }
+            if movie_tmdb_id and movie_runtime and tmp_duration:
+                gate_payload["runtime"] = movie_runtime
+                dur_min = (float(tmp_duration) / 60.0) if float(tmp_duration) > 300 else float(tmp_duration)
+                gate_payload["runtime_tolerance_percent"] = 10 if (float(movie_runtime) >= 70 and 0 < dur_min < 45) else 25
+            is_valid, defects = final_check("movie", gate_payload)
+
             async with async_session_factory() as sess:
                 m_model = await sess.get(MovieModel, movie_id)
-                if is_valid and m_model:
-                    await promote_to_published(sess, m_model)
-                    from app.core.channel_announcer import maybe_enqueue_channel_announcement
-                    await maybe_enqueue_channel_announcement(sess, media_type="movie", media_id=movie_id)
-                    await maybe_enqueue_channel_digest(sess, media_type="movie", media_id=movie_id)
-                    await sess.commit()
-                elif m_model:
+                if not m_model:
+                    await job_manager.set_failed(job_id, "Kino topilmadi (ID noto'g'ri).")
+                    return
+                if not is_valid:
                     await record_rejection(
                         session=sess,
                         media_type="movie",
                         source=getattr(m_model, "custom_source_name", None) or "upload",
                         source_key=f"movie_{movie_id}",
                         title=m_model.title,
-                        payload={"telegram_file_id": file_id, "storage_channel_message_id": message_id, "language": language},
+                        payload={
+                            "telegram_file_id": file_id,
+                            "storage_channel_message_id": message_id,
+                            "language": language,
+                            "duration": tmp_duration,
+                        },
                         defects=defects,
-                        media_id=movie_id
+                        media_id=movie_id,
                     )
                     await sess.commit()
+                    reason_str = "; ".join(d.get("code", "invalid") for d in defects)
+                    await job_manager.set_failed(job_id, f"Admission gate xatosi: {reason_str}")
+                    return
+
+                bg_repo = MovieRepositoryImpl(sess)
+                await bg_repo.add_translation(
+                    movie_id=movie_id,
+                    language=language,
+                    telegram_file_id=file_id,
+                    storage_channel_message_id=message_id,
+                    part_number=part_number,
+                    file_size_bytes=tmp_file_size,
+                    quality=extract_quality_label(None, language),
+                )
+                await promote_to_published(sess, m_model)
+                from app.core.channel_announcer import maybe_enqueue_channel_announcement
+                await maybe_enqueue_channel_announcement(sess, media_type="movie", media_id=movie_id)
+                await maybe_enqueue_channel_digest(sess, media_type="movie", media_id=movie_id)
+                await sess.commit()
 
             await delete_cache_pattern("cache:movies:*")
+            await delete_cache_pattern("cache:search:*")
+            await delete_cache_pattern("cache:pages:*")
             await job_manager.set_done(job_id, result={"movie_id": movie_id, "language": language})
         except Exception as e:
             err_msg = str(e)
@@ -819,21 +858,32 @@ async def link_movie_video(
             f"[ADMIN_REPLACE] Movie {movie_id} video replaced by admin. Reason: '{replace_reason}'. Lang: {request.language}, MsgID: {request.message_id}"
         )
 
+    resolved_file_id = request.telegram_file_id
+    resolved_duration = request.duration
+    resolved_file_size = None
+    if not check_only and not resolved_file_id:
+        t_meta = await telegram_client.get_video_meta_from_message(request.message_id, source_url=request.source_url)
+        resolved_file_id = t_meta.get("file_id")
+        if resolved_duration is None:
+            resolved_duration = t_meta.get("duration")
+        resolved_file_size = t_meta.get("file_size")
+
     # Admission Gate final_check tekshiruvi (type consistency, duration vs TMDb runtime, limitlar)
     gate_payload = {
-        "telegram_file_id": request.telegram_file_id,
+        "telegram_file_id": resolved_file_id,
         "storage_channel_message_id": request.message_id,
         "language": request.language,
         "part_number": request.part_number,
+        "file_size": resolved_file_size,
         "existing_translations": movie_model.translations
     }
-    if request.duration is not None:
-        gate_payload["duration"] = request.duration
+    if resolved_duration is not None:
+        gate_payload["duration"] = resolved_duration
         # Only enforce TMDb runtime tolerance when the movie actually has a TMDb ID;
         # manual uploads allow up to 25% for cut/25fps dubs while still blocking <45m trailers on features.
         if getattr(movie_model, "tmdb_id", None):
             gate_payload["runtime"] = movie_model.runtime
-            dur_val = float(request.duration)
+            dur_val = float(resolved_duration)
             dur_min = (dur_val / 60.0) if dur_val > 300 else dur_val
             rt_val = float(movie_model.runtime or 0)
             if rt_val >= 70 and 0 < dur_min < 45:
@@ -876,9 +926,11 @@ async def link_movie_video(
     try:
         link_kwargs: dict[str, Any] = {
             "source_url": request.source_url,
-            "telegram_file_id": request.telegram_file_id,
+            "telegram_file_id": resolved_file_id,
             "allow_replace": is_replace,
         }
+        if resolved_file_size is not None:
+            link_kwargs["file_size_bytes"] = resolved_file_size
         if request.part_number is not None:
             link_kwargs["part_number"] = request.part_number
         movie = await service.link_movie_video_from_message(
@@ -898,6 +950,7 @@ async def link_movie_video(
         await db.commit()
         movie.publish_status = "published"
         await delete_cache_pattern("cache:movies:*")
+        await delete_cache_pattern("cache:search:*")
         await delete_cache_pattern("cache:pages:*")
         return movie
     except HTTPException:

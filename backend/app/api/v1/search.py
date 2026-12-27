@@ -16,6 +16,7 @@ from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
 from app.infrastructure.db.models.collection import CollectionModel
 from app.infrastructure.db.query_filters import (
+    build_genre_search_conditions,
     build_multilingual_title_conditions,
     exclude_adult_media,
     non_adult_condition,
@@ -223,7 +224,12 @@ async def live_search(
     is_potential_code = (
         " " not in code_query
         and len(code_query) <= 8
-        and (code_query.isdigit() or code_query.isupper() or code_query.lower().startswith("s_"))
+        and (
+            code_query.isdigit()
+            or code_query.isupper()
+            or code_query.lower().startswith("s_")
+            or (code_query.isalnum() and any(ch.isdigit() for ch in code_query) and any(ch.isalpha() for ch in code_query))
+        )
     )
 
     if is_potential_code:
@@ -356,12 +362,7 @@ async def live_search(
 
     # 3. Search Movies
     movie_conditions = build_multilingual_title_conditions(MovieModel, clean_query)
-    is_potential_code = (
-        " " not in code_query
-        and len(code_query) <= 8
-        and (code_query.isdigit() or code_query.isupper() or code_query.lower().startswith("s_"))
-    )
-
+    movie_conditions.extend(build_genre_search_conditions(MovieModel, clean_query))
     if is_potential_code:
         movie_conditions.append(MovieModel.code.ilike(f"%{code_query}%"))
         movie_conditions.append(MovieModel.short_code == code_query)
@@ -369,10 +370,12 @@ async def live_search(
             movie_conditions.append(MovieModel.id == int(code_query))
     movie_filter = or_(*movie_conditions)
 
-    # Order by starts_with first for natural ranking
     movie_order = case(
+        (func.lower(MovieModel.title) == clean_query.lower(), 0),
         (MovieModel.title.ilike(f"{clean_query}%"), 1),
         (MovieModel.original_title.ilike(f"{clean_query}%"), 2),
+        (MovieModel.title_ru.ilike(f"{clean_query}%"), 2),
+        (MovieModel.title_en.ilike(f"{clean_query}%"), 2),
         else_=3,
     )
     movie_stmt = (
@@ -385,9 +388,10 @@ async def live_search(
     if not include_adult:
         movie_stmt = exclude_adult_media(movie_stmt, MovieModel)
     movies_res = await db.execute(movie_stmt)
+    movie_items: list[LiveSearchResultItem] = []
     for m in movies_res.scalars().all():
         if not any(r.id == m.id and r.type == "movie" for r in results):
-            results.append(
+            movie_items.append(
                 LiveSearchResultItem(
                     id=m.id,
                     title=m.title,
@@ -403,6 +407,7 @@ async def live_search(
 
     # 4. Search Series
     series_conditions = build_multilingual_title_conditions(SeriesModel, clean_query)
+    series_conditions.extend(build_genre_search_conditions(SeriesModel, clean_query))
     if code_query and code_query != clean_query:
         series_conditions.extend(build_multilingual_title_conditions(SeriesModel, code_query))
     if series_id_target:
@@ -410,7 +415,9 @@ async def live_search(
     series_filter = or_(*series_conditions)
 
     series_order = case(
+        (func.lower(SeriesModel.title) == clean_query.lower(), 0),
         (SeriesModel.title.ilike(f"{clean_query}%"), 1),
+        (SeriesModel.original_title.ilike(f"{clean_query}%"), 2),
         (SeriesModel.title_en.ilike(f"{clean_query}%"), 2),
         (SeriesModel.title_ru.ilike(f"{clean_query}%"), 2),
         else_=3,
@@ -425,9 +432,10 @@ async def live_search(
     if not include_adult:
         series_stmt = exclude_adult_media(series_stmt, SeriesModel)
     series_res = await db.execute(series_stmt)
+    series_items: list[LiveSearchResultItem] = []
     for s in series_res.scalars().all():
         if not any(r.id == s.id and r.type == "series" for r in results):
-            results.append(
+            series_items.append(
                 LiveSearchResultItem(
                     id=s.id,
                     title=s.title,
@@ -439,6 +447,21 @@ async def live_search(
                     type="series",
                 )
             )
+
+    q_low = clean_query.lower()
+
+    def _rank_key(item: LiveSearchResultItem) -> tuple[int, float]:
+        t_low = (item.title or "").lower()
+        orig_low = (item.original_title or "").lower()
+        if t_low == q_low or orig_low == q_low:
+            tier = 0
+        elif t_low.startswith(q_low) or orig_low.startswith(q_low):
+            tier = 1
+        else:
+            tier = 2
+        return (tier, -(float(item.imdb_rating or 0.0)))
+
+    results.extend(sorted([*movie_items, *series_items], key=_rank_key))
 
     # Trim to limit
     trimmed_results = results[:limit]
