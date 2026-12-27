@@ -27,6 +27,11 @@ class Movie(BaseModel):
     release_year: int | None = None
     runtime: int | None = None # In minutes
     poster_url: str | None = None
+    logo_url: str | None = None
+    backdrop_url: str | None = None
+    age_rating: str | None = None
+    digital_release_date: str | None = None
+    imdb_id: str | None = None
     trailer_url: str | None = None
     code: str = Field(..., min_length=1, max_length=50) # Unique code
     short_code: str | None = Field(None, max_length=16) # Short numeric alias for SMM/social media

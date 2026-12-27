@@ -45,6 +45,11 @@ class MovieModel(Base):
     runtime: Mapped[int | None] = mapped_column(Integer)
     
     poster_url: Mapped[str | None] = mapped_column(String(1024))
+    logo_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    backdrop_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    age_rating: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    digital_release_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    imdb_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     trailer_url: Mapped[str | None] = mapped_column(String(1024))
     
     code: Mapped[str] = mapped_column(String(8), nullable=False, unique=True, index=True)

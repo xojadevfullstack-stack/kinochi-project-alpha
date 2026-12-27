@@ -85,6 +85,11 @@ class SeriesBase(BaseModel):
     search_aliases: str | None = None
     description: str | None = None
     poster_url: str | None = Field(None, max_length=1024)
+    logo_url: str | None = Field(None, max_length=1024)
+    backdrop_url: str | None = Field(None, max_length=1024)
+    age_rating: str | None = Field(None, max_length=16)
+    digital_release_date: str | None = Field(None, max_length=32)
+    imdb_id: str | None = Field(None, max_length=32)
     trailer_url: str | None = Field(None, max_length=1024)
     imdb_rating: float | None = Field(None, ge=0, le=10)
     tmdb_rating: float | None = Field(None, ge=0, le=10)
@@ -136,6 +141,11 @@ class SeriesUpdate(BaseModel):
     search_aliases: str | None = None
     description: str | None = None
     poster_url: str | None = Field(None, max_length=1024)
+    logo_url: str | None = Field(None, max_length=1024)
+    backdrop_url: str | None = Field(None, max_length=1024)
+    age_rating: str | None = Field(None, max_length=16)
+    digital_release_date: str | None = Field(None, max_length=32)
+    imdb_id: str | None = Field(None, max_length=32)
     trailer_url: str | None = Field(None, max_length=1024)
     imdb_rating: float | None = Field(None, ge=0, le=10)
     tmdb_id: int | None = None

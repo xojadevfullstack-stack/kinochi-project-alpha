@@ -1338,5 +1338,174 @@ class TMDbClient:
                 })
         return out
 
+    async def get_images_meta(self, tmdb_id: int, content_type: str = "movie") -> dict[str, str | None]:
+        """Return best transparent title logo (PNG) and textless widescreen backdrop (16:9)."""
+        if not self.api_key or not tmdb_id:
+            return {"logo_url": None, "backdrop_url": None}
+        ep = "tv" if content_type in ("tv", "series") else "movie"
+        cache_key = f"tmdb:images:{ep}:{tmdb_id}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry(
+            f"{ep}/{tmdb_id}/images",
+            params={"include_image_language": "en,ru,null"},
+        )
+        logos = [l for l in ((data or {}).get("logos") or []) if l.get("file_path")]
+        # Prefer en -> ru -> null, then highest vote_average & width
+        lang_prio = {"en": 0, "ru": 1, None: 2, "": 2}
+        logos.sort(key=lambda x: (lang_prio.get(x.get("iso_639_1"), 3), -(x.get("vote_average") or 0), -(x.get("width") or 0)))
+        logo_url = f"https://image.tmdb.org/t/p/w500{logos[0]['file_path']}" if logos else None
+
+        backdrops = [b for b in ((data or {}).get("backdrops") or []) if b.get("file_path")]
+        # Prefer textless (iso_639_1 is None) backdrops first
+        backdrops.sort(key=lambda x: (0 if not x.get("iso_639_1") else 1, -(x.get("vote_average") or 0), -(x.get("width") or 0)))
+        backdrop_url = f"https://image.tmdb.org/t/p/w1280{backdrops[0]['file_path']}" if backdrops else None
+
+        res = {"logo_url": logo_url, "backdrop_url": backdrop_url}
+        await set_cache(cache_key, res, ttl_seconds=86400)
+        return res
+
+    async def get_certification_and_releases(self, tmdb_id: int, content_type: str = "movie") -> dict[str, str | None]:
+        """Return official age certification ('0+'..'18+'), theatrical & digital release dates."""
+        empty = {"age_rating": None, "theatrical_release_date": None, "digital_release_date": None}
+        if not self.api_key or not tmdb_id:
+            return empty
+        ep = "tv" if content_type in ("tv", "series") else "movie"
+        cache_key = f"tmdb:cert:{ep}:{tmdb_id}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+
+        def _norm_cert(raw: str | None) -> str | None:
+            c = (raw or "").strip().upper()
+            if not c:
+                return None
+            if c in ("0+", "G", "TV-Y", "TV-G"):
+                return "0+"
+            if c in ("6+", "PG", "TV-Y7", "TV-PG"):
+                return "6+"
+            if c in ("12+", "PG-13", "12", "12A"):
+                return "12+"
+            if c in ("16+", "15", "16", "TV-14"):
+                return "16+"
+            if c in ("18+", "R", "NC-17", "18", "TV-MA", "X"):
+                return "18+"
+            return c[:8]
+
+        age_rating = theatrical = digital = None
+        if ep == "movie":
+            data = await self._request_with_retry(f"movie/{tmdb_id}/release_dates", params={})
+            by_cc = {r.get("iso_3166_1"): r.get("release_dates") or [] for r in ((data or {}).get("results") or [])}
+            for cc in ("UZ", "RU", "US", "GB"):
+                entries = by_cc.get(cc) or []
+                for e in entries:
+                    if not age_rating and e.get("certification"):
+                        age_rating = _norm_cert(e.get("certification"))
+                    rd = str(e.get("release_date") or "")[:10]
+                    if len(rd) == 10:
+                        if e.get("type") == 3 and (not theatrical or rd < theatrical):
+                            theatrical = rd
+                        elif e.get("type") == 4 and (not digital or rd < digital):
+                            digital = rd
+        else:
+            data = await self._request_with_retry(f"tv/{tmdb_id}/content_ratings", params={})
+            by_cc = {r.get("iso_3166_1"): r.get("rating") for r in ((data or {}).get("results") or [])}
+            for cc in ("UZ", "RU", "US", "GB"):
+                if by_cc.get(cc):
+                    age_rating = _norm_cert(by_cc[cc])
+                    break
+
+        res = {
+            "age_rating": age_rating,
+            "theatrical_release_date": theatrical,
+            "digital_release_date": digital,
+        }
+        await set_cache(cache_key, res, ttl_seconds=86400)
+        return res
+
+    async def get_alternative_titles(self, tmdb_id: int, content_type: str = "movie") -> list[str]:
+        """Fetch deduplicated multilingual alternative titles for better search indexing."""
+        if not self.api_key or not tmdb_id:
+            return []
+        ep = "tv" if content_type in ("tv", "series") else "movie"
+        cache_key = f"tmdb:alt_titles:{ep}:{tmdb_id}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry(f"{ep}/{tmdb_id}/alternative_titles", params={})
+        raw_list = (data or {}).get("titles" if ep == "movie" else "results") or []
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in raw_list:
+            t = str(item.get("title") or "").strip()
+            low = t.lower()
+            if len(t) >= 2 and low not in seen:
+                seen.add(low)
+                out.append(t)
+                if len(out) >= 15:
+                    break
+        await set_cache(cache_key, out, ttl_seconds=86400)
+        return out
+
+    async def get_external_ids(self, tmdb_id: int, content_type: str = "movie") -> dict[str, Any]:
+        """Fetch IMDb, TVDB, and Wikidata external IDs."""
+        if not self.api_key or not tmdb_id:
+            return {"imdb_id": None, "tvdb_id": None, "wikidata_id": None}
+        ep = "tv" if content_type in ("tv", "series") else "movie"
+        cache_key = f"tmdb:ext_ids:{ep}:{tmdb_id}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry(f"{ep}/{tmdb_id}/external_ids", params={})
+        res = {
+            "imdb_id": (data or {}).get("imdb_id") or None,
+            "tvdb_id": (data or {}).get("tvdb_id") or None,
+            "wikidata_id": (data or {}).get("wikidata_id") or None,
+        }
+        await set_cache(cache_key, res, ttl_seconds=86400)
+        return res
+
+    async def get_changed_tmdb_ids(self, content_type: str = "movie", page: int = 1) -> list[int]:
+        """Fetch TMDb IDs changed in the last 24h (excluding adult items)."""
+        if not self.api_key:
+            return []
+        ep = "tv" if content_type in ("tv", "series") else "movie"
+        cache_key = f"tmdb:changes:{ep}:{page}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry(f"{ep}/changes", params={"page": page})
+        ids = [
+            int(r["id"])
+            for r in ((data or {}).get("results") or [])
+            if r.get("id") and not r.get("adult")
+        ]
+        await set_cache(cache_key, ids, ttl_seconds=3600)
+        return ids
+
+    async def get_episode_groups(self, tmdb_id: int) -> list[dict[str, Any]]:
+        """Fetch TV/Anime story-arc & saga episode groups from TMDb."""
+        if not self.api_key or not tmdb_id:
+            return []
+        cache_key = f"tmdb:ep_groups:{tmdb_id}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry(f"tv/{tmdb_id}/episode_groups", params={})
+        out = [
+            {
+                "id": g.get("id"),
+                "name": g.get("name") or "",
+                "episode_count": int(g.get("episode_count") or 0),
+                "group_count": int(g.get("group_count") or 0),
+                "type": int(g.get("type") or 0),
+            }
+            for g in ((data or {}).get("results") or [])[:12]
+            if g.get("id")
+        ]
+        await set_cache(cache_key, out, ttl_seconds=86400)
+        return out
+
 
 tmdb_client = TMDbClient()
