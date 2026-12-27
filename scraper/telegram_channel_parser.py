@@ -193,6 +193,22 @@ def parse_channel_video_post(
 
     stripped_line = _strip_channel_noise(title_line)
     stripped_line = _PROMO_PREFIX_RE.sub("", stripped_line).strip(" .,:;-–—!")
+    extracted_orig_title: str | None = None
+    paren_m = re.search(r"\(([^()]{2,80})\)", stripped_line)
+    if paren_m:
+        p_txt = paren_m.group(1).strip()
+        p_low = p_txt.lower()
+        is_meta_paren = bool(
+            re.fullmatch(r"\d{1,4}(?:\s*[-–]\s*\d{1,4})?", p_txt)
+            or re.search(
+                r"\b(?:o'?zbek|uzbek|ozbek|tilida|professional|fasl|mavsum|sezon|season|qism|seriya|ep|1080p?|720p?|480p?|360p?|240p?|4k|2160p|hd|fhd|uhd|web-?dl|bluray|hdr|camrip|hdts|ts|subtitr|dublyaj|rus|ruscha|ingliz|inglizcha)\b",
+                p_low,
+            )
+        )
+        if not is_meta_paren and re.search(r"[A-Za-zА-Яа-яЁё]", p_txt):
+            extracted_orig_title = p_txt
+            stripped_line = (stripped_line[:paren_m.start()] + " " + stripped_line[paren_m.end():]).strip()
+            stripped_line = re.sub(r"\s+", " ", stripped_line).strip(" .,:;-–—!")
     if mtype != "movie":
         stripped_line = _SEASON_RE.sub(" ", stripped_line)
         stripped_line = _EPISODE_PREFIX_RE.sub(" ", stripped_line)
@@ -226,12 +242,17 @@ def parse_channel_video_post(
     if leak_quality:
         quality = leak_quality
 
+    janr_m = re.search(r"(?:^|\n)\s*[^\w\n]*(?:janr(?:i)?|жанр)\s*[:\-–—]\s*([^\n]+)", raw_text, re.IGNORECASE)
+    parsed_genres = janr_m.group(1).strip(" .,:;") if janr_m else None
+    source_genres = parsed_genres or (_CATEGORY_GENRE_HINTS.get(category_hint) if category_hint else None)
+
     return {
         "title": final_title,
+        "original_title": extracted_orig_title,
         "year": year,
         "media_type": mtype,
         "category_hint": category_hint,
-        "source_genres": _CATEGORY_GENRE_HINTS.get(category_hint) if category_hint else None,
+        "source_genres": source_genres,
         "raw_text": raw_text,
         "season_number": season_num or (1 if ep_num is not None else None),
         "season_explicit": bool(season_m),
@@ -1629,6 +1650,7 @@ async def scan_donor_channel_with_client(
                     caption=parsed.get("raw_text"),
                     media_type=enrich_media_type,
                     source_genres=parsed.get("source_genres"),
+                    original_title=parsed.get("original_title"),
                 )
             if meta:
                 meta_cache[cache_key] = meta
@@ -1794,15 +1816,17 @@ async def scan_donor_channel_with_client(
     donor.last_scanned_at = datetime.now(timezone.utc)
     if db is not None:
         await db.commit()
-    if not dry_run:
-        ch_label = _donor_display_label(donor)
-        await report_donor_live_activity(
-            state="idle",
-            donor=donor,
-            stage="Keyingi avtomatik tik kutilmoqda",
-            progress_pct=0,
-            last_summary=_format_skip_summary(ch_label, scanned, forwarded, skipped, items_out),
-        )
+    ch_label = _donor_display_label(donor)
+    summary_text = _format_skip_summary(ch_label, scanned, forwarded, skipped, items_out)
+    if dry_run:
+        summary_text = f"Dry-Run — {summary_text}"
+    await report_donor_live_activity(
+        state="idle",
+        donor=donor,
+        stage="Keyingi avtomatik tik kutilmoqda",
+        progress_pct=0,
+        last_summary=summary_text,
+    )
 
     return {"forwards_allowed": True, "status": "ready", "scanned": scanned, "forwarded": forwarded, "skipped": skipped, "errors": errors, "items": items_out}
 
