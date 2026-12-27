@@ -362,6 +362,18 @@ class MovieRepositoryImpl(IMovieRepository):
             
         await self.session.flush()
         await self.session.refresh(model)
+        if model.tmdb_id or model.cast or model.director:
+            try:
+                from app.core.collection_auto_assign import auto_assign_movie_collections
+                await auto_assign_movie_collections(self.session, model)
+            except Exception as e:
+                logger.warning(f"Update payti avtomatik to'plam joylashtirishda xatolik: {e}")
+        if model.tmdb_id:
+            try:
+                from app.core.tmdb_auto_enrich import enrich_model_tmdb_extensions_safe
+                await enrich_model_tmdb_extensions_safe(self.session, model, "movie")
+            except Exception as e:
+                logger.warning(f"Update payti avtomatik TMDb boyitishda xatolik: {e}")
         return self._to_domain(model)
 
     async def delete(self, movie_id: int) -> bool:

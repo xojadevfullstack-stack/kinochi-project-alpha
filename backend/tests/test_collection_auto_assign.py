@@ -142,3 +142,62 @@ async def test_auto_create_tmdb_endpoint_creates_and_populates_in_one_call():
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_movie_update_and_series_create_update_auto_assign_collections():
+    from app.domain.movies.entities import Movie
+    from app.infrastructure.db.models.series import SeriesModel
+    from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
+    from app.infrastructure.db.repositories.series_repository import SeriesRepository
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as session:
+            col_dir = CollectionModel(name="Christopher Nolan", slug="christopher-nolan", category_type="director", is_franchise=False, is_active=True)
+            col_act = CollectionModel(name="Pedro Pascal", slug="pedro-pascal", category_type="actor", is_franchise=False, is_active=True)
+            m_no_tmdb = MovieModel(title="Oppenheimer", code="OPP1", short_code="5301", tmdb_id=None, release_year=2023, publish_status="published")
+            session.add_all([col_dir, col_act, m_no_tmdb])
+            await session.commit()
+
+            m_repo = MovieRepositoryImpl(session)
+            s_repo = SeriesRepository(session)
+
+            # Edit movie to add tmdb_id + director -> must auto-link to col_dir!
+            with patch("app.core.collection_auto_assign.tmdb_client.get_details", new=AsyncMock(return_value={})), \
+                 patch("app.core.tmdb_auto_enrich.enrich_model_tmdb_extensions_safe", new=AsyncMock(return_value=False)):
+                await m_repo.update(
+                    Movie(
+                        id=m_no_tmdb.id,
+                        title="Oppenheimer",
+                        code="OPP1",
+                        short_code="5301",
+                        tmdb_id=872585,
+                        director="Christopher Nolan",
+                        release_year=2023,
+                        publish_status="published",
+                    )
+                )
+                # Create series with Pedro Pascal -> must auto-link to col_act!
+                created_series = await s_repo.create_series(
+                    {
+                        "title": "The Last of Us",
+                        "tmdb_id": 100088,
+                        "release_year": 2023,
+                        "cast": "Pedro Pascal, Bella Ramsey",
+                        "publish_status": "published",
+                    }
+                )
+                await session.commit()
+
+            dir_items = (await session.execute(select(CollectionItemModel).where(CollectionItemModel.collection_id == col_dir.id))).scalars().all()
+            assert [i.movie_id for i in dir_items] == [m_no_tmdb.id]
+
+            act_items = (await session.execute(select(CollectionItemModel).where(CollectionItemModel.collection_id == col_act.id))).scalars().all()
+            assert [i.series_id for i in act_items] == [created_series.id]
+    finally:
+        await engine.dispose()

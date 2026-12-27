@@ -210,6 +210,77 @@ async def _link_existing_person_collections(session: AsyncSession, movie: MovieM
     return added
 
 
+async def auto_assign_series_collections(session: AsyncSession, series: object) -> int:
+    """
+    Fail-open collection auto-assignment for series on create/update:
+    matches existing active 'actor' / 'director' collections by exact full name.
+    """
+    series_id = getattr(series, "id", None)
+    if not series_id:
+        return 0
+    cast_names = _split_names(getattr(series, "cast", None))
+    dir_names = _split_names(getattr(series, "director", None))
+    if not cast_names and not dir_names:
+        return 0
+    added = 0
+    try:
+        async with session.begin_nested():
+            cols = (
+                await session.execute(
+                    select(CollectionModel).where(
+                        CollectionModel.is_active.is_(True),
+                        CollectionModel.category_type.in_(("actor", "director")),
+                    )
+                )
+            ).scalars().all()
+            for col in cols:
+                target = (col.name or "").strip().lower()
+                if not target or target == "noma'lum":
+                    continue
+                matched = (col.category_type == "actor" and target in cast_names) or (
+                    col.category_type == "director" and target in dir_names
+                )
+                if not matched:
+                    continue
+                exists = (
+                    await session.execute(
+                        select(CollectionItemModel.id).where(
+                            CollectionItemModel.collection_id == col.id,
+                            CollectionItemModel.series_id == series_id,
+                        ).limit(1)
+                    )
+                ).scalar_one_or_none()
+                if exists:
+                    continue
+                max_order = (
+                    await session.execute(
+                        select(CollectionItemModel.chronological_order)
+                        .where(CollectionItemModel.collection_id == col.id)
+                        .order_by(CollectionItemModel.chronological_order.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none() or 0
+                next_ord = int(max_order) + 1
+                rel_year = getattr(series, "release_year", None)
+                session.add(
+                    CollectionItemModel(
+                        collection_id=col.id,
+                        series_id=series_id,
+                        chronological_order=next_ord,
+                        release_order=next_ord,
+                        timeline_event_desc=f"{rel_year}-yil" if rel_year else None,
+                        is_locked=False,
+                    )
+                )
+                added += 1
+            if added:
+                await session.flush()
+    except Exception as exc:
+        logger.warning("Auto-assign collection failed for series #%s: %s", series_id, exc)
+        return 0
+    return added
+
+
 async def auto_assign_movie_collections(session: AsyncSession, movie: MovieModel) -> int:
     """
     Fail-open collection auto-assignment on movie create/sync:

@@ -326,6 +326,11 @@ class SeriesRepository:
         self.session.add(series)
         await self.session.flush()
         try:
+            from app.core.collection_auto_assign import auto_assign_series_collections
+            await auto_assign_series_collections(self.session, series)
+        except Exception as exc:
+            logger.warning("Avtomatik to'plam joylashtirishda xatolik (series #%s): %s", series.id, exc)
+        try:
             from app.core.tmdb_auto_enrich import enrich_model_tmdb_extensions_safe
             await enrich_model_tmdb_extensions_safe(self.session, series, "series")
         except Exception as exc:
@@ -363,6 +368,11 @@ class SeriesRepository:
             series.pages = list(pages)
             
         await self.session.flush()
+        try:
+            from app.core.collection_auto_assign import auto_assign_series_collections
+            await auto_assign_series_collections(self.session, series)
+        except Exception as exc:
+            logger.warning("Avtomatik to'plam joylashtirishda xatolik (series #%s): %s", series.id, exc)
         try:
             from app.core.tmdb_auto_enrich import enrich_model_tmdb_extensions_safe
             await enrich_model_tmdb_extensions_safe(self.session, series, "series")

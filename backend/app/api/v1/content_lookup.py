@@ -365,11 +365,16 @@ async def get_local_tmdb_recommendations(
         out.append({
             "id": r.id,
             "content_type": content_type,
+            "is_series": content_type == "series",
             "title": r.title,
             "code": getattr(r, "code", None),
             "poster_url": r.poster_url,
+            "trailer_url": getattr(r, "trailer_url", None),
             "release_year": r.release_year,
             "imdb_rating": r.imdb_rating,
+            "tmdb_rating": getattr(r, "tmdb_rating", None),
+            "genres": getattr(r, "genres", None),
+            "is_18_plus": bool(getattr(r, "is_18_plus", False)),
             "age_rating": getattr(r, "age_rating", None),
         })
         if len(out) >= limit:
