@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import { fetchApi } from "@/lib/api";
 import VideoUploadModal from "@/components/VideoUploadModal";
+import TmdbExtensionsPanel from "@/components/TmdbExtensionsPanel";
 import Link from "next/link";
 
 type IssueBadge = {
@@ -554,6 +555,7 @@ export default function AuditPage() {
       </div>
 
       {/* Main Audit Tabs */}
+      <TmdbExtensionsPanel />
       <div className="flex border-b border-white/10 gap-2 overflow-x-auto custom-scrollbar">
         <button
           onClick={() => setActiveMainTab("quality")}

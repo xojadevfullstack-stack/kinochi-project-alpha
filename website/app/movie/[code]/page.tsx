@@ -20,6 +20,7 @@ import HeroTrailerBackdrop from "@/components/media/HeroTrailerBackdrop";
 import { BreadcrumbTitle } from "@/components/BreadcrumbContext";
 import MovieWatchButton from "@/components/media/MovieWatchButton";
 import MediaViewTracker from "@/components/media/MediaViewTracker";
+import TmdbSimilarSection from "@/components/media/TmdbSimilarSection";
 import { getStreamableTranslations } from "@/lib/streamHelpers.mjs";
 
 type Props = {
@@ -149,24 +150,53 @@ export default async function MovieDetailsPage({ params }: Props) {
           
           {/* Right: Movie Info */}
           <div className="flex-1 flex flex-col w-full min-w-0">
-            <h1 className="font-display-hero text-xl sm:text-3xl md:text-4xl lg:text-[2.75rem] text-white mb-1.5 sm:mb-3 drop-shadow-lg text-center md:text-left tracking-tighter leading-tight line-clamp-2">
-              {movie.title}
-            </h1>
+            {movie.logo_url ? (
+              <div className="mb-2 sm:mb-3 flex justify-center md:justify-start">
+                <img
+                  src={movie.logo_url}
+                  alt={movie.title}
+                  className="max-h-14 sm:max-h-20 md:max-h-24 w-auto object-contain drop-shadow-2xl"
+                />
+                <h1 className="sr-only">{movie.title}</h1>
+              </div>
+            ) : (
+              <h1 className="font-display-hero text-xl sm:text-3xl md:text-4xl lg:text-[2.75rem] text-white mb-1.5 sm:mb-3 drop-shadow-lg text-center md:text-left tracking-tighter leading-tight line-clamp-2">
+                {movie.title}
+              </h1>
+            )}
             
             {/* Badges Row */}
             <div className="flex flex-wrap items-center justify-center md:justify-start gap-1.5 sm:gap-2.5 mb-2.5 sm:mb-stack-md">
-              <div 
-                className="inline-flex items-center gap-1.5 h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg bg-black/60 backdrop-blur-md border border-white/10 text-white shadow-sm font-medium text-xs" 
-                title="Rasmiy IMDb reytingi"
-              >
-                <span className="material-symbols-outlined text-[15px] text-rating-gold" style={{ fontVariationSettings: "'FILL' 1" }}>
-                  star
-                </span>
-                <span className="text-white font-bold tracking-tight">
-                  {(movie.imdb_rating || movie.tmdb_rating) ? Number(movie.imdb_rating || movie.tmdb_rating).toFixed(1) : "N/A"}
-                </span>
-                <span className="text-[10px] text-text-secondary font-normal uppercase tracking-wider">IMDb</span>
-              </div>
+              {movie.imdb_id ? (
+                <a
+                  href={`https://www.imdb.com/title/${movie.imdb_id}/`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/10 hover:border-white/30 text-white shadow-sm font-medium text-xs transition-colors"
+                  title="IMDb sahifasini ochish"
+                >
+                  <span className="material-symbols-outlined text-[15px] text-rating-gold" style={{ fontVariationSettings: "'FILL' 1" }}>
+                    star
+                  </span>
+                  <span className="text-white font-bold tracking-tight">
+                    {(movie.imdb_rating || movie.tmdb_rating) ? Number(movie.imdb_rating || movie.tmdb_rating).toFixed(1) : "N/A"}
+                  </span>
+                  <span className="text-[10px] text-text-secondary font-normal uppercase tracking-wider">IMDb</span>
+                </a>
+              ) : (
+                <div 
+                  className="inline-flex items-center gap-1.5 h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg bg-black/60 backdrop-blur-md border border-white/10 text-white shadow-sm font-medium text-xs" 
+                  title="Rasmiy IMDb reytingi"
+                >
+                  <span className="material-symbols-outlined text-[15px] text-rating-gold" style={{ fontVariationSettings: "'FILL' 1" }}>
+                    star
+                  </span>
+                  <span className="text-white font-bold tracking-tight">
+                    {(movie.imdb_rating || movie.tmdb_rating) ? Number(movie.imdb_rating || movie.tmdb_rating).toFixed(1) : "N/A"}
+                  </span>
+                  <span className="text-[10px] text-text-secondary font-normal uppercase tracking-wider">IMDb</span>
+                </div>
+              )}
 
               <KinochiRatingBadge 
                 initialRating={movie.kinochi_rating} 
@@ -192,10 +222,21 @@ export default async function MovieDetailsPage({ params }: Props) {
                 <span>{qualityBadgeText}</span>
               </div>
 
-              {is18Plus && (
+              {is18Plus ? (
                 <div className="inline-flex items-center gap-1.5 h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg bg-red-600/20 backdrop-blur-md border border-red-500/40 text-red-200 text-xs font-black tracking-wide shadow-sm shadow-red-950/40">
                   <span className="text-[13px]">🔞</span>
                   <span>18+</span>
+                </div>
+              ) : movie.age_rating ? (
+                <div className="inline-flex items-center h-7 sm:h-8 px-2.5 rounded-lg bg-white/[0.08] backdrop-blur-md border border-white/15 text-white text-xs font-bold shadow-sm">
+                  {movie.age_rating}
+                </div>
+              ) : null}
+
+              {movie.digital_release_date && (
+                <div className="inline-flex items-center gap-1 h-7 sm:h-8 px-2.5 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/10 text-white/80 text-xs font-medium shadow-sm">
+                  <span className="material-symbols-outlined text-[13px] text-white/50">cloud_done</span>
+                  <span>HD: {movie.digital_release_date}</span>
                 </div>
               )}
 
@@ -353,6 +394,9 @@ export default async function MovieDetailsPage({ params }: Props) {
 
 
 
+
+      {/* Bunga o'xshash kinolar (TMDb + mahalliy katalog) */}
+      <TmdbSimilarSection contentType="movie" itemId={movie.id} />
 
       {/* Suratga olish guruhi (TMDb) */}
       <CastCrewSection
