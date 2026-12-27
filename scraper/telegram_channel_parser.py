@@ -748,6 +748,7 @@ _SKIP_REASON_LABELS: dict[str, str] = {
     "series_no_episode_number": "qism raqami yo'q",
     "episode_count_exceeds_tmdb": "qism raqami xato",
     "low_quality_240p": "past sifat (240p)",
+    "waiting_for_ep1": "1-qism kutilmoqda",
 }
 
 
@@ -1413,7 +1414,10 @@ async def _peek_deeper_backfill_if_needed(
         if cur_min_id <= 1:
             break
         batch: list[Any] = []
-        async for pm in client.iter_messages(entity, limit=15, max_id=cur_min_id):
+        peek_kwargs: dict[str, Any] = {"limit": 15, "max_id": cur_min_id}
+        if t0_topic is not None:
+            peek_kwargs["reply_to"] = t0_topic
+        async for pm in client.iter_messages(entity, **peek_kwargs):
             batch.append(pm)
         if not batch:
             break
@@ -1436,6 +1440,8 @@ async def _peek_deeper_backfill_if_needed(
                 file_size_bytes=int(getattr(bf, "size", 0) or 0),
             )
             bt = (bp.get("title") or "").strip()
+            if not bt and t0_topic is not None and topic_titles and t0_topic in topic_titles:
+                bt = (clean_scraped_title(_strip_channel_noise(topic_titles[t0_topic])).get("title") or "").strip()
             bs = int(bp.get("season_number") or 1)
             bep = bp.get("episode_number")
             if bp.get("skip_reason") or bp.get("media_type") != "series" or not bep or bs != s0:
@@ -1516,7 +1522,7 @@ async def scan_donor_channel_with_client(
     msgs.sort(key=lambda m: int(getattr(m, "id", 0)))
     tail_top_mid = max((int(getattr(m, "id", 0) or 0) for m in msgs), default=0) if initial_tail else 0
     peeked = False
-    if (is_backfill or initial_tail) and msgs:
+    if (is_backfill or initial_tail or is_forum) and msgs:
         msgs, peeked = await _peek_deeper_backfill_if_needed(
             client, entity, donor, msgs, db, topic_titles=topic_titles if is_forum else None
         )
@@ -1526,6 +1532,7 @@ async def scan_donor_channel_with_client(
     items_out: list[dict[str, Any]] = []
     prev_series_by_topic: dict[int | None, dict[str, Any]] = {}
     meta_cache: dict[tuple[str, int | None, str], dict[str, Any]] = {}
+    season_eps_cache: dict[tuple[str, int], set[int]] = {}
     seen_movie_tmdb_ids: set[int] = set()
     first_error_mid: int | None = None
     donor_key = int(getattr(donor, "id", 0) or 0)
@@ -1755,6 +1762,17 @@ async def scan_donor_channel_with_client(
                     continue
                 parsed["season_number"] = norm_s
                 parsed["episode_number"] = norm_ep
+            ep_num_cur = int(parsed["episode_number"])
+            s_num_cur = int(parsed.get("season_number") or 1)
+            meta_title_cur = str(meta.get("title") or parsed["title"]).strip()
+            s_key = (meta_title_cur.lower(), s_num_cur)
+            if ep_num_cur > 1 and not dry_run and (db is not None or is_forum):
+                if s_key not in season_eps_cache:
+                    season_eps_cache[s_key] = await _get_existing_season_episodes(db, meta_title_cur, s_num_cur)
+                if not season_eps_cache[s_key]:
+                    skipped += 1
+                    items_out.append({"msg_id": mid, "title": meta_title_cur, "tmdb_id": tmdb_id, "episode": ep_num_cur, "status": "waiting_for_ep1"})
+                    continue
             if dry_run:
                 forwarded += 1
                 items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "episode": parsed["episode_number"], "status": "dry_run_ready"})
@@ -1765,6 +1783,7 @@ async def scan_donor_channel_with_client(
                 )
                 if created_ep:
                     _DONOR_MSG_FAIL_COUNTS.pop((donor_key, mid), None)
+                    season_eps_cache.setdefault(s_key, set()).add(ep_num_cur)
                     forwarded += 1
                     donor.total_forwarded = int(donor.total_forwarded or 0) + 1
                     items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "series_id": series_id, "status": "forwarded"})
