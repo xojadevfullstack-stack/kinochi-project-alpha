@@ -1031,5 +1031,165 @@ class TMDbClient:
         await set_cache(cache_key, res, ttl_seconds=86400)
         return res
 
+    async def search_collection(self, query: str) -> list[dict[str, Any]]:
+        """Search TMDb official movie franchises/collections."""
+        q = (query or "").strip()
+        if not self.api_key or len(q) < 2:
+            return []
+        cache_key = f"tmdb:search_collection:{q.lower()}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry("search/collection", params={"query": q, "language": "ru-RU"})
+        results = (data or {}).get("results") or []
+        if len(results) < 2:
+            en_data = await self._request_with_retry("search/collection", params={"query": q, "language": "en-US"})
+            seen = {r.get("id") for r in results}
+            for r in (en_data or {}).get("results") or []:
+                if r.get("id") and r.get("id") not in seen:
+                    results.append(r)
+                    seen.add(r.get("id"))
+        out = [
+            {
+                "id": r["id"],
+                "name": r.get("name") or r.get("original_name") or "",
+                "overview": r.get("overview") or "",
+                "poster_url": f"{TMDB_IMAGE_BASE}{r['poster_path']}" if r.get("poster_path") else None,
+            }
+            for r in results[:12]
+            if r.get("id")
+        ]
+        await set_cache(cache_key, out, ttl_seconds=86400)
+        return out
+
+    async def get_collection_details(self, collection_id: int) -> dict[str, Any] | None:
+        """Fetch official TMDb collection metadata and parts sorted by release_date."""
+        if not self.api_key or not collection_id:
+            return None
+        cache_key = f"tmdb:collection:{collection_id}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry(f"collection/{collection_id}", params={"language": "ru-RU"})
+        if not data:
+            data = await self._request_with_retry(f"collection/{collection_id}", params={"language": "en-US"})
+        if not data:
+            return None
+        parts = []
+        for p in data.get("parts") or []:
+            pid = p.get("id")
+            if not pid:
+                continue
+            rel = p.get("release_date") or ""
+            yr = int(rel[:4]) if len(rel) >= 4 and rel[:4].isdigit() else None
+            parts.append({
+                "tmdb_id": pid,
+                "content_type": "movie",
+                "title": p.get("title") or p.get("original_title") or "",
+                "original_title": p.get("original_title"),
+                "release_year": yr,
+                "release_date": rel,
+                "poster_url": f"{TMDB_IMAGE_BASE}{p['poster_path']}" if p.get("poster_path") else None,
+            })
+        parts.sort(key=lambda x: (x.get("release_date") or "9999-99-99", x["tmdb_id"]))
+        res = {
+            "id": data.get("id"),
+            "name": data.get("name") or "",
+            "overview": data.get("overview") or "",
+            "poster_url": f"{TMDB_IMAGE_BASE}{data['poster_path']}" if data.get("poster_path") else None,
+            "banner_url": f"{TMDB_IMAGE_BASE}{data['backdrop_path']}" if data.get("backdrop_path") else None,
+            "parts": parts,
+        }
+        await set_cache(cache_key, res, ttl_seconds=86400)
+        return res
+
+    async def search_person(self, query: str) -> list[dict[str, Any]]:
+        """Search TMDb actors/directors."""
+        q = (query or "").strip()
+        if not self.api_key or len(q) < 2:
+            return []
+        cache_key = f"tmdb:search_person:{q.lower()}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry("search/person", params={"query": q, "language": "ru-RU"})
+        results = (data or {}).get("results") or []
+        out = [
+            {
+                "id": r["id"],
+                "name": r.get("name") or "",
+                "known_for_department": r.get("known_for_department") or "",
+                "photo_url": f"{TMDB_IMAGE_BASE}{r['profile_path']}" if r.get("profile_path") else None,
+                "popularity": round(float(r.get("popularity") or 0), 1),
+                "known_for": [k.get("title") or k.get("name") for k in (r.get("known_for") or [])[:3] if k.get("title") or k.get("name")],
+            }
+            for r in results[:12]
+            if r.get("id")
+        ]
+        await set_cache(cache_key, out, ttl_seconds=86400)
+        return out
+
+    async def get_person_combined_credits(self, person_id: int) -> list[dict[str, Any]]:
+        """Fetch deduplicated movie & TV credits with role_type ('cast' | 'director' | 'crew')."""
+        if not self.api_key or not person_id:
+            return []
+        cache_key = f"tmdb:person_combined:{person_id}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._request_with_retry(f"person/{person_id}/combined_credits", params={"language": "ru-RU"})
+        if not data:
+            data = await self._request_with_retry(f"person/{person_id}/combined_credits", params={"language": "en-US"})
+        if not data:
+            return []
+        items: list[dict[str, Any]] = []
+        seen: set[tuple[str, int, str]] = set()
+        for entry, default_role in ((c, "cast") for c in data.get("cast") or []):
+            mtype = "series" if entry.get("media_type") == "tv" else "movie"
+            tid = entry.get("id")
+            if not tid or (mtype, tid, default_role) in seen:
+                continue
+            seen.add((mtype, tid, default_role))
+            rel = entry.get("release_date") or entry.get("first_air_date") or ""
+            yr = int(rel[:4]) if len(rel) >= 4 and rel[:4].isdigit() else None
+            items.append({
+                "tmdb_id": tid,
+                "content_type": mtype,
+                "title": entry.get("title") or entry.get("name") or "",
+                "original_title": entry.get("original_title") or entry.get("original_name"),
+                "release_year": yr,
+                "release_date": rel,
+                "poster_url": f"{TMDB_IMAGE_BASE}{entry['poster_path']}" if entry.get("poster_path") else None,
+                "role": entry.get("character") or "Actor",
+                "role_type": "cast",
+                "vote_count": entry.get("vote_count") or 0,
+            })
+        for entry in data.get("crew") or []:
+            job = str(entry.get("job") or "")
+            if job not in {"Director", "Series Director"}:
+                continue
+            mtype = "series" if entry.get("media_type") == "tv" else "movie"
+            tid = entry.get("id")
+            if not tid or (mtype, tid, "director") in seen:
+                continue
+            seen.add((mtype, tid, "director"))
+            rel = entry.get("release_date") or entry.get("first_air_date") or ""
+            yr = int(rel[:4]) if len(rel) >= 4 and rel[:4].isdigit() else None
+            items.append({
+                "tmdb_id": tid,
+                "content_type": mtype,
+                "title": entry.get("title") or entry.get("name") or "",
+                "original_title": entry.get("original_title") or entry.get("original_name"),
+                "release_year": yr,
+                "release_date": rel,
+                "poster_url": f"{TMDB_IMAGE_BASE}{entry['poster_path']}" if entry.get("poster_path") else None,
+                "role": job,
+                "role_type": "director",
+                "vote_count": entry.get("vote_count") or 0,
+            })
+        items.sort(key=lambda x: (x.get("release_date") or "9999-99-99", x["tmdb_id"]))
+        await set_cache(cache_key, items, ttl_seconds=86400)
+        return items
+
 
 tmdb_client = TMDbClient()
