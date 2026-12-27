@@ -1644,10 +1644,14 @@ async def scan_donor_channel_with_client(
                         "require_strict_vision": bool(not parsed_yr and len(parsed["title"].split()) <= 1),
                     }
             if meta is None:
+                _d_title = (getattr(donor, "title", None) or "").strip()
+                _enrich_caption = (parsed.get("raw_text") or "").strip()
+                if _d_title and _d_title != "-" and _d_title.lower() not in _enrich_caption.lower():
+                    _enrich_caption = f"Kanal: {_d_title}\n{_enrich_caption}".strip()
                 meta = await enrich_movie_smart(
                     parsed["title"],
                     parsed.get("year"),
-                    caption=parsed.get("raw_text"),
+                    caption=_enrich_caption or None,
                     media_type=enrich_media_type,
                     source_genres=parsed.get("source_genres"),
                     original_title=parsed.get("original_title"),
@@ -1805,7 +1809,7 @@ async def scan_donor_channel_with_client(
                 donor.newest_message_id = commit_max_id
             if (
                 min_msg_id > 0
-                and not peeked
+                and (not peeked or (is_backfill and forwarded == 0))
                 and (not is_backfill or (not broke_early and first_error_mid is None))
                 and (int(donor.oldest_message_id or 0) == 0 or min_msg_id < int(donor.oldest_message_id or 0))
             ):
