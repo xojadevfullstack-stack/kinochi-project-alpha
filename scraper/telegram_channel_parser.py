@@ -1890,10 +1890,15 @@ async def _restore_one_topic_episode(
     try:
         meta_gate = {"tmdb_seasons": tmdb_seasons} if tmdb_seasons else {}
         await _run_post_upload_gates(db, kind="episode", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta_gate)
-        await _verify_vision_match(
-            client, sent, title, kind="episode", season_number=s_num, episode_number=ep_num,
-            original_title=getattr(series_row, "original_title", None), title_en=getattr(series_row, "title_en", None), release_year=getattr(series_row, "release_year", None),
-        )
+        try:
+            await _verify_vision_match(
+                client, sent, title, kind="episode", season_number=s_num, episode_number=ep_num,
+                original_title=getattr(series_row, "original_title", None), title_en=getattr(series_row, "title_en", None), release_year=getattr(series_row, "release_year", None),
+            )
+        except ValueError as v_err:
+            if not str(v_err).startswith("vision_unavailable:"):
+                raise
+            logger.warning("Topic restore continuing fail-open on %s S%sE%s: %s", title, s_num, ep_num, v_err)
     except Exception:
         await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
         raise
@@ -2026,6 +2031,101 @@ async def restore_series_from_topic_with_client(
     }
 
 
+async def restore_movie_from_topic_with_client(
+    client: Any,
+    db: Any,
+    *,
+    movie_id: int,
+) -> dict[str, Any]:
+    """Attach & publish the uploaded video from an existing movie's Telegram forum topic using 25% manual tolerance."""
+    from sqlalchemy import select as sa_select
+    from telethon.utils import pack_bot_file_id
+    from app.core.admission_gate import promote_to_published
+    from app.core.cache import invalidate_media_cache
+    from app.core.channel_announcer import maybe_enqueue_channel_announcement
+    from app.core.channel_digest import maybe_enqueue_channel_digest
+    from app.core.config import settings as _cfg
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.translation import MovieTranslationModel
+    from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
+    from scraper.config import STORAGE_CHANNEL_ID
+
+    m_row = await db.get(MovieModel, int(movie_id))
+    if not m_row or not getattr(m_row, "source_chat_id", None) or not getattr(m_row, "source_topic_id", None):
+        return {"restored": 0, "skipped": 1, "errors": 0, "last_error": "movie_or_topic_missing"}
+
+    has_tr = (await db.execute(sa_select(MovieTranslationModel.id).where(MovieTranslationModel.movie_id == int(movie_id)).limit(1))).scalar_one_or_none()
+    if has_tr is not None:
+        return {"restored": 0, "skipped": 1, "errors": 0, "last_error": None}
+
+    storage_id = int(os.getenv("STORAGE_CHANNEL_ID") or STORAGE_CHANNEL_ID or "0")
+    if not storage_id:
+        raise RuntimeError("STORAGE_CHANNEL_ID sozlanmagan")
+
+    peer = await client.get_input_entity(int(m_row.source_chat_id))
+    video_msg = None
+    async for m in client.iter_messages(peer, reply_to=int(m_row.source_topic_id), reverse=True, limit=30):
+        if _is_video_msg(m):
+            video_msg = m
+            break
+    if not video_msg:
+        return {"restored": 0, "skipped": 1, "errors": 0, "last_error": "no_video_in_topic"}
+
+    raw_text = (getattr(video_msg, "text", None) or getattr(video_msg, "message", None) or "").strip()
+    f = getattr(video_msg, "file", None)
+    parsed = parse_channel_video_post(
+        text=raw_text,
+        filename=getattr(f, "name", "") or "",
+        duration_sec=int(getattr(f, "duration", 0) or 0),
+        media_type_hint="movie",
+        file_size_bytes=int(getattr(f, "size", 0) or 0),
+    )
+    dur_sec = await _extract_video_duration_sec(client, video_msg, None, parsed=parsed, meta={"runtime": getattr(m_row, "runtime", None)}, kind="movie")
+    if dur_sec:
+        parsed["duration_seconds"] = dur_sec
+        parsed["duration_minutes"] = max(1, round(dur_sec / 60))
+
+    title = str(getattr(m_row, "title", None) or f"Kino #{movie_id}")
+    year = getattr(m_row, "release_year", None)
+    media_to_send = getattr(video_msg.media, "document", video_msg.media) if hasattr(video_msg, "media") and video_msg.media else video_msg
+    cap = f"🍿 <b>{html.escape(title)}</b>" + (f"\n📅 <b>Yili:</b> {year}" if year else "")
+    sent = await client.send_file(await client.get_input_entity(storage_id), file=media_to_send, caption=cap, supports_streaming=True, parse_mode="html")
+    bot_file_id = pack_bot_file_id(sent.media)
+
+    try:
+        meta_gate = {"runtime": getattr(m_row, "runtime", None), "runtime_tolerance_percent": 25}
+        await _run_post_upload_gates(db, kind="movie", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta_gate)
+    except Exception:
+        await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
+        raise
+
+    repo = MovieRepositoryImpl(db)
+    await repo.add_translation(
+        movie_id=int(movie_id),
+        language=parsed.get("language") or "O'zbekcha",
+        telegram_file_id=bot_file_id,
+        storage_channel_message_id=sent.id,
+        file_size_bytes=parsed.get("file_size_bytes"),
+        quality=parsed.get("quality"),
+    )
+    await promote_to_published(db, m_row, source="topic_restore", source_key=f"movie:{movie_id}")
+    await maybe_enqueue_channel_announcement(db, media_type="movie", media_id=int(movie_id))
+    await maybe_enqueue_channel_digest(db, media_type="movie", media_id=int(movie_id))
+    await db.commit()
+
+    m_code = str(getattr(m_row, "short_code", None) or getattr(m_row, "code", None) or movie_id)
+    reply_html = _build_donor_indexed_reply(
+        title=title, year=year, is_series=False, code_label=str(getattr(m_row, "code", None) or m_code),
+        primary_code=m_code, language=parsed.get("language") or "O'zbekcha", duration_sec=dur_sec,
+        storage_msg_id=sent.id, media_id=int(movie_id), bot_username=getattr(_cfg, "BOT_USERNAME", "MediaPlusOfficialBot"),
+        website_url=getattr(_cfg, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
+    )
+    await _send_topic_indexed_via_bot(int(m_row.source_chat_id), int(m_row.source_topic_id), int(video_msg.id), reply_html)
+    await invalidate_media_cache("movie")
+    await _notify_backend_cache_invalidate()
+    return {"restored": 1, "skipped": 0, "errors": 0, "last_error": None}
+
+
 async def process_donor_channel_requests() -> int:
     """Execute explicit admin UI probe/scan/topic-restore requests queued in DB on Render B worker."""
     from sqlalchemy import select as sa_select
@@ -2077,8 +2177,17 @@ async def process_donor_channel_requests() -> int:
                             donor=d,
                             stage="Topic tiklash",
                             progress_pct=0,
-                            last_summary=f"Yigitlar tiklandi: {r_res['restored']} ta qo'shildi, qoldi: {r_res['remaining']}",
+                            last_summary=f"{d.title or sid}: {r_res['restored']} ta qo'shildi, qoldi: {r_res['remaining']}",
                         )
+                    elif mode == "restore_topic_requested" and str(d.channel_ref or "").startswith("restore:movie:"):
+                        mid = int(str(d.channel_ref).split(":")[-1])
+                        async with get_render_media_lock(), async_session_factory() as restore_db:
+                            m_res = await restore_movie_from_topic_with_client(client, restore_db, movie_id=mid)
+                        d.total_forwarded = int(d.total_forwarded or 0) + int(m_res["restored"])
+                        d.last_scanned_at = datetime.now(timezone.utc)
+                        d.last_status = "ready" if m_res["errors"] == 0 else "error"
+                        d.last_error = m_res.get("last_error")
+                        await db.commit()
                     elif mode == "probe_requested":
                         ent = await _resolve_telethon_entity(client, d.channel_ref)
                         d.forwards_allowed = not bool(getattr(ent, "noforwards", False))

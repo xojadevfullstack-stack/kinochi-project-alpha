@@ -2068,6 +2068,128 @@ async def test_donor_runtime_10_to_30_percent_uses_vision_fallback_strict_identi
     assert any(it.get("status") == "runtime_mismatch" and it.get("msg_id") == 402 for it in res["items"])
 
 
+@pytest.mark.asyncio
+async def test_restore_movie_from_topic_with_client_restores_cut_dub_25_percent():
+    from scraper.telegram_channel_parser import restore_movie_from_topic_with_client
+
+    movie_row = SimpleNamespace(
+        id=1173,
+        title="Thor",
+        original_title="Thor",
+        release_year=2011,
+        runtime=130,
+        tmdb_id=10195,
+        code="THOR11",
+        short_code="5501",
+        source_chat_id=-1003847632555,
+        source_topic_id=15343,
+        publish_status="pending",
+    )
+    vid_msg = SimpleNamespace(
+        id=15344,
+        text="Thor (2011)",
+        message="Thor (2011)",
+        video=True,
+        media=SimpleNamespace(document=SimpleNamespace(mime_type="video/mp4", size=900_000_000, attributes=[SimpleNamespace(duration=6888)])),
+        file=SimpleNamespace(name="thor.mp4", size=900_000_000, duration=6888, mime_type="video/mp4"),
+    )
+    sent_msg = SimpleNamespace(id=9988, media=vid_msg.media)
+
+    class _FakeClient:
+        async def get_input_entity(self, *_a, **_kw):
+            return -1003847632555
+
+        async def iter_messages(self, *_a, **_kw):
+            yield vid_msg
+
+        async def send_file(self, *_a, **_kw):
+            return sent_msg
+
+    fake_db = MagicMock()
+    fake_db.get = AsyncMock(return_value=movie_row)
+    res_no_tr = MagicMock()
+    res_no_tr.scalar_one_or_none.return_value = None
+    fake_db.execute = AsyncMock(return_value=res_no_tr)
+    fake_db.commit = AsyncMock()
+    fake_db.flush = AsyncMock()
+
+    with (
+        patch.dict("os.environ", {"STORAGE_CHANNEL_ID": "-1003762157591"}),
+        patch("telethon.utils.pack_bot_file_id", return_value="fid_thor_1"),
+        patch("app.infrastructure.db.repositories.movie_repo.MovieRepositoryImpl.add_translation", AsyncMock()),
+        patch("app.core.admission_gate.promote_to_published", AsyncMock()) as prom_mock,
+        patch("app.core.channel_announcer.maybe_enqueue_channel_announcement", AsyncMock()),
+        patch("app.core.channel_digest.maybe_enqueue_channel_digest", AsyncMock()),
+        patch("scraper.telegram_channel_parser._send_topic_indexed_via_bot", AsyncMock()),
+        patch("app.core.cache.invalidate_media_cache", AsyncMock()),
+        patch("scraper.telegram_channel_parser._notify_backend_cache_invalidate", AsyncMock()),
+    ):
+        res = await restore_movie_from_topic_with_client(_FakeClient(), fake_db, movie_id=1173)
+
+    assert res["restored"] == 1
+    prom_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_restore_one_topic_episode_vision_unavailable_fail_open_vs_mismatch():
+    from scraper.telegram_channel_parser import _restore_one_topic_episode
+
+    series_row = SimpleNamespace(
+        id=1000, title="Yigitlar", original_title="The Boys", title_en="The Boys",
+        release_year=2019, code="s_1000", short_code="s_1000",
+    )
+    msg = SimpleNamespace(
+        id=3045,
+        video=True,
+        media=SimpleNamespace(document=SimpleNamespace(mime_type="video/mp4", size=200_000_000, attributes=[SimpleNamespace(duration=2520)])),
+    )
+    sent = SimpleNamespace(id=9470, media=msg.media)
+    client = SimpleNamespace(
+        get_input_entity=AsyncMock(return_value=-1003762157591),
+        send_file=AsyncMock(return_value=sent),
+    )
+    parsed = {"season_number": 2, "episode_number": 6, "language": "O'zbekcha", "quality": "720p"}
+
+    fake_db = MagicMock()
+    res_season = MagicMock()
+    res_season.scalar_one_or_none.return_value = SimpleNamespace(id=201)
+    res_ep = MagicMock()
+    res_ep.scalar_one_or_none.return_value = None
+    fake_db.execute = AsyncMock(side_effect=[res_season, res_ep])
+    fake_db.get = AsyncMock(return_value=series_row)
+    fake_db.commit = AsyncMock()
+    fake_db.flush = AsyncMock()
+
+    with (
+        patch.dict("os.environ", {"STORAGE_CHANNEL_ID": "-1003762157591"}),
+        patch("telethon.utils.pack_bot_file_id", return_value="fid_boys_26"),
+        patch("scraper.telegram_channel_parser._run_post_upload_gates", AsyncMock()),
+        patch("scraper.telegram_channel_parser._verify_vision_match", AsyncMock(side_effect=ValueError("vision_unavailable: kadr yo'q"))),
+        patch("app.application.series.series_service.SeriesService.create_episode", AsyncMock(return_value=SimpleNamespace(id=2060, short_code="5227"))),
+        patch("app.infrastructure.db.repositories.series_repository.SeriesRepository.add_episode_translation", AsyncMock()),
+        patch("app.core.admission_gate.promote_to_published", AsyncMock()) as prom_mock,
+        patch("app.core.cache.invalidate_media_cache", AsyncMock()),
+        patch("scraper.telegram_channel_parser._notify_backend_cache_invalidate", AsyncMock()),
+        patch("scraper.telegram_channel_parser._send_topic_indexed_via_bot", AsyncMock()),
+        patch("scraper.telegram_channel_parser._safe_delete_storage", AsyncMock()) as del_mock,
+    ):
+        ok = await _restore_one_topic_episode(client, fake_db, series_row, msg, parsed)
+    assert ok is True
+    prom_mock.assert_awaited_once()
+    del_mock.assert_not_awaited()
+
+    with (
+        patch.dict("os.environ", {"STORAGE_CHANNEL_ID": "-1003762157591"}),
+        patch("telethon.utils.pack_bot_file_id", return_value="fid_boys_bad"),
+        patch("scraper.telegram_channel_parser._run_post_upload_gates", AsyncMock()),
+        patch("scraper.telegram_channel_parser._verify_vision_match", AsyncMock(side_effect=ValueError("Vision Mismatch: boshqa serial"))),
+        patch("scraper.telegram_channel_parser._safe_delete_storage", AsyncMock()) as del_bad_mock,
+    ):
+        with pytest.raises(ValueError, match="Vision Mismatch"):
+            await _restore_one_topic_episode(client, fake_db, series_row, msg, parsed)
+    del_bad_mock.assert_awaited_once()
+
+
 
 
 

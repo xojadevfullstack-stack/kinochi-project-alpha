@@ -7,6 +7,26 @@ from typing import Optional, Dict, Any, Tuple
 
 logger = logging.getLogger(__name__)
 
+def classify_vision_outcome(ok: bool, err_msg: str | None) -> str:
+    """Classify Vision Gate result into 'publish', 'retry_later' (outage/429/unconfirmed), or 'reject'."""
+    if ok:
+        return "publish"
+    low = str(err_msg or "").lower()
+    if any(
+        tok in low
+        for tok in (
+            "vision_unavailable",
+            "429",
+            "resource_exhausted",
+            "timeout",
+            "unconfirmed",
+            "inconclusive",
+        )
+    ):
+        return "retry_later"
+    return "reject"
+
+
 def detect_filename_episode_anomaly(filename: Optional[str], expected_season: int, expected_episode: int) -> Optional[str]:
     """
     Fayl nomida qism raqami ko'rsatilgan bo'lsa, u kutilgan qism raqamiga
@@ -235,7 +255,9 @@ async def verify_autopilot_media_vision(
                 frames = await verifier.extract_frames_from_message(
                     client, storage_msg, num_frames=num_frames, chunk_size_mb=chunk_size_mb
                 )
-        if not frames:
+        thumb_b64 = await _extract_optional_thumb_b64(client, storage_msg)
+        frames_for_vision = [*frames, thumb_b64] if thumb_b64 else list(frames)
+        if not frames_for_vision:
             logger.warning(f"VisionGate: No frames decoded for '{title}'. Failing closed (vision_unavailable).")
             return False, f"vision_unavailable: '{title}' videodan kadr ajratib bo'lmadi"
 
@@ -246,9 +268,6 @@ async def verify_autopilot_media_vision(
             allowed, _ = await check_and_consume_budget("gemini_catalog", units=1)
             if not allowed:
                 return False, "vision_unavailable: Kunlik Gemini katalog kvotasi tugadi"
-
-            thumb_b64 = await _extract_optional_thumb_b64(client, storage_msg)
-            frames_for_vision = [*frames, thumb_b64] if thumb_b64 else frames
 
             res = await verifier.verify_content(
                 frames_b64=frames_for_vision,

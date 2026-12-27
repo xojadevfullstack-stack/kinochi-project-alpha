@@ -622,3 +622,12 @@
 ## Two-Tier Runtime Gate (Manual 25% vs Scraper 10–30% Vision Fallback)
 - Concept: **Context-Aware Runtime Tolerance + Strict Vision Fallback** — Qo‘lda topicga yuklanadigan kinolarda 25fps/TV dublyajlar uchun `25%` tolerantlik (`<45m` treyler himoyasi bilan), avtomat manbalarda esa `10%–30%` (`>=50m`, `>=65%` runtime) oralig‘ini Vision `strict_identity=True` tasdig‘idan o‘tkazib qabul qilish kesilgan dublyajlarni o‘tkazib, noto‘g‘ri TMDb (`5–14m`) xatolarini bloklab qoladi.
 - Analogy: Qo‘lda keltirilgan yuk qutisida kichik og‘irlik farqiga (15–20%) ruxsat beriladi, avtomatik lentadagi shubhali qutini esa chiqindiga otmay, skanerdan (`Vision`) o‘tkazib ichida haqiqatan o‘sha tovar borligi tasdiqlansagina qabul qilinadi.
+
+## Spoken-Weighted Alignment & Multimodal Audio-First ASR
+- Subtitr vaqtini ekrandagi qisqa yozuv (`"Kod: 53 06."`) emas, aynan aytilgan uzun jumla (`"To'liq film botimizda. Kod: ellik uch, nol olti."`) bo'yicha hisoblash va o'zbekcha dublyajni vositachi Whisper'siz to'g'ridan-to'g'ri audio tushunuvchi modelga (`gemini-flash-lite-latest`) berish gallyutsinatsiya va siljishni yo'qotadi.
+- Analogy: Qo'shiq matnini qisqartirilgan sarlavha uzunligiga qarab emas, xonanda aynan kuylagan barcha so'zlarga qarab taqsimlash va xorijlik tarjimonga emas, o'zbek tilini biladigan tinglovchiga eshittirish.
+
+
+## EOF `moov` Thumbnail Fallback & Trusted-Topic Fail-Open
+- Concept: **Thumbnail-Assisted Vision Fallback + Trusted-Topic Fail-Open** — Katta MP4 fayl boshida `moov` mundarijasi bo'lmaganda (`frames=[]`) Telegram video muqovasi (`thumb_b64`) orqali Vision tekshiruvi o'tkazish va tasdiqlangan serial forum topic'ini tiklashda (`_restore_one_topic_episode`) faqat texnik `vision_unavailable:` da davom etib, haqiqiy `Vision Mismatch` ni baribir bloklash.
+- Analogy: Qalin kitobning sahifalari yopiq bo'lsa, muqovadagi rasmga qarab tekshirish; allaqachon saralangan maxsus tokchadan kitob ko'chirayotganda esa skaner qotib qolsa texnik sababdan ishni to'xtatmasdan, faqat boshqa muallif kitobi chiqsa qaytarish.

@@ -637,3 +637,38 @@ def test_classify_movie_runtime_fit_bands():
     assert classify_movie_runtime_fit(95, 10) == "mismatch"
     assert classify_movie_runtime_fit(60, 120) == "mismatch"
 
+
+@pytest.mark.asyncio
+async def test_verify_autopilot_media_vision_falls_back_to_thumbnail_when_frames_empty():
+    from types import SimpleNamespace
+    from scraper.autopilot_vision_gate import verify_autopilot_media_vision
+
+    verifier = MagicMock()
+    verifier.extract_frames_from_message = AsyncMock(return_value=[])
+    verifier.verify_content = AsyncMock(return_value={
+        "is_match": True,
+        "detected_title": "The Boys",
+        "confidence": "HIGH",
+        "reason": "Cover matches The Boys",
+    })
+    client = MagicMock()
+    storage_msg = SimpleNamespace(id=101, media=SimpleNamespace(document=SimpleNamespace(thumbs=[1])))
+
+    with (
+        patch("app.core.quota_budget.check_and_consume_budget", AsyncMock(return_value=(True, None))),
+        patch("scraper.autopilot_vision_gate._extract_optional_thumb_b64", AsyncMock(return_value="dGh1bWI=")),
+    ):
+        ok, err = await verify_autopilot_media_vision(
+            client=client,
+            verifier=verifier,
+            storage_msg=storage_msg,
+            title="Yigitlar (The Boys, 2019)",
+            kind="series",
+            season_number=2,
+            episode_number=6,
+        )
+
+    assert ok is True
+    assert err is None
+    assert verifier.verify_content.await_args.kwargs["frames_b64"] == ["dGh1bWI="]
+
