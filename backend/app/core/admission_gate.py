@@ -872,14 +872,15 @@ async def promote_to_published(
     if tmdb_id:
         try:
             from app.infrastructure.db.models.seed_candidate import SeedCandidateModel
-            stmt_cand = select(SeedCandidateModel).where(SeedCandidateModel.tmdb_id == tmdb_id)
-            cand_res = await session.execute(stmt_cand)
-            cand = cand_res.scalar_one_or_none()
-            if cand and cand.status != "ingested":
-                cand.status = "ingested"
-                cand.updated_at = func.now()
+            async with session.begin_nested():
+                stmt_cand = select(SeedCandidateModel).where(SeedCandidateModel.tmdb_id == tmdb_id).limit(1)
+                cand_res = await session.execute(stmt_cand)
+                cand = cand_res.scalar_one_or_none()
+                if cand and cand.status != "ingested":
+                    cand.status = "ingested"
+                    cand.updated_at = func.now()
         except Exception as e:
-            logger.debug(f"SeedCandidate holatini 'ingested' ga yangilashda xatolik: {e}")
+            logger.warning(f"SeedCandidate holatini 'ingested' ga yangilashda xatolik (savepoint rolled back): {e}")
 
     # Keshni (in-memory + Redis) publish_status o'zgarganda tozalash
     try:
