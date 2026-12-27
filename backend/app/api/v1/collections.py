@@ -1191,9 +1191,25 @@ async def auto_fill_collection_from_canon(
 
 
 class TmdbCollectionPreviewRequest(BaseModel):
-    mode: Literal["franchise", "actor", "director"]
-    tmdb_id: int
+    mode: Literal[
+        "franchise", "actor", "director", "composer", "writer",
+        "studio", "keyword", "similar", "country", "discover",
+    ]
+    tmdb_id: int = 0
     collection_id: int | None = None
+    country: str | None = None
+    language: str | None = None
+    year: int | None = None
+    min_rating: float | None = None
+    content_type: Literal["movie", "series", "both"] = "both"
+
+
+class LocalFilterAutoFillRequest(BaseModel):
+    genre: str | None = None
+    release_year: int | None = None
+    min_rating: float | None = None
+    content_type: Literal["movie", "series", "both"] = "movie"
+    max_items: int = 200
 
 
 async def _build_tmdb_collection_preview(
@@ -1209,16 +1225,49 @@ async def _build_tmdb_collection_preview(
         description = meta.get("overview") or None
         poster_url, banner_url = meta.get("poster_url"), meta.get("banner_url")
         category_type, is_franchise = "franchise", True
-    else:
+    elif payload.mode in ("actor", "director", "composer", "writer"):
         person = await tmdb_client.get_person_details(payload.tmdb_id)
         credits = await tmdb_client.get_person_combined_credits(payload.tmdb_id)
         if not person and not credits:
             raise HTTPException(status_code=404, detail="TMDb shaxs topilmadi")
-        want_role = "director" if payload.mode == "director" else "cast"
+        want_role = "cast" if payload.mode == "actor" else payload.mode
         raw_items = [c for c in (credits or []) if c.get("role_type") == want_role]
         suggested_name = (person or {}).get("name") or f"Person #{payload.tmdb_id}"
         description = ((person or {}).get("biography") or "")[:400] or None
         poster_url, banner_url = (person or {}).get("photo_url"), None
+        category_type, is_franchise = "theme", False
+    elif payload.mode == "studio":
+        raw_items = await tmdb_client.discover_by_filters(
+            company_id=payload.tmdb_id, content_type=payload.content_type, pages=4
+        )
+        suggested_name = f"Studiya #{payload.tmdb_id}"
+        description, poster_url, banner_url = None, None, None
+        category_type, is_franchise = "theme", False
+    elif payload.mode == "keyword":
+        raw_items = await tmdb_client.discover_by_filters(
+            keyword_id=payload.tmdb_id, content_type=payload.content_type, pages=4
+        )
+        suggested_name = f"Mavzu #{payload.tmdb_id}"
+        description, poster_url, banner_url = None, None, None
+        category_type, is_franchise = "theme", False
+    elif payload.mode == "similar":
+        raw_items = await tmdb_client.get_similar_items(
+            payload.tmdb_id, content_type="series" if payload.content_type == "series" else "movie"
+        )
+        suggested_name = f"O'xshashlar #{payload.tmdb_id}"
+        description, poster_url, banner_url = None, None, None
+        category_type, is_franchise = "theme", False
+    else:
+        raw_items = await tmdb_client.discover_by_filters(
+            country=payload.country,
+            language=payload.language,
+            year=payload.year,
+            min_rating=payload.min_rating,
+            content_type=payload.content_type,
+            pages=4,
+        )
+        suggested_name = payload.country or str(payload.year or "TMDb saralash")
+        description, poster_url, banner_url = None, None, None
         category_type, is_franchise = "theme", False
 
     movie_tids = [int(x["tmdb_id"]) for x in raw_items if x.get("content_type") == "movie" and x.get("tmdb_id")]
@@ -1303,13 +1352,32 @@ async def _build_tmdb_collection_preview(
 @limiter.limit("30/minute")
 async def search_tmdb_for_collection(
     request: Request,
-    mode: Literal["franchise", "actor", "director"] = Query("franchise"),
+    mode: Literal[
+        "franchise", "actor", "director", "composer", "writer",
+        "studio", "keyword", "similar",
+    ] = Query("franchise"),
     q: str = Query(..., min_length=2, max_length=120),
     admin: dict = Depends(get_current_admin),
 ):
-    """Search TMDb franchises or people to build collections."""
+    """Search TMDb franchises, people, studios, keywords, or seed titles to build collections."""
     if mode == "franchise":
         return await tmdb_client.search_collection(q)
+    if mode == "studio":
+        return await tmdb_client.search_company(q)
+    if mode == "keyword":
+        return await tmdb_client.search_keyword(q)
+    if mode == "similar":
+        hits = await tmdb_client.search(q, content_type="movie")
+        return [
+            {
+                "id": h.get("tmdb_id") or h.get("id"),
+                "name": f"{h.get('title') or ''} ({h.get('release_year') or '?'})",
+                "overview": h.get("original_title") or "",
+                "poster_url": h.get("poster_url"),
+            }
+            for h in (hits or [])[:12]
+            if h.get("tmdb_id") or h.get("id")
+        ]
     return await tmdb_client.search_person(q)
 
 
@@ -1334,18 +1402,19 @@ async def auto_fill_collection_from_tmdb(
     db: AsyncSession = Depends(get_db_session),
     admin: dict = Depends(get_current_admin),
 ):
-    """Add matched TMDb franchise/actor/director items to collection without touching locked items."""
+    """Add matched TMDb items (franchise, person, studio, keyword, similar, discover) without touching locked items."""
     col = await db.get(CollectionModel, collection_id)
     if not col:
         raise HTTPException(status_code=404, detail="To'plam topilmadi")
     preview = await _build_tmdb_collection_preview(
-        TmdbCollectionPreviewRequest(mode=payload.mode, tmdb_id=payload.tmdb_id, collection_id=collection_id),
+        payload.model_copy(update={"collection_id": collection_id}),
         db,
     )
     existing_rows = (
         await db.execute(select(CollectionItemModel).where(CollectionItemModel.collection_id == collection_id))
     ).scalars().all()
     next_order = max((r.chronological_order for r in existing_rows), default=0) + 1
+    sync_rel = (col.category_type or "").strip().lower() != "chronology"
     added = skipped = 0
     for item in preview["matched_items"]:
         if item["already_in_collection"]:
@@ -1356,7 +1425,7 @@ async def auto_fill_collection_from_tmdb(
             movie_id=item["movie_id"],
             series_id=item["series_id"],
             chronological_order=next_order,
-            release_order=int(item["release_order"]),
+            release_order=next_order if sync_rel else int(item["release_order"]),
             timeline_event_desc=f"{item['release_year']}-yil" if item.get("release_year") else None,
             is_locked=False,
         ))
@@ -1372,3 +1441,77 @@ async def auto_fill_collection_from_tmdb(
         "matched": preview["stats"]["matched_count"],
         "missing_count": preview["stats"]["missing_count"],
     }
+
+
+@router.post("/{collection_id}/auto-fill-filter")
+@limiter.limit("15/minute")
+async def auto_fill_collection_from_local_filter(
+    collection_id: int,
+    request: Request,
+    payload: LocalFilterAutoFillRequest,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Populate a collection directly from local DB by genre/year/min_rating (0 TMDb calls, idempotent)."""
+    col = await db.get(CollectionModel, collection_id)
+    if not col:
+        raise HTTPException(status_code=404, detail="To'plam topilmadi")
+    if not payload.genre and not payload.release_year and payload.min_rating is None:
+        raise HTTPException(status_code=400, detail="Kamida bitta filtr (genre, release_year yoki min_rating) kiriting")
+
+    existing_rows = (
+        await db.execute(select(CollectionItemModel).where(CollectionItemModel.collection_id == collection_id))
+    ).scalars().all()
+    existing_movies = {r.movie_id for r in existing_rows if r.movie_id is not None}
+    existing_series = {r.series_id for r in existing_rows if r.series_id is not None}
+    next_order = max((r.chronological_order for r in existing_rows), default=0) + 1
+    cap = max(1, min(payload.max_items, 300))
+
+    candidates: list[tuple[str, int, int | None]] = []
+    if payload.content_type in ("movie", "both"):
+        q = select(MovieModel).where(MovieModel.publish_status == "published")
+        if payload.release_year:
+            q = q.where(MovieModel.release_year == int(payload.release_year))
+        if payload.min_rating is not None:
+            q = q.where(MovieModel.imdb_rating >= float(payload.min_rating))
+        if payload.genre:
+            q = q.where(MovieModel.genres.ilike(f"%{payload.genre.strip()}%"))
+        q = q.order_by(MovieModel.release_year.desc().nullslast(), MovieModel.imdb_rating.desc().nullslast(), MovieModel.id.desc()).limit(cap)
+        for m in (await db.execute(q)).scalars().all():
+            candidates.append(("movie", m.id, m.release_year))
+
+    if payload.content_type in ("series", "both") and len(candidates) < cap:
+        sq = select(SeriesModel).where(SeriesModel.publish_status == "published")
+        if payload.release_year:
+            sq = sq.where(SeriesModel.release_year == int(payload.release_year))
+        if payload.min_rating is not None:
+            sq = sq.where(SeriesModel.imdb_rating >= float(payload.min_rating))
+        sq = sq.order_by(SeriesModel.release_year.desc().nullslast(), SeriesModel.imdb_rating.desc().nullslast(), SeriesModel.id.desc()).limit(cap - len(candidates))
+        for s in (await db.execute(sq)).scalars().all():
+            candidates.append(("series", s.id, s.release_year))
+
+    added = skipped = 0
+    for kind, obj_id, rel_year in candidates:
+        if (kind == "movie" and obj_id in existing_movies) or (kind == "series" and obj_id in existing_series):
+            skipped += 1
+            continue
+        db.add(CollectionItemModel(
+            collection_id=collection_id,
+            movie_id=obj_id if kind == "movie" else None,
+            series_id=obj_id if kind == "series" else None,
+            chronological_order=next_order,
+            release_order=next_order,
+            timeline_event_desc=f"{rel_year}-yil" if rel_year else None,
+            is_locked=False,
+        ))
+        if kind == "movie":
+            existing_movies.add(obj_id)
+        else:
+            existing_series.add(obj_id)
+        next_order += 1
+        added += 1
+
+    await db.commit()
+    await delete_cache_pattern("cache:collections:*")
+    await delete_cache_pattern("cache:pages:*")
+    return {"success": True, "added": added, "skipped": skipped, "matched": len(candidates)}
