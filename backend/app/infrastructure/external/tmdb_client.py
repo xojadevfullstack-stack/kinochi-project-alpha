@@ -296,7 +296,7 @@ class TMDbClient:
         is_tv_pref = content_type in ("tv", "series", "anime", "dorama")
         endpoint_type = "tv" if is_tv_pref else "movie"
         other_endpoint = "movie" if is_tv_pref else "tv"
-        cache_key = f"cache:tmdb:search:v2:{endpoint_type}:{clean_query.lower()}"
+        cache_key = f"cache:tmdb:search:v3:{endpoint_type}:{clean_query.lower()}"
         cached = await get_cache(cache_key)
         if cached:
             return cached
@@ -347,6 +347,7 @@ class TMDbClient:
         results = (data or {}).get("results", [])
         curr_endpoint = endpoint_type
 
+        en_titles_by_id: dict[int, str] = {}
         # Fallback / merge international en-US search if Russian returned empty or sparse (<3 hits)
         if not results:
             data_en = await self._request_with_retry(
@@ -354,6 +355,10 @@ class TMDbClient:
                 params={"query": clean_query, "language": "en-US", "include_adult": "true"},
             )
             results = (data_en or {}).get("results", [])
+            for en_item in results:
+                en_name = en_item.get("title") if endpoint_type == "movie" else en_item.get("name")
+                if en_item.get("id") and en_name:
+                    en_titles_by_id[en_item["id"]] = en_name
         elif len(results) < 3:
             data_en = await self._request_with_retry(
                 f"search/{endpoint_type}",
@@ -361,6 +366,9 @@ class TMDbClient:
             )
             existing_ids = {r.get("id") for r in results}
             for en_item in (data_en or {}).get("results", []):
+                en_name = en_item.get("title") if endpoint_type == "movie" else en_item.get("name")
+                if en_item.get("id") and en_name:
+                    en_titles_by_id[en_item["id"]] = en_name
                 if en_item.get("id") not in existing_ids:
                     results.append(en_item)
                     existing_ids.add(en_item.get("id"))
@@ -403,6 +411,7 @@ class TMDbClient:
                 "tmdb_id": item_id,
                 "content_type": "series" if curr_endpoint == "tv" else "movie",
                 "title": title or orig_title or "Noma'lum",
+                "title_en": en_titles_by_id.get(item_id),
                 "original_title": orig_title,
                 "release_year": year,
                 "poster_url": poster_url,

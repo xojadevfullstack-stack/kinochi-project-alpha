@@ -613,6 +613,7 @@ def score_tmdb_candidate(
     Posteri bor, yili mos kelgan va nomi to'liq tushgan filmlar ustunlikka ega bo'ladi.
     """
     cand_title = candidate.get("title") or candidate.get("name") or ""
+    cand_title_en = candidate.get("title_en") or ""
     cand_orig = candidate.get("original_title") or candidate.get("original_name") or ""
     cand_year = candidate.get("release_year") or candidate.get("year")
     poster_url = candidate.get("poster_url")
@@ -638,9 +639,9 @@ def score_tmdb_candidate(
     orig_tokens = normalize_title_tokens(expected_original_title)
     en_tokens = normalize_title_tokens(expected_en_title)
     ru_tokens = normalize_title_tokens(expected_ru_title)
-    cand_tokens = normalize_title_tokens(cand_title) | normalize_title_tokens(cand_orig)
+    cand_tokens = normalize_title_tokens(cand_title) | normalize_title_tokens(cand_orig) | normalize_title_tokens(cand_title_en)
 
-    if not cand_tokens and not (cand_title or cand_orig):
+    if not cand_tokens and not (cand_title or cand_orig or cand_title_en):
         return -1.0
 
     match_found = False
@@ -661,11 +662,12 @@ def score_tmdb_candidate(
     en_clean = re.sub(r'[^\w]', '', (expected_en_title or '').lower())
     ru_clean = re.sub(r'[^\w]', '', (expected_ru_title or '').lower())
     c_clean = re.sub(r'[^\w]', '', cand_title.lower())
+    ce_clean = re.sub(r'[^\w]', '', cand_title_en.lower())
     co_clean = re.sub(r'[^\w]', '', cand_orig.lower())
 
     for t in [q_clean, orig_clean, en_clean, ru_clean]:
         if len(t) >= 2:
-            for cand in [c_clean, co_clean]:
+            for cand in [c_clean, ce_clean, co_clean]:
                 if not cand or len(cand) < 2:
                     continue
                 if t == cand:
