@@ -33,6 +33,9 @@ class SeedCandidateModel(Base):
 
     # Statuslar: 'new', 'searching', 'found', 'not_found', 'ambiguous', 'queued', 'ingested', 'skipped'
     status: Mapped[str] = mapped_column(String(30), default="new", server_default="new", nullable=False, index=True)
+    source_feed: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    discovery_meta: Mapped[dict[str, Any]] = mapped_column(JsonType, nullable=False, default=dict, server_default="{}")
 
     # Har bir manba bo'yicha topilgan ma'lumotlar: { 'uzmovi': {'code': 6282, 'url': '...', 'score': 1.0}, ... }
     matches: Mapped[dict[str, Any]] = mapped_column(JsonType, nullable=False, default=dict, server_default="{}")

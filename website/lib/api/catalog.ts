@@ -24,6 +24,7 @@ export type CatalogItem = {
   created_at?: string;
   updated_at?: string;
   categories?: { id: number; name: string }[];
+  translations?: { language?: string | null; quality?: string | null }[];
   source_type?: string;
   custom_source_name?: string | null;
   custom_source_logo?: string | null;

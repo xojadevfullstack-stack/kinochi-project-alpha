@@ -6,6 +6,7 @@ import { CatalogItem } from "@/lib/api/catalog";
 import { isAdultContent } from "@/lib/adult";
 import AdultPoster from "@/components/AdultPoster";
 import { isLowEndDevice } from "@/lib/lowEnd";
+import { summarizeMediaLanguages } from "@/lib/mediaLanguage.mjs";
 
 export default function MovieCard({
   item,
@@ -32,6 +33,7 @@ export default function MovieCard({
   const primaryGenre = item.genres?.split(",")[0]?.trim() || (isSeries ? "Serial" : "Kino");
   const rawRating = item.imdb_rating || item.tmdb_rating;
   const displayRating = rawRating && Number(rawRating) > 0 ? Number(rawRating).toFixed(1) : null;
+  const langInfo = summarizeMediaLanguages(item.translations);
 
   // Trailer detection
   const cleanTrailer = (item.trailer_url || "").trim();
@@ -222,6 +224,22 @@ export default function MovieCard({
             </div>
           )}
         </div>
+
+        {/* Bottom Left: Real Language/Quality badge when translations metadata is present */}
+        {(langInfo.codes.length > 0 || langInfo.isLeakQuality) && (
+          <div className="absolute bottom-2.5 left-2.5 z-10 pointer-events-none flex items-center gap-1">
+            {langInfo.codes.length > 0 && (
+              <div className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-wide border backdrop-blur-md bg-black/75 text-white border-white/15">
+                {langInfo.codes.join(" · ")}
+              </div>
+            )}
+            {langInfo.isLeakQuality && langInfo.bestQuality && (
+              <div className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-wide border backdrop-blur-md bg-red-600/90 text-white border-red-500/40">
+                {langInfo.bestQuality}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Bottom Right: ONLY real 18+ badge when applicable */}
         {is18Plus && (

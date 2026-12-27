@@ -28,10 +28,46 @@ def format_translation_label(t: dict) -> str:
     return format_quality_label(raw_lang)
 
 
+def _lang_rank(raw_lang: str) -> int:
+    low = (raw_lang or "").strip().lower()
+    if any(k in low for k in ("o'zbek", "ozbek", "uzbek", "uzb")) or low == "uz":
+        return 0
+    if any(k in low for k in ("rus", "рус")) or low == "ru":
+        return 1
+    if any(k in low for k in ("ingliz", "english", "eng")) or low == "en":
+        return 2
+    return 3
+
+
+def _quality_rank(raw_q: str) -> int:
+    low = (raw_q or "").strip().lower()
+    if any(k in low for k in ("4k", "2160", "uhd")):
+        return 60
+    if "1080" in low or "fhd" in low:
+        return 50
+    if "720" in low:
+        return 40
+    if "480" in low or "sd" in low:
+        return 30
+    if "360" in low:
+        return 20
+    if any(k in low for k in ("camrip", "hdcam", "hdts", "telesync", "ts")):
+        return 10
+    if "240" in low:
+        return 0
+    return 15
+
+
 def _sort_translations(translations: list) -> list:
     return sorted(
         translations,
-        key=lambda t: (t.get("part_number") is None, t.get("part_number") or 0, t.get("id") or 0),
+        key=lambda t: (
+            t.get("part_number") is None,
+            t.get("part_number") or 0,
+            _lang_rank(t.get("language") or ""),
+            -_quality_rank(t.get("quality") or t.get("language") or ""),
+            t.get("id") or 0,
+        ),
     )
 
 

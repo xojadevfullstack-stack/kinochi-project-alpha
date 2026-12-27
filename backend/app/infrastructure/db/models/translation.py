@@ -13,8 +13,6 @@ class MovieTranslationModel(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     movie_id: Mapped[int] = mapped_column(ForeignKey("movies.id", ondelete="CASCADE"), index=True, nullable=False)
     language: Mapped[str] = mapped_column(String(255), nullable=False)
-    file_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    quality: Mapped[str | None] = mapped_column(String(20), nullable=True)
     part_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     quality: Mapped[str | None] = mapped_column(String(20), nullable=True)

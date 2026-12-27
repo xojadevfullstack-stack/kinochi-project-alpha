@@ -259,6 +259,9 @@ async def auto_pick_catalog_movie(
         select(MovieTranslationModel.id).where(
             MovieTranslationModel.movie_id == MovieModel.id,
             MovieTranslationModel.storage_channel_message_id.isnot(None),
+            func.lower(func.coalesce(MovieTranslationModel.quality, "")).notin_(
+                ("ts", "camrip", "hdts", "cam", "240p", "360p")
+            ),
         )
     )
     quality_gate = or_(

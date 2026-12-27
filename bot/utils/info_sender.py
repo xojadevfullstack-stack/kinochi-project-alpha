@@ -6,6 +6,61 @@ from services.api_client import api_client
 from typing import Optional
 import html
 
+
+def _bot_lang_code_and_rank(raw_lang: str) -> tuple[int, str] | None:
+    low = (raw_lang or "").strip().lower()
+    if any(k in low for k in ("o'zbek", "ozbek", "uzbek", "uzb")) or low == "uz":
+        return 0, "UZ"
+    if any(k in low for k in ("rus", "рус")) or low == "ru":
+        return 1, "RU"
+    if any(k in low for k in ("ingliz", "english", "eng")) or low == "en":
+        return 2, "EN"
+    return None
+
+
+def _bot_quality_rank(raw_q: str) -> tuple[int, str]:
+    low = (raw_q or "").strip().lower()
+    if any(k in low for k in ("4k", "2160", "uhd")):
+        return 60, "4K"
+    if "1080" in low or "fhd" in low:
+        return 50, "1080p"
+    if "720" in low:
+        return 40, "720p"
+    if "480" in low or "sd" in low:
+        return 30, "480p"
+    if "360" in low:
+        return 20, "360p"
+    if "cam" in low:
+        return 10, "CAMRip"
+    if any(k in low for k in ("hdts", "telesync")) or low == "ts":
+        return 10, "TS"
+    return 0, ""
+
+
+def format_media_languages_summary(translations: Optional[list]) -> str:
+    """Return concise ordered language + best quality string (e.g. 'UZ · RU · EN (1080p)')."""
+    if not translations:
+        return ""
+    langs: dict[str, int] = {}
+    best_q_rank = -1
+    best_q_label = ""
+    for tr in translations:
+        if not isinstance(tr, dict):
+            continue
+        lr = _bot_lang_code_and_rank(tr.get("language") or "")
+        if lr is not None:
+            langs[lr[1]] = min(langs.get(lr[1], lr[0]), lr[0])
+        qr, ql = _bot_quality_rank(tr.get("quality") or tr.get("language") or "")
+        if ql and qr > best_q_rank:
+            best_q_rank, best_q_label = qr, ql
+    ordered = [code for code, _ in sorted(langs.items(), key=lambda kv: kv[1])]
+    if not ordered and not best_q_label:
+        return ""
+    parts = " · ".join(ordered)
+    if parts and best_q_label:
+        return f"{parts} ({best_q_label})"
+    return parts or best_q_label
+
 async def send_movie_info(bot: Bot, chat_id: int, movie: dict, edit_message_id: Optional[int] = None):
     """Sends movie info card with 'Ko'rish' button."""
     title = html.escape(movie.get("title", "Nomsiz kino"))
@@ -34,6 +89,10 @@ async def send_movie_info(bot: Bot, chat_id: int, movie: dict, edit_message_id: 
         caption += f"💜 <b>Kinochi:</b> {kinochi_rating:.1f} / 10 ({kinochi_votes} ta ovoz)\n"
     else:
         caption += f"💜 <b>Kinochi:</b> Yangi\n"
+
+    lang_summary = format_media_languages_summary(movie.get("translations"))
+    if lang_summary:
+        caption += f"🌐 <b>Til:</b> {html.escape(lang_summary)}\n"
 
     caption += f"\n📝 <b>Tavsif:</b> {desc}"
     

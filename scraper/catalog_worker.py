@@ -6,6 +6,7 @@ import inspect
 import logging
 import os
 import re
+import shutil
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -19,6 +20,7 @@ from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
 logger = logging.getLogger(__name__)
 FORWARD_ONLY_SOURCES: tuple[str, ...] = ("asilmedia", "anitoob")
 NON_ANIME_SOURCES: tuple[str, ...] = ("asilmedia",)
+KINOCHILAR_SOURCE = "kinochilar"
 _TRASH_TITLE_RE = re.compile(
     r"\b(?:camrip|hdts|ts|telesync|treyler|trailer|tizer|teaser|anons|tez\s+kunda)\b",
     re.IGNORECASE,
@@ -72,6 +74,34 @@ def _resolve_catalog_session_string() -> str:
     return (os.getenv("CATALOG_TELEGRAM_STRING_SESSION") or os.getenv("TELEGRAM_STRING_SESSION") or "").strip()
 
 
+def is_render_kinochilar_enabled() -> bool:
+    """Return True when cautious MTProto download/upload for kinochilar is enabled on Render."""
+    return _env_flag("RENDER_KINOCHILAR_ENABLED", False)
+
+
+def get_kinochilar_max_mb() -> float:
+    """Per-file MB cap for Render kinochilar MTProto relay (clamped 100..900 MB)."""
+    try:
+        return float(max(100, min(900, int(os.getenv("KINOCHILAR_MAX_MB", "500") or "500"))))
+    except ValueError:
+        return 500.0
+
+
+def get_kinochilar_daily_limit() -> int:
+    """Daily published cap for Render kinochilar to protect outbound bandwidth (clamped 1..15)."""
+    try:
+        return max(1, min(15, int(os.getenv("KINOCHILAR_DAILY_LIMIT", "3") or "3")))
+    except ValueError:
+        return 3
+
+
+def get_active_catalog_sources() -> tuple[str, ...]:
+    """Return active catalog worker sources (forward-only + optional cautious kinochilar)."""
+    if is_render_kinochilar_enabled():
+        return FORWARD_ONLY_SOURCES + (KINOCHILAR_SOURCE,)
+    return FORWARD_ONLY_SOURCES
+
+
 def get_catalog_worker_state() -> dict[str, Any]:
     """Return non-secret Render forward-only catalog worker runtime diagnostics."""
     cat_sess = _resolve_catalog_session_string()
@@ -82,6 +112,9 @@ def get_catalog_worker_state() -> dict[str, Any]:
         "session_collision": bool(cat_sess and smm_sess and cat_sess == smm_sess),
         "has_api_creds": os.getenv("TELEGRAM_API_ID", "").strip().isdigit() and bool(os.getenv("TELEGRAM_API_HASH", "").strip()),
         "daily_limit": max(1, int(os.getenv("RENDER_CATALOG_DAILY_LIMIT", "50"))),
+        "kinochilar_enabled": is_render_kinochilar_enabled(),
+        "kinochilar_max_mb": get_kinochilar_max_mb(),
+        "kinochilar_daily_limit": get_kinochilar_daily_limit(),
         **dict(_WORKER_STATE),
     }
 
@@ -96,6 +129,25 @@ def _build_telethon_client() -> Any:
         int(os.getenv("TELEGRAM_API_ID", "0").strip()),
         os.getenv("TELEGRAM_API_HASH", "").strip(),
     )
+
+
+async def _count_today_source_published(source: str, session_factory: Any = None, db: Any = None) -> int:
+    """Count ingest_items published today (Tashkent UTC+5) for a single source."""
+    from app.infrastructure.db.models.ingest_item import IngestItemModel
+
+    day_start_utc = datetime.now(TASHKENT_TZ).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    stmt = select(func.count(IngestItemModel.id)).where(
+        IngestItemModel.status == "published",
+        IngestItemModel.source == source,
+        IngestItemModel.updated_at >= day_start_utc,
+    )
+    if db is not None:
+        return int((await db.execute(stmt)).scalar() or 0)
+    if session_factory is None:
+        from app.infrastructure.db.session import async_session_factory
+        session_factory = async_session_factory
+    async with session_factory() as session:
+        return int((await session.execute(stmt)).scalar() or 0)
 
 
 async def _count_today_forward_published(session_factory: Any = None, db: Any = None) -> int:
@@ -228,6 +280,37 @@ def compute_media_type_priority(
     )
 
 
+_FEED_PRIORITY_BOOST: dict[str, float] = {
+    "trending_day": 50.0,
+    "now_playing": 45.0,
+    "tv_on_the_air": 45.0,
+    "upcoming": 40.0,
+    "trending_week": 30.0,
+    "popular": 15.0,
+    "top_rated": 10.0,
+}
+
+
+def compute_trend_balanced_priority(
+    feed_name: str | None,
+    media_type: str,
+    counts: dict[str, int],
+    *,
+    anime_over_cap: bool = False,
+    target_shares: dict[str, float] | None = None,
+) -> float:
+    """Combine TMDb feed freshness boost with catalog deficit score while honoring anime cap."""
+    mtype = (media_type or "movie").strip().lower()
+    if mtype == "anime" and anime_over_cap:
+        return -100.0
+    targets = target_shares or DEFAULT_CATALOG_TARGET_SHARES
+    total = sum(max(0, int(counts.get(k, 0) or 0)) for k in targets)
+    tgt = targets.get(mtype, 0.10)
+    deficit = 0.0 if total <= 0 else (tgt - (max(0, int(counts.get(mtype, 0) or 0)) / total)) / max(tgt, 1e-6)
+    feed_boost = _FEED_PRIORITY_BOOST.get((feed_name or "").strip().lower(), 5.0)
+    return round(feed_boost + (deficit * 20.0), 2)
+
+
 async def _count_published_by_media_type(session_factory: Any) -> dict[str, int]:
     """Return live published counts per balanced bucket (fail-open to {} on mock/DB error)."""
     try:
@@ -299,12 +382,18 @@ async def _refresh_forward_queues_if_empty(qm: QueueManager) -> int:
                     f"https://uzmovi.net/multfilmlari{uz_suf}",
                 )
                 sources_cfg.append(("uzmovi", lambda urls=uz_urls: _fetch_category_bundle(lambda u: parse_uzmovi_page_async(session, u), urls)))
+            if is_render_kinochilar_enabled():
+                from scraper.kinochilar_parser import parse_kinochilar_page_async
+
+                k_url = f"https://kinochilar.com/tarjima-kinolar/{suf}"
+                sources_cfg.append((KINOCHILAR_SOURCE, lambda u=k_url: parse_kinochilar_page_async(session, u)))
 
             for src, fetch_fn in sources_cfg:
                 try:
                     items = await fetch_fn()
                     if items:
-                        added_total += int(await qm.add_items_batch_async(items[:45]))
+                        cap = 10 if src == KINOCHILAR_SOURCE else 45
+                        added_total += int(await qm.add_items_batch_async(items[:cap]))
                 except Exception as exc:
                     logger.warning("Render catalog page-%s parse failed (%s): %s", page, src, exc)
             if added_total >= 12:
@@ -415,33 +504,37 @@ async def _claim_forward_item(
     allow_generic_fallback: bool = True,
     allow_anime_source: bool = True,
     min_priority: int = 0,
+    allow_kinochilar: bool = False,
 ) -> Any:
     """Claim one queued item ordered by active newest year (2026->2025), single-video first, skipping cooled sources."""
     now_mono = time.monotonic()
-    offset = (datetime.now(TASHKENT_TZ).hour if prefer_idx is None else prefer_idx) % len(FORWARD_ONLY_SOURCES)
-    ordered = FORWARD_ONLY_SOURCES[offset:] + FORWARD_ONLY_SOURCES[:offset]
+    sources = FORWARD_ONLY_SOURCES + ((KINOCHILAR_SOURCE,) if allow_kinochilar else ())
+    non_anime_all = NON_ANIME_SOURCES + ((KINOCHILAR_SOURCE,) if allow_kinochilar else ())
+    offset = (datetime.now(TASHKENT_TZ).hour if prefer_idx is None else prefer_idx) % len(sources)
+    ordered = sources[offset:] + sources[:offset]
     ready = [
         s for s in ordered
-        if _SOURCE_COOLDOWN_UNTIL.get(s, 0.0) <= now_mono and (allow_anime_source or s in NON_ANIME_SOURCES)
+        if _SOURCE_COOLDOWN_UNTIL.get(s, 0.0) <= now_mono and (allow_anime_source or s in non_anime_all)
     ]
     if not ready:
         return None
 
     extra_kw = {"min_priority": int(min_priority)} if int(min_priority or 0) > 0 else {}
     if int(min_priority or 0) > 0:
-        prio_srcs = [s for s in ready if s in NON_ANIME_SOURCES] if not allow_generic_fallback else (
-            [s for s in ready if s in NON_ANIME_SOURCES] + [s for s in ready if s not in NON_ANIME_SOURCES]
+        prio_srcs = [s for s in ready if s in non_anime_all] if not allow_generic_fallback else (
+            [s for s in ready if s in non_anime_all] + [s for s in ready if s not in non_anime_all]
         )
         for src in prio_srcs:
-            item = await qm.claim_next_async(worker_id=worker_id, source=src, **extra_kw)
+            mt_kw = {"media_type": "movie"} if (src == KINOCHILAR_SOURCE and not _env_flag("KINOCHILAR_ALLOW_SERIES", False)) else {}
+            item = await qm.claim_next_async(worker_id=worker_id, source=src, **extra_kw, **mt_kw)
             if item is not None:
                 return item
         return None
 
     active_year: int | None = None
-    non_anime_ready = [s for s in ready if s in NON_ANIME_SOURCES]
+    non_anime_ready = [s for s in ready if s in non_anime_all]
     if non_anime_ready and callable(getattr(type(qm), "get_highest_queued_year_async", None)):
-        yrs = [y for s in non_anime_ready if (y := await qm.get_highest_queued_year_async(source=s)) is not None]
+        yrs = [y for s in NON_ANIME_SOURCES if s in non_anime_ready and (y := await qm.get_highest_queued_year_async(source=s)) is not None]
         active_year = max(yrs) if yrs else None
 
     if media_order:
@@ -456,6 +549,8 @@ async def _claim_forward_item(
                 continue
             srcs = ready if mtype == "anime" else non_anime_ready
             for src in srcs:
+                if src == KINOCHILAR_SOURCE and mtype != "movie" and not _env_flag("KINOCHILAR_ALLOW_SERIES", False):
+                    continue
                 claim_yr_kw = {"year": active_year} if (active_year is not None and src in NON_ANIME_SOURCES) else {}
                 item = await qm.claim_next_async(worker_id=worker_id, source=src, media_type=mtype, **extra_kw, **claim_yr_kw)
                 if item is not None:
@@ -464,10 +559,11 @@ async def _claim_forward_item(
     if not allow_generic_fallback:
         return None
     fallback_srcs = list(ready) if (not media_order or media_order[0] == "anime") else (
-        [s for s in ready if s in NON_ANIME_SOURCES] + [s for s in ready if s not in NON_ANIME_SOURCES]
+        [s for s in ready if s in non_anime_all] + [s for s in ready if s not in non_anime_all]
     )
     for src in fallback_srcs:
-        item = await qm.claim_next_async(worker_id=worker_id, source=src, **extra_kw)
+        mt_kw = {"media_type": "movie"} if (src == KINOCHILAR_SOURCE and not _env_flag("KINOCHILAR_ALLOW_SERIES", False)) else {}
+        item = await qm.claim_next_async(worker_id=worker_id, source=src, **extra_kw, **mt_kw)
         if item is not None:
             return item
     return None
@@ -575,8 +671,13 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
         from app.infrastructure.db.session import async_session_factory
         qm_factory = async_session_factory
     qm = QueueManager(session_factory=qm_factory)
-    await qm.recover_stale_in_progress_async(max_age_seconds=900)
+    kino_enabled = is_render_kinochilar_enabled()
+    active_sources = get_active_catalog_sources()
+    await qm.recover_stale_in_progress_async(max_age_seconds=1800 if kino_enabled else 900)
     await _hydrate_source_cooldowns_from_db(qm_factory)
+    allow_kino = False
+    if kino_enabled:
+        allow_kino = (await _count_today_source_published(KINOCHILAR_SOURCE, session_factory=qm_factory)) < get_kinochilar_daily_limit()
     counts = await _count_published_by_media_type(qm_factory)
     media_order = compute_media_type_priority(counts)
     total_pub = sum(max(0, int(v or 0)) for v in (counts or {}).values())
@@ -584,16 +685,16 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
     min_priority = get_catalog_focus_min_priority()
     claim_kw = {"min_priority": min_priority} if min_priority > 0 else {}
     non_anime_order = [m for m in media_order if m != "anime"]
-    item = await _claim_forward_item(qm, prefer_idx=prefer_idx, media_order=non_anime_order, allow_generic_fallback=False, **claim_kw)
+    item = await _claim_forward_item(qm, prefer_idx=prefer_idx, media_order=non_anime_order, allow_generic_fallback=False, allow_kinochilar=allow_kino, **claim_kw)
     if item is None:
         if min_priority <= 0:
             await _refresh_forward_queues_if_empty(qm)
         item = await _claim_forward_item(
-            qm, prefer_idx=prefer_idx, media_order=media_order, allow_anime_source=(not anime_over_cap), **claim_kw
+            qm, prefer_idx=prefer_idx, media_order=media_order, allow_anime_source=(not anime_over_cap), allow_kinochilar=allow_kino, **claim_kw
         )
     if item is None:
         return {"processed": 0, "skipped": "empty_queue"}
-    if getattr(item, "source", None) not in FORWARD_ONLY_SOURCES:
+    if getattr(item, "source", None) not in active_sources:
         await qm.update_status_async(item.id, "queued", error_message="Forward-only guard rejected non-forward source")
         return {"processed": 0, "skipped": "unsupported_source"}
 
@@ -604,6 +705,14 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
         await qm.update_status_async(item.id, "queued", error_message=f"Deferred due to low container RAM ({free_mb:.1f} MB free)")
         return {"processed": 0, "skipped": "low_memory", "free_mb": free_mb}
 
+    is_kino_item = getattr(item, "source", None) == KINOCHILAR_SOURCE
+    if is_kino_item:
+        min_disk_mb = max(650.0, get_kinochilar_max_mb() * 1.3)
+        disk_free_mb = shutil.disk_usage(os.path.dirname(__file__)).free / (1024 * 1024)
+        if disk_free_mb < min_disk_mb:
+            await qm.update_status_async(item.id, "queued", error_message=f"Deferred due to low container disk ({disk_free_mb:.0f} MB free)")
+            return {"processed": 0, "skipped": "low_disk", "free_mb": round(disk_free_mb, 1)}
+
     tg_client = _build_telethon_client()
     try:
         await tg_client.connect()
@@ -613,7 +722,16 @@ async def run_catalog_worker_tick(session_factory: Any = None, prefer_idx: int |
 
         dup_checker = DuplicateChecker()
         await dup_checker.refresh_cache()
-        pipeline = TelethonModeratorPipeline(client=tg_client, duplicate_checker=dup_checker, copy_only=True)
+        if is_kino_item:
+            pipeline = TelethonModeratorPipeline(
+                client=tg_client,
+                duplicate_checker=dup_checker,
+                copy_only=False,
+                allow_local_download_max_mb=get_kinochilar_max_mb(),
+                mtproto_connection_count=2,
+            )
+        else:
+            pipeline = TelethonModeratorPipeline(client=tg_client, duplicate_checker=dup_checker, copy_only=True)
         async with get_render_media_lock():
             ok = await pipeline.run_item(item)
         src_name = getattr(item, "source", None)
@@ -726,6 +844,7 @@ async def run_worker_cycle_step(
     consecutive_failures = int(state.get("consecutive_failures", 0))
     next_catalog_at = float(state.get("next_catalog_at", 0.0))
     next_donor_auto_at = float(state.get("next_donor_auto_at", 0.0))
+    next_discovery_at = float(state.get("next_discovery_at", 0.0))
 
     if now >= next_catalog_at:
         inline_sync_on = _env_flag("INLINE_SYNC_ENABLED", get_catalog_focus_min_priority() <= 0)
@@ -778,6 +897,18 @@ async def run_worker_cycle_step(
         except Exception as donor_err:
             logger.warning("Donor channel poll skipped: %s", donor_err)
 
+        try:
+            from scraper.tmdb_feed_planner import is_discovery_enabled, run_discovery_planner_tick
+
+            if is_discovery_enabled() and now >= next_discovery_at:
+                disc_res = await run_discovery_planner_tick()
+                logger.info("🔭 TMDb discovery tick: %s", disc_res)
+                disc_interval = max(300, int(os.getenv("DISCOVERY_INTERVAL_SEC", "1800")))
+                next_discovery_at = now + disc_interval
+                state["next_discovery_at"] = next_discovery_at
+        except Exception as disc_err:
+            logger.warning("TMDb discovery poll skipped: %s", disc_err)
+
     wait_catalog = max(1.0, next_catalog_at - now)
     if not is_render_catalog_enabled():
         return wait_catalog
@@ -806,7 +937,13 @@ async def supervised_run_catalog_worker() -> None:
     )
     if startup_delay:
         await asyncio.sleep(startup_delay)
-    state: dict[str, Any] = {"tick_idx": 0, "consecutive_failures": 0, "next_catalog_at": 0.0, "next_donor_auto_at": 0.0}
+    state: dict[str, Any] = {
+        "tick_idx": 0,
+        "consecutive_failures": 0,
+        "next_catalog_at": 0.0,
+        "next_donor_auto_at": 0.0,
+        "next_discovery_at": 0.0,
+    }
     while True:
         sleep_for = interval
         try:

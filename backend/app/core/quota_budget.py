@@ -19,6 +19,7 @@ DEFAULT_DAILY_BUDGETS: dict[str, int] = {
     "gemini_tts": 30,
     "cloudflare_neurons": 8000,
     "poster_backfill": 2,
+    "tavily_search": 30,
 }
 
 _MEM_USAGE: dict[str, int] = {}
