@@ -182,6 +182,8 @@ def normalize_collection_category(
     raw = (category_type or "").strip().lower()
     if raw in ("thematic", "theme"):
         return ("theme", False)
+    if raw in ("actor", "director", "composer", "writer", "studio"):
+        return (raw, False)
     if raw == "chronology":
         return ("chronology", True)
     if raw == "franchise":
@@ -1235,14 +1237,14 @@ async def _build_tmdb_collection_preview(
         suggested_name = (person or {}).get("name") or f"Person #{payload.tmdb_id}"
         description = ((person or {}).get("biography") or "")[:400] or None
         poster_url, banner_url = (person or {}).get("photo_url"), None
-        category_type, is_franchise = "theme", False
+        category_type, is_franchise = payload.mode, False
     elif payload.mode == "studio":
         raw_items = await tmdb_client.discover_by_filters(
             company_id=payload.tmdb_id, content_type=payload.content_type, pages=4
         )
         suggested_name = f"Studiya #{payload.tmdb_id}"
         description, poster_url, banner_url = None, None, None
-        category_type, is_franchise = "theme", False
+        category_type, is_franchise = "studio", False
     elif payload.mode == "keyword":
         raw_items = await tmdb_client.discover_by_filters(
             keyword_id=payload.tmdb_id, content_type=payload.content_type, pages=4
@@ -1439,6 +1441,97 @@ async def auto_fill_collection_from_tmdb(
         "added": added,
         "skipped": skipped,
         "matched": preview["stats"]["matched_count"],
+        "missing_count": preview["stats"]["missing_count"],
+    }
+
+
+class AutoCreateTmdbCollectionRequest(TmdbCollectionPreviewRequest):
+    name: str | None = None
+    slug: str | None = None
+    category_type: str | None = None
+    is_active: bool = True
+
+
+@router.post("/auto-create-tmdb", status_code=status.HTTP_201_CREATED)
+@limiter.limit("15/minute")
+async def auto_create_collection_from_tmdb(
+    request: Request,
+    payload: AutoCreateTmdbCollectionRequest,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Create a new collection (with proper plural category_type) and populate it from TMDb in one call."""
+    import re as _re
+
+    preview = await _build_tmdb_collection_preview(payload, db)
+    col_name = (payload.name or "").strip() or preview["suggested_name"]
+    raw_slug = (payload.slug or "").strip() or _re.sub(
+        r"[^a-z0-9]+", "-", _re.sub(r"['’ʻʼ`\"]", "", col_name.lower())
+    ).strip("-")
+    if not raw_slug:
+        raw_slug = f"col-{payload.mode}-{payload.tmdb_id}"
+
+    cat_raw = payload.category_type or preview["category_type"]
+    norm_cat, norm_is_fr = normalize_collection_category(cat_raw, preview["is_franchise"])
+
+    col = (
+        await db.execute(select(CollectionModel).where(CollectionModel.slug == raw_slug).limit(1))
+    ).scalar_one_or_none()
+    created = False
+    if not col:
+        col = CollectionModel(
+            name=col_name,
+            slug=raw_slug,
+            description=preview.get("description"),
+            poster_url=preview.get("poster_url"),
+            banner_url=preview.get("banner_url"),
+            category_type=norm_cat,
+            is_franchise=norm_is_fr,
+            is_active=payload.is_active,
+            sort_order=0,
+        )
+        db.add(col)
+        await db.flush()
+        created = True
+
+    existing_rows = (
+        await db.execute(select(CollectionItemModel).where(CollectionItemModel.collection_id == col.id))
+    ).scalars().all()
+    existing_movies = {r.movie_id for r in existing_rows if r.movie_id is not None}
+    existing_series = {r.series_id for r in existing_rows if r.series_id is not None}
+    next_order = max((r.chronological_order for r in existing_rows), default=0) + 1
+    sync_rel = norm_cat != "chronology"
+    added = skipped = 0
+    for item in preview["matched_items"]:
+        if (item["movie_id"] and item["movie_id"] in existing_movies) or (
+            item["series_id"] and item["series_id"] in existing_series
+        ):
+            skipped += 1
+            continue
+        db.add(CollectionItemModel(
+            collection_id=col.id,
+            movie_id=item["movie_id"],
+            series_id=item["series_id"],
+            chronological_order=next_order,
+            release_order=next_order if sync_rel else int(item["release_order"]),
+            timeline_event_desc=f"{item['release_year']}-yil" if item.get("release_year") else None,
+            is_locked=False,
+        ))
+        next_order += 1
+        added += 1
+
+    await db.commit()
+    await delete_cache_pattern("cache:collections:*")
+    await delete_cache_pattern("cache:pages:*")
+    return {
+        "success": True,
+        "id": col.id,
+        "name": col.name,
+        "slug": col.slug,
+        "category_type": col.category_type,
+        "created": created,
+        "added": added,
+        "skipped": skipped,
         "missing_count": preview["stats"]["missing_count"],
     }
 
