@@ -399,6 +399,8 @@ async def update_series(
 ):
     """Update a series (Admin only)."""
     update_dict = series_in.model_dump(exclude_unset=True)
+    if "source_id" in update_dict and update_dict["source_id"] in (None, ""):
+        update_dict.pop("source_id", None)
     if "trailer_url" in update_dict and update_dict["trailer_url"]:
         update_dict["trailer_url"] = await validate_and_normalize_trailer_url(update_dict["trailer_url"])
     prev_series = await service.get_series_by_id(series_id) if ("title" in update_dict or "release_year" in update_dict) else None
@@ -412,6 +414,14 @@ async def update_series(
         and getattr(series.source, "topic_id", None)
         and (prev_series.title != series.title or prev_series.release_year != series.release_year)
     ):
+        if prev_series.title != series.title and getattr(series, "source_id", None):
+            try:
+                src_row = await service.repository.session.get(SourceModel, int(series.source_id))
+                if src_row:
+                    src_row.name = series.title
+                    await service.repository.session.commit()
+            except Exception as src_err:
+                logger.warning("Series source name sync failed for %s: %s", series_id, src_err)
         year_str = f" ({series.release_year})" if series.release_year else ""
         try:
             await telegram_client.edit_forum_topic(

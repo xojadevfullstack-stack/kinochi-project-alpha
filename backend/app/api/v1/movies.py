@@ -566,22 +566,16 @@ async def update_movie(
     data = movie_in.model_dump(exclude_unset=True)
     data.pop("duration_minutes", None)
     
-    has_source_id = "source_id" in movie_in.model_fields_set
     source_id = data.pop("source_id", None)
-    
-    if has_source_id:
-        if source_id is None or source_id == "":
-             data["source_chat_id"] = None
-             data["source_topic_id"] = None
+    if source_id not in (None, ""):
+        from app.infrastructure.db.repositories.source_repository import SourceRepository
+        repo = SourceRepository(db)
+        source = await repo.get_source_by_id(source_id)
+        if source:
+            data["source_chat_id"] = source.chat_id
+            data["source_topic_id"] = source.topic_id
         else:
-             from app.infrastructure.db.repositories.source_repository import SourceRepository
-             repo = SourceRepository(db)
-             source = await repo.get_source_by_id(source_id)
-             if source:
-                 data["source_chat_id"] = source.chat_id
-                 data["source_topic_id"] = source.topic_id
-             else:
-                 raise HTTPException(status_code=400, detail="Manba (Source) topilmadi")
+            raise HTTPException(status_code=400, detail="Manba (Source) topilmadi")
             
     if "trailer_url" in data and data["trailer_url"]:
         data["trailer_url"] = await validate_and_normalize_trailer_url(data["trailer_url"])

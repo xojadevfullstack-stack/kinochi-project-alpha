@@ -209,7 +209,7 @@ export default function SeriesFormModal({
     const rawRating = form.imdb_rating ?? 0;
     const cleanRating = Math.min(10, Math.max(0, Math.round(rawRating * 10) / 10));
 
-    const payload = {
+    const payload: Record<string, any> = {
       ...form,
       title: form.title.trim(),
       description: form.description.trim(),
@@ -221,13 +221,19 @@ export default function SeriesFormModal({
       year: cleanYear,
       release_year: cleanYear,
       imdb_rating: cleanRating,
-      source_id: form.source_id === "" ? null : form.source_id,
       source_type: form.source_type || "uzmovi",
       custom_source_name:
         form.source_type === "boshqa" ? form.custom_source_name.trim() || null : null,
       custom_source_logo:
         form.source_type === "boshqa" ? form.custom_source_logo.trim() || null : null,
     };
+    if (form.source_id !== "") {
+      payload.source_id = form.source_id;
+    } else if (editingId) {
+      delete payload.source_id;
+    } else {
+      payload.source_id = null;
+    }
 
     setSubmitting(true);
     try {
