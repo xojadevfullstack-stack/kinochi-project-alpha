@@ -4,8 +4,8 @@
 Vebsayt (`TelegramWatchButton`, TMA swipe qulfi, ixcham mobil media sahifa, OS qurilma Light/Dark mavzusi, jonli `/auth/public-config` + `stream_enabled` VPS darvozasi), Bot (kanal obunasi normallashtirish va WebApp auto-login) hamda Admin Panel tuzatishlari tayyorlanib tekshirilmoqda; VPS/domen olinmaguncha web stream tugmalari `STREAM_SERVICE_URL` bo'shligi sababli yopib qo'yildi.
 
 ## In progress (slice, branch)
-- Slice: `Pre-VPS Stream Wiring, Native Player & Coming-Soon Notice Pushed` (`streamer/`, `/api/v1/stream/url`, `WebVideoPlayerModal`, `WebPlayerComingSoonNotice` `main` ga push qilinmoqda; `STREAM_SERVICE_URL` bo'shligi sabab `stream_enabled=false` va saytda `"ishlab chiqilmoqda"` xabari chiqadi).
-- Branch: `main` (`r8a9b0c1d2e3` jonli Postgres head; `d86e1cb` push qilingan).
+- Slice: `Inline Web Player Coming-Soon Frame` (`WebPlayerComingSoonNotice` modal'siz, to'g'ridan-to'g'ri kino/serial sahifalarida Hero ostida 16:9 ko'rinadigan player qilib yangilandi — `56/56`, `tsc 0`, `next build 32/32`).
+- Branch: `main` (`r8a9b0c1d2e3` jonli Postgres head; `0b11105` push qilingan).
 
 ## Blocked
 - `@asilmediabot` ustida `2026-12-20 18:35:06Z` da `24 daqiqa` (`~18:59Z` / `23:59` Toshkentgacha) flood kutish (`#254514 Begona ona`); shuningdek katalogda anime ulushi `29.9%` (`> 15%` chegara) bo'lgani sabab `anitoob` hozircha to'xtatilgan.

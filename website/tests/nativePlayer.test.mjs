@@ -43,18 +43,21 @@ test("SeasonEpisodesSection wires nextEpisodeLabel and onNextEpisode to WebVideo
   assert.match(src, /onNextEpisode/, "must pass onNextEpisode");
 });
 
-test("WebPlayerComingSoonNotice is shown on movie and series pages when streamEnabled is false", () => {
+test("WebPlayerComingSoonNotice is shown as an inline player section on movie and series pages when streamEnabled is false", () => {
   const noticePath = path.join(ROOT, "components/media/WebPlayerComingSoonNotice.tsx");
   assert.equal(fs.existsSync(noticePath), true, "WebPlayerComingSoonNotice.tsx must exist");
   const noticeSrc = fs.readFileSync(noticePath, "utf8");
   assert.doesNotMatch(noticeSrc, /amber-|rating-gold|yellow-/i, "Cinematic Red law: no yellow/amber");
-  assert.match(noticeSrc, /ishlab chiqilmoqda/i, "must state web player is under development");
+  assert.doesNotMatch(noticeSrc, /createPortal|fixed inset-0/i, "must be inline on page, not a modal");
+  assert.match(noticeSrc, /aspect-video/i, "must render a visible 16:9 player frame");
+  assert.match(noticeSrc, /ishlab chiqish jarayonida/i, "must state web player is under development");
+  assert.match(noticeSrc, /#E50914/, "must use Primary Red #E50914");
 
   const movieSrc = fs.readFileSync(path.join(ROOT, "app/movie/[code]/page.tsx"), "utf8");
   const seriesSrc = fs.readFileSync(path.join(ROOT, "app/series/[id]/page.tsx"), "utf8");
-  assert.match(movieSrc, /!streamEnabled[\s\S]{0,80}WebPlayerComingSoonNotice/);
-  assert.match(seriesSrc, /!streamEnabled[\s\S]{0,80}WebPlayerComingSoonNotice/);
+  assert.match(movieSrc, /!streamEnabled[\s\S]{0,120}WebPlayerComingSoonNotice/);
+  assert.match(seriesSrc, /!streamEnabled[\s\S]{0,120}WebPlayerComingSoonNotice/);
 
   const helpersSrc = fs.readFileSync(path.join(ROOT, "lib/streamHelpers.mjs"), "utf8");
-  assert.match(helpersSrc, /ishlab chiqilmoqda/i);
+  assert.match(helpersSrc, /ishlab chiqilmoqda|ishlab chiqish jarayonida/i);
 });

@@ -357,16 +357,19 @@ export default async function SeriesDetailsPage({ params }: Props) {
                 );
               })()}
             </div>
-            {!streamEnabled && <WebPlayerComingSoonNotice />}
           </div>
         </div>
       </div>
         </HeroTrailerBackdrop>
     </section>
 
-
-
-
+      {!streamEnabled && (
+        <WebPlayerComingSoonNotice
+          title={series.title}
+          posterUrl={series.backdrop_url || series.poster_url || ""}
+          telegramUrl={telegramDeepLink}
+        />
+      )}
 
       {/* Seasons & Episodes Section */}
       <SeasonEpisodesSection seasons={series.seasons} series={series} botUsername={botUsername} streamEnabled={streamEnabled} />

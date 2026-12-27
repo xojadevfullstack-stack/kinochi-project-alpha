@@ -370,12 +370,19 @@ export default async function MovieDetailsPage({ params }: Props) {
                 );
               })()}
             </div>
-            {!streamEnabled && <WebPlayerComingSoonNotice />}
           </div>
         </div>
       </div>
         </HeroTrailerBackdrop>
     </section>
+
+      {!streamEnabled && (
+        <WebPlayerComingSoonNotice
+          title={movie.title}
+          posterUrl={movie.backdrop_url || movie.poster_url || ""}
+          telegramUrl={telegramDeepLink}
+        />
+      )}
 
       {/* Franshizaning boshqa qismlari */}
       {franchiseContext && (
