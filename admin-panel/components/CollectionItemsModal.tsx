@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import DraggableModal from "@/components/DraggableModal";
 import { CollectionRecord } from "@/components/CollectionFormModal";
+import TmdbCollectionModal from "@/components/TmdbCollectionModal";
 import { fetchApi } from "@/lib/api";
 import {
   filterCollectionItemsByQuery,
@@ -73,6 +74,7 @@ export default function CollectionItemsModal({
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [reordering, setReordering] = useState(false);
   const [autoFilling, setAutoFilling] = useState(false);
+  const [tmdbModalOpen, setTmdbModalOpen] = useState(false);
 
   // Inline item editor state
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
@@ -367,6 +369,13 @@ export default function CollectionItemsModal({
                 {autoFilling ? "..." : "✨ Canon Avto"}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setTmdbModalOpen(true)}
+              className="px-3 py-1.5 rounded-xl bg-primary-container hover:opacity-90 text-white text-xs font-bold transition-opacity"
+            >
+              🎬 TMDb Avto
+            </button>
           </div>
         ) : null
       }
@@ -705,6 +714,19 @@ export default function CollectionItemsModal({
           )}
         </div>
       </div>
+      {collection && (
+        <TmdbCollectionModal
+          isOpen={tmdbModalOpen}
+          collectionId={collection.id}
+          collectionName={collection.name}
+          onClose={() => setTmdbModalOpen(false)}
+          onApplied={async (msg) => {
+            await loadItems(collection.id);
+            onChanged();
+            onNotify(msg);
+          }}
+        />
+      )}
     </DraggableModal>
   );
 }
