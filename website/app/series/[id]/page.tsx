@@ -1,7 +1,6 @@
 import CastCrewSection from "@/components/media/CastCrewSection";
 import SeasonEpisodesSection from "@/components/media/SeasonEpisodesSection";
 import TmdbSimilarSection from "@/components/media/TmdbSimilarSection";
-import TmdbEpisodeGroupsBar from "@/components/media/TmdbEpisodeGroupsBar";
 import { fetchApi, getPublicConfig } from "@/lib/api";
 import { notFound } from "next/navigation";
 import { Metadata } from "next";
@@ -367,9 +366,6 @@ export default async function SeriesDetailsPage({ params }: Props) {
 
 
 
-
-      {/* TMDb Arc / Saga Episode Groups */}
-      <TmdbEpisodeGroupsBar seriesId={series.id} />
 
       {/* Seasons & Episodes Section */}
       <SeasonEpisodesSection seasons={series.seasons} series={series} botUsername={botUsername} streamEnabled={streamEnabled} />
