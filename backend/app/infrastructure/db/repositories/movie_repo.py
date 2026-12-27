@@ -71,6 +71,13 @@ class MovieRepositoryImpl(IMovieRepository):
         except Exception as e:
             logger.warning(f"Avtomatik to'plam joylashtirishda xatolik: {e}")
 
+        # Automatic TMDb extension enrichment (logo, backdrop, age_rating, digital_release, imdb_id, aliases)
+        try:
+            from app.core.tmdb_auto_enrich import enrich_model_tmdb_extensions_safe
+            await enrich_model_tmdb_extensions_safe(self.session, model, "movie")
+        except Exception as e:
+            logger.warning(f"Avtomatik TMDb kengaytma boyitishda xatolik: {e}")
+
         return self._to_domain(model)
 
     async def get_by_id(self, movie_id: int, publish_status: str | None = None) -> Movie | None:

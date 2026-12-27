@@ -145,6 +145,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as exc:
             logging.debug("Startup home-bundle prewarm skipped: %s", exc)
 
+    from app.core.tmdb_auto_enrich import tmdb_auto_enrich_loop
+    from app.infrastructure.db.session import async_session_factory
+    enrich_task = asyncio.create_task(tmdb_auto_enrich_loop(async_session_factory))
+
     logging.info("CHECKPOINT 9: FastAPI lifespan yield qildi (server tayyor)")
     prewarm_task = asyncio.create_task(_prewarm_home_bundles_bg())
     yield
@@ -153,6 +157,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     redis_task.cancel()
     db_warm_task.cancel()
     prewarm_task.cancel()
+    enrich_task.cancel()
 
 
 # ── App factory ──────────────────────────────────────────────────

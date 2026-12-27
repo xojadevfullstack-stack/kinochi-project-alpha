@@ -325,6 +325,11 @@ class SeriesRepository:
             
         self.session.add(series)
         await self.session.flush()
+        try:
+            from app.core.tmdb_auto_enrich import enrich_model_tmdb_extensions_safe
+            await enrich_model_tmdb_extensions_safe(self.session, series, "series")
+        except Exception as exc:
+            logger.warning("Avtomatik TMDb kengaytma boyitishda xatolik (series #%s): %s", series.id, exc)
         return await self.get_series_by_id(series.id)
 
     async def update_series(self, series_id: int, update_data: SeriesUpdate | dict) -> SeriesModel | None:
@@ -358,6 +363,11 @@ class SeriesRepository:
             series.pages = list(pages)
             
         await self.session.flush()
+        try:
+            from app.core.tmdb_auto_enrich import enrich_model_tmdb_extensions_safe
+            await enrich_model_tmdb_extensions_safe(self.session, series, "series")
+        except Exception as exc:
+            logger.warning("Avtomatik TMDb kengaytma boyitishda xatolik (series #%s): %s", series.id, exc)
         return await self.get_series_by_id(series.id)
 
     async def delete_series(self, series_id: int) -> bool:
