@@ -123,9 +123,9 @@ export default function CollectionTimelineView({
       .filter((item) => Boolean(item.movie || item.series))
       .sort((a, b) => {
         if (sortMode === "chronological") {
-          return a.chronological_order - b.chronological_order;
+          return a.chronological_order - b.chronological_order || a.release_order - b.release_order;
         } else {
-          return a.release_order - b.release_order;
+          return a.release_order - b.release_order || a.chronological_order - b.chronological_order;
         }
       });
   }, [initialItems, sortMode]);

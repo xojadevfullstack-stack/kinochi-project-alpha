@@ -229,3 +229,68 @@ async def test_update_collection_item_resequences_without_duplicates_and_normali
             assert [it.chronological_order for it in detail_after.items] == [1, 2, 3]
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_reorder_syncs_release_order_for_franchise_but_preserves_for_chronology():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as session:
+            c_fr = CollectionModel(name="Taxi", slug="taxi-test", is_franchise=True, category_type="franchise", is_active=True)
+            c_ch = CollectionModel(name="MCU", slug="mcu-test", is_franchise=True, category_type="chronology", is_active=True)
+            m1 = MovieModel(title="Taksi 3", code="TX3", short_code="9203", release_year=2003, publish_status="published")
+            m2 = MovieModel(title="Taksi 4", code="TX4", short_code="9204", release_year=2007, publish_status="published")
+            session.add_all([c_fr, c_ch, m1, m2])
+            await session.flush()
+
+            # Simulate Taksi 3 added late with stale release_order=5 while Taksi 4 has release_order=3
+            fr_3 = CollectionItemModel(collection_id=c_fr.id, movie_id=m1.id, chronological_order=1, release_order=5)
+            fr_4 = CollectionItemModel(collection_id=c_fr.id, movie_id=m2.id, chronological_order=2, release_order=3)
+            ch_1 = CollectionItemModel(collection_id=c_ch.id, movie_id=m1.id, chronological_order=2, release_order=1)
+            ch_2 = CollectionItemModel(collection_id=c_ch.id, movie_id=m2.id, chronological_order=1, release_order=2)
+            session.add_all([fr_3, fr_4, ch_1, ch_2])
+            await session.commit()
+
+            # Reorder franchise: [Taksi 3, Taksi 4] -> BOTH chronological_order AND release_order must become [1, 2]
+            await reorder_collection_items(
+                collection_id=c_fr.id,
+                payload=ReorderCollectionItemsRequest(item_ids=[fr_3.id, fr_4.id]),
+                db=session,
+                admin={"id": 1, "role": "admin"},
+            )
+            fr_rows = (
+                await session.execute(
+                    select(CollectionItemModel)
+                    .where(CollectionItemModel.collection_id == c_fr.id)
+                    .order_by(CollectionItemModel.chronological_order.asc())
+                )
+            ).scalars().all()
+            assert [(r.movie_id, r.chronological_order, r.release_order) for r in fr_rows] == [
+                (m1.id, 1, 1),
+                (m2.id, 2, 2),
+            ]
+
+            # Reorder chronology: [ch_2, ch_1] -> chronological_order updates to [1, 2], release_order stays [2, 1]
+            await reorder_collection_items(
+                collection_id=c_ch.id,
+                payload=ReorderCollectionItemsRequest(item_ids=[ch_2.id, ch_1.id]),
+                db=session,
+                admin={"id": 1, "role": "admin"},
+            )
+            ch_rows = (
+                await session.execute(
+                    select(CollectionItemModel)
+                    .where(CollectionItemModel.collection_id == c_ch.id)
+                    .order_by(CollectionItemModel.chronological_order.asc())
+                )
+            ).scalars().all()
+            assert [(r.id, r.chronological_order, r.release_order) for r in ch_rows] == [
+                (ch_2.id, 1, 2),
+                (ch_1.id, 2, 1),
+            ]
+    finally:
+        await engine.dispose()

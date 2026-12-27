@@ -1057,6 +1057,7 @@ async def update_collection_item(
 
     await db.commit()
     await delete_cache_pattern("cache:collections:*")
+    await delete_cache_pattern("cache:pages:*")
     reloaded = (
         await db.execute(
             select(CollectionItemModel)
@@ -1101,16 +1102,20 @@ async def reorder_collection_items(
         select(CollectionItemModel).where(CollectionItemModel.collection_id == collection_id)
     )
     items_by_id = {it.id: it for it in res.scalars().all()}
+    sync_release_order = (col.category_type or "").strip().lower() != "chronology"
     order = 1
     seen: set[int] = set()
     for item_id in payload.item_ids:
         if item_id in items_by_id and item_id not in seen:
             items_by_id[item_id].chronological_order = order
+            if sync_release_order:
+                items_by_id[item_id].release_order = order
             seen.add(item_id)
             order += 1
 
     await db.commit()
     await delete_cache_pattern("cache:collections:*")
+    await delete_cache_pattern("cache:pages:*")
     return {"success": True, "reordered": len(seen)}
 
 
