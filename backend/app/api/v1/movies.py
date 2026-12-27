@@ -586,9 +586,25 @@ async def update_movie(
     if "trailer_url" in data and data["trailer_url"]:
         data["trailer_url"] = await validate_and_normalize_trailer_url(data["trailer_url"])
             
+    prev_movie = await service.get_movie(movie_id) if ("title" in data or "release_year" in data) else None
     updated_movie = await service.update_movie(movie_id, **data)
     if not updated_movie:
         raise HTTPException(status_code=404, detail="Movie not found")
+    if (
+        prev_movie
+        and getattr(updated_movie, "source_chat_id", None)
+        and getattr(updated_movie, "source_topic_id", None)
+        and (prev_movie.title != updated_movie.title or prev_movie.release_year != updated_movie.release_year)
+    ):
+        year_str = f" ({updated_movie.release_year})" if updated_movie.release_year else ""
+        try:
+            await telegram_client.edit_forum_topic(
+                updated_movie.source_chat_id,
+                updated_movie.source_topic_id,
+                f"🎬 {updated_movie.title}{year_str}",
+            )
+        except Exception as topic_err:
+            logger.warning("Movie topic rename failed for %s: %s", movie_id, topic_err)
     if data.get("publish_status") == "published":
         from app.core.channel_announcer import maybe_enqueue_channel_announcement
         await maybe_enqueue_channel_announcement(db, media_type="movie", media_id=movie_id)

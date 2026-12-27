@@ -83,11 +83,16 @@ def extract_gemini_text(data: dict) -> str:
 
 
 def normalize_uzbek_title_orthography(title: str) -> str:
-    """Standardize Uzbek apostrophes, common hyphenation, and whitespace."""
+    """Standardize Uzbek apostrophes, common hyphenation, franchise typos/names, and whitespace."""
     if not title:
         return ""
     norm = title.replace("’", "'").replace("‘", "'").replace("ʻ", "'").replace("ʼ", "'").replace("`", "'")
     norm = re.sub(r"\baka\s+uka\b", "aka-uka", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\bformasaj\b", "Forsaj", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\bbeshinchi\s+forsaj\b", "Forsaj 5", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\bfast\s*&\s*furious\s+(\d+)\b", r"Forsaj \1", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\bfast\s+five\b", "Forsaj 5", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"\bfast\s+x\b", "Forsaj 10", norm, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", norm).strip()
 
 
@@ -296,7 +301,10 @@ class TranslatorService:
                 "(masalan: 'Дорогая, я увеличил ребёнка' / 'Honey, I Blew Up the Kid' -> 'Azizam, bolani katta qilib qo'ydim' ['kattalashtirdim' emas]; "
                 "'Блуждающая Земля' / 'The Wandering Earth' -> 'Darbadar Yer' ['Qochgan Yer' emas]; "
                 "'То, что внутри' / 'It's What's Inside' -> 'Ichimizdagi sir').\n"
-                "3. Agar bu xos ism, brend yoki xalqaro nom bo'lsa (masalan: 'Avatar', 'Batman', 'Interstellar', 'Naruto', 'Oppenheimer', 'Vox Lux'), uni to'g'ri lotincha shaklda qoldir.\n"
+                "3. Agar bu O'zbekistonda mashhur franshiza bo'lsa, hamma qismlarini bir xil standartda tarjima qil "
+                "(masalan: 'Форсаж 4' / 'Fast & Furious 4' -> 'Forsaj 4', 'Форсаж 5' / 'Fast Five' -> 'Forsaj 5', "
+                "'Тройной форсаж: Токийский Дрифт' -> 'Forsaj 3: Tokio drifti', 'Форсаж 10' / 'Fast X' -> 'Forsaj 10'). "
+                "Faqat xos ism yoki yakka brend nomlarini (masalan: 'Avatar', 'Batman', 'Interstellar', 'Naruto', 'Oppenheimer', 'Vox Lux') lotincha asl shaklda qoldir.\n"
                 "4. Faqat lotin yozuvida bo'lsin (kirill yozuvi mutlaqo bo'lmasin) va imlo qoidalariga (o', g', ch, sh, -uka) rioya qil.\n"
                 "5. Hech qanday tirnoq, nuqta yoki ortiqcha izoh yozma. FAQAT bitta nomning o'zini qaytar:\n\n"
                 f"{ctx_line}"

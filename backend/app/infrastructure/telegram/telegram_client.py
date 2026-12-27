@@ -820,6 +820,22 @@ class TelegramClient:
             logger.error(f"send_video exception: {e}")
             return False
 
+    async def edit_forum_topic(self, chat_id: int | str, message_thread_id: int, name: str) -> bool:
+        """Rename an existing Telegram forum topic via Bot API editForumTopic (best-effort)."""
+        if not chat_id or not message_thread_id or not (name or "").strip() or not self.bot_token:
+            return False
+        url = f"{self.base_url}/editForumTopic"
+        payload = {"chat_id": chat_id, "message_thread_id": int(message_thread_id), "name": name.strip()[:128]}
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200 and resp.json().get("ok"):
+                    return True
+                logger.warning("editForumTopic Bot API returned %s: %s", resp.status_code, resp.text[:200])
+        except Exception as e:
+            logger.warning("editForumTopic Bot API error: %s", e)
+        return False
+
     async def delete_forum_topic(self, chat_id: int | str, message_thread_id: int) -> bool:
         """
         Telegram superguruhdagi forum topicni butunlay o'chiradi.

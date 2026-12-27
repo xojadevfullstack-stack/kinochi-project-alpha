@@ -235,23 +235,35 @@ def pick_canonical_uzbek_title(
     donor_title: Optional[str] = None,
 ) -> str:
     """Keep verified Uzbek localized title when AI translation fails, echoes foreign title, or falls back to calque."""
-    cur = (existing_title or "").strip()
-    donor = (donor_title or "").strip()
-    cand = (translated_title or "").strip()
-    raw_foreign = {
-        x.strip().lower()
-        for x in (
-            tmdb_title,
-            tmdb_original,
-            tmdb_en,
-            cyrillic_to_latin(tmdb_title or ""),
-            cyrillic_to_latin(tmdb_original or ""),
-        )
-        if x and x.strip()
-    }
+    from app.infrastructure.external.translator import normalize_uzbek_title_orthography
+
+    def _strip_num_suffix(s: str) -> str:
+        return re.sub(r"\s+\d+$", "", (s or "").strip().lower()).strip()
+
+    cur = normalize_uzbek_title_orthography((existing_title or "").strip())
+    donor = normalize_uzbek_title_orthography((donor_title or "").strip())
+    cand = normalize_uzbek_title_orthography((translated_title or "").strip())
+    raw_foreign: set[str] = set()
+    for x in (
+        tmdb_title,
+        tmdb_original,
+        tmdb_en,
+        cyrillic_to_latin(tmdb_title or ""),
+        cyrillic_to_latin(tmdb_original or ""),
+    ):
+        val = (x or "").strip().lower()
+        if val:
+            raw_foreign.add(val)
+            base = _strip_num_suffix(val)
+            if base:
+                raw_foreign.add(base)
+
+    def _is_foreign_echo(val: str) -> bool:
+        low = (val or "").strip().lower()
+        return low in raw_foreign or _strip_num_suffix(low) in raw_foreign
 
     def _is_clean_uz(val: str) -> bool:
-        if not val or val.lower() in raw_foreign:
+        if not val or _is_foreign_echo(val):
             return False
         return not any(("\u0400" <= ch <= "\u04FF") or ("\u4E00" <= ch <= "\u9FFF") for ch in val)
 
@@ -259,7 +271,7 @@ def pick_canonical_uzbek_title(
     if not cand or len(cand) <= 1:
         return safe_uz or cur or donor
     if is_translated:
-        if cand.lower() in raw_foreign and safe_uz:
+        if _is_foreign_echo(cand) and safe_uz:
             return safe_uz
         return cand
     return safe_uz or cand

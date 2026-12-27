@@ -401,9 +401,26 @@ async def update_series(
     update_dict = series_in.model_dump(exclude_unset=True)
     if "trailer_url" in update_dict and update_dict["trailer_url"]:
         update_dict["trailer_url"] = await validate_and_normalize_trailer_url(update_dict["trailer_url"])
+    prev_series = await service.get_series_by_id(series_id) if ("title" in update_dict or "release_year" in update_dict) else None
     series = await service.update_series(series_id, update_dict)
     if not series:
         raise HTTPException(status_code=404, detail="Series not found")
+    if (
+        prev_series
+        and getattr(series, "source", None)
+        and getattr(series.source, "chat_id", None)
+        and getattr(series.source, "topic_id", None)
+        and (prev_series.title != series.title or prev_series.release_year != series.release_year)
+    ):
+        year_str = f" ({series.release_year})" if series.release_year else ""
+        try:
+            await telegram_client.edit_forum_topic(
+                series.source.chat_id,
+                series.source.topic_id,
+                f"📺 {series.title}{year_str}",
+            )
+        except Exception as topic_err:
+            logger.warning("Series topic rename failed for %s: %s", series_id, topic_err)
     if update_dict.get("publish_status") == "published":
         from app.core.channel_announcer import maybe_enqueue_channel_announcement
         await maybe_enqueue_channel_announcement(service.repository.session, media_type="series", media_id=series_id)
