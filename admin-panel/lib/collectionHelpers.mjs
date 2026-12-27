@@ -41,25 +41,34 @@ export function reorderItemsByDrag(items, fromIndex, toIndex) {
  * Resolve normalized admin UI mode from backend fields.
  * @param {string | null | undefined} categoryType
  * @param {boolean | null | undefined} isFranchise
- * @returns {"theme" | "franchise" | "chronology"}
+ * @returns {"theme" | "franchise" | "chronology" | "actor" | "director" | "composer" | "writer" | "studio"}
  */
 export function resolveCollectionMode(categoryType, isFranchise) {
   const raw = String(categoryType || "").trim().toLowerCase();
   if (raw === "theme" || raw === "thematic") return "theme";
   if (raw === "chronology") return "chronology";
   if (raw === "franchise") return "franchise";
+  if (raw === "actor" || raw === "actors") return "actor";
+  if (raw === "director" || raw === "directors") return "director";
+  if (raw === "composer" || raw === "composers") return "composer";
+  if (raw === "writer" || raw === "writers") return "writer";
+  if (raw === "studio" || raw === "studios") return "studio";
   return Boolean(isFranchise) ? "chronology" : "franchise";
 }
 
 /**
  * Map a clean admin UI mode to backend category_type and is_franchise fields.
- * @param {"theme" | "franchise" | "chronology"} mode
- * @returns {{ category_type: "theme" | "franchise" | "chronology", is_franchise: boolean }}
+ * @param {"theme" | "franchise" | "chronology" | "actor" | "director" | "composer" | "writer" | "studio"} mode
+ * @returns {{ category_type: "theme" | "franchise" | "chronology" | "actor" | "director" | "composer" | "writer" | "studio", is_franchise: boolean }}
  */
 export function modeToBackendFields(mode) {
   if (mode === "theme") return { category_type: "theme", is_franchise: false };
   if (mode === "chronology") return { category_type: "chronology", is_franchise: true };
-  return { category_type: "franchise", is_franchise: true };
+  if (mode === "franchise") return { category_type: "franchise", is_franchise: true };
+  if (["actor", "director", "composer", "writer", "studio"].includes(mode)) {
+    return { category_type: mode, is_franchise: false };
+  }
+  return { category_type: "theme", is_franchise: false };
 }
 
 /**

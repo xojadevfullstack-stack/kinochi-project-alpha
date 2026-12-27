@@ -8,15 +8,21 @@ import CollectionFormModal, {
   CollectionRecord,
 } from "@/components/CollectionFormModal";
 import CollectionItemsModal from "@/components/CollectionItemsModal";
+import TmdbCollectionModal from "@/components/TmdbCollectionModal";
 import { fetchApi } from "@/lib/api";
 import { resolveCollectionMode } from "@/lib/collectionHelpers.mjs";
 
 type FilterTab = "all" | CollectionMode;
 
 const MODE_BADGE: Record<CollectionMode, { label: string; icon: string }> = {
-  theme: { label: "Mavzu", icon: "auto_awesome_mosaic" },
-  franchise: { label: "Franshiza", icon: "collections_bookmark" },
-  chronology: { label: "Xronologiya", icon: "view_timeline" },
+  theme: { label: "Mavzular", icon: "auto_awesome_mosaic" },
+  franchise: { label: "Franshizalar", icon: "collections_bookmark" },
+  chronology: { label: "Xronologiyalar", icon: "view_timeline" },
+  actor: { label: "Aktyorlar", icon: "person" },
+  director: { label: "Rejissyorlar", icon: "movie_edit" },
+  composer: { label: "Bastakorlar", icon: "music_note" },
+  writer: { label: "Ssenaristlar", icon: "edit_note" },
+  studio: { label: "Studiyalar", icon: "apartment" },
 };
 
 export default function CollectionsAdminPage() {
@@ -36,6 +42,7 @@ export default function CollectionsAdminPage() {
 
   // Items Manager Modal
   const [itemsCol, setItemsCol] = useState<CollectionRecord | null>(null);
+  const [autoCreateOpen, setAutoCreateOpen] = useState(false);
 
   // Broadcast Modal
   const [broadcastCol, setBroadcastCol] = useState<CollectionRecord | null>(null);
@@ -63,10 +70,20 @@ export default function CollectionsAdminPage() {
   }, []);
 
   const countsByMode = useMemo(() => {
-    const counts = { all: collections.length, theme: 0, franchise: 0, chronology: 0 };
+    const counts: Record<FilterTab, number> = {
+      all: collections.length,
+      franchise: 0,
+      chronology: 0,
+      actor: 0,
+      director: 0,
+      composer: 0,
+      writer: 0,
+      studio: 0,
+      theme: 0,
+    };
     for (const c of collections) {
       const m = resolveCollectionMode(c.category_type, c.is_franchise);
-      counts[m] += 1;
+      counts[m] = (counts[m] || 0) + 1;
     }
     return counts;
   }, [collections]);
@@ -158,17 +175,27 @@ export default function CollectionsAdminPage() {
             Har bir tur alohida boshqariladi — sayt va bot bilan to&apos;liq sinxron
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditingCol(null);
-            setFormOpen(true);
-          }}
-          className="inline-flex items-center justify-center gap-2 bg-primary-container hover:opacity-90 text-white font-bold text-sm px-5 py-3 rounded-xl transition-all shadow-lg shadow-primary-container/20 min-h-[44px]"
-        >
-          <span className="material-symbols-outlined text-lg">add</span>
-          <span>{createButtonLabel}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAutoCreateOpen(true)}
+            className="inline-flex items-center justify-center gap-2 bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-sm px-4 py-3 rounded-xl transition-all min-h-[44px]"
+          >
+            <span className="material-symbols-outlined text-lg">auto_awesome</span>
+            <span>Avto-To&apos;plam</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingCol(null);
+              setFormOpen(true);
+            }}
+            className="inline-flex items-center justify-center gap-2 bg-primary-container hover:opacity-90 text-white font-bold text-sm px-5 py-3 rounded-xl transition-all shadow-lg shadow-primary-container/20 min-h-[44px]"
+          >
+            <span className="material-symbols-outlined text-lg">add</span>
+            <span>{createButtonLabel}</span>
+          </button>
+        </div>
       </div>
 
       {/* Mode Tabs & Search */}
@@ -177,9 +204,14 @@ export default function CollectionsAdminPage() {
           {(
             [
               { id: "all", label: "Barchasi", count: countsByMode.all },
-              { id: "theme", label: "Mavzular", count: countsByMode.theme },
               { id: "franchise", label: "Franshizalar", count: countsByMode.franchise },
               { id: "chronology", label: "Xronologiyalar", count: countsByMode.chronology },
+              { id: "actor", label: "Aktyorlar", count: countsByMode.actor },
+              { id: "director", label: "Rejissyorlar", count: countsByMode.director },
+              { id: "composer", label: "Bastakorlar", count: countsByMode.composer },
+              { id: "writer", label: "Ssenaristlar", count: countsByMode.writer },
+              { id: "studio", label: "Studiyalar", count: countsByMode.studio },
+              { id: "theme", label: "Mavzular", count: countsByMode.theme },
             ] as { id: FilterTab; label: string; count: number }[]
           ).map((tab) => {
             const active = activeTab === tab.id;
@@ -541,6 +573,16 @@ export default function CollectionsAdminPage() {
           />
         </form>
       </DraggableModal>
+      <TmdbCollectionModal
+        isOpen={autoCreateOpen}
+        collectionId={null}
+        collectionName=""
+        onClose={() => setAutoCreateOpen(false)}
+        onApplied={(msg) => {
+          setSuccessMsg(msg);
+          loadCollections();
+        }}
+      />
     </div>
   );
 }

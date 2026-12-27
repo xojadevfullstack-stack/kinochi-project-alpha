@@ -10,7 +10,15 @@ import {
   slugifyCollectionName,
 } from "@/lib/collectionHelpers.mjs";
 
-export type CollectionMode = "theme" | "franchise" | "chronology";
+export type CollectionMode =
+  | "theme"
+  | "franchise"
+  | "chronology"
+  | "actor"
+  | "director"
+  | "composer"
+  | "writer"
+  | "studio";
 
 export interface CollectionRecord {
   id: number;
@@ -41,22 +49,52 @@ const MODE_OPTIONS: {
   hint: string;
 }[] = [
   {
-    id: "theme",
-    icon: "auto_awesome_mosaic",
-    label: "Mavzu",
-    hint: "Kayfiyat, bayram yoki mavzuli sara kinolar",
-  },
-  {
     id: "franchise",
     icon: "collections_bookmark",
-    label: "Franshiza",
-    hint: "Franshiza yoki kino to'plami (Garri Potter, Dyuna...)",
+    label: "Franshizalar",
+    hint: "Kino seriyalari (Forsaj, Garri Potter, Dyuna...)",
   },
   {
     id: "chronology",
     icon: "view_timeline",
-    label: "Xronologiya",
+    label: "Xronologiyalar",
     hint: "Voqea rivoji va chiqish yili ketma-ketligi",
+  },
+  {
+    id: "actor",
+    icon: "person",
+    label: "Aktyorlar",
+    hint: "Aktyor ishtirokidagi barcha kino va seriallar",
+  },
+  {
+    id: "director",
+    icon: "movie_edit",
+    label: "Rejissyorlar",
+    hint: "Rejissyor suratga olgan filmlar va seriallar",
+  },
+  {
+    id: "composer",
+    icon: "music_note",
+    label: "Bastakorlar",
+    hint: "Bastakor musiqasi bilan filmlar",
+  },
+  {
+    id: "writer",
+    icon: "edit_note",
+    label: "Ssenaristlar",
+    hint: "Ssenarist asarlari bo'yicha to'plam",
+  },
+  {
+    id: "studio",
+    icon: "apartment",
+    label: "Studiyalar",
+    hint: "Studiyalar (Pixar, Marvel, Ghibli, A24...)",
+  },
+  {
+    id: "theme",
+    icon: "auto_awesome_mosaic",
+    label: "Mavzular",
+    hint: "Kayfiyat, bayram yoki mavzuli sara kinolar",
   },
 ];
 

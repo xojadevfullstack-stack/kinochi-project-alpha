@@ -32,9 +32,14 @@ export default function CollectionsClientView({
 
   const categories = [
     { id: "all", label: "Barchasi" },
-    { id: "theme", label: "Mavzular" },
     { id: "franchise", label: "Franshizalar" },
     { id: "chronology", label: "Xronologiyalar" },
+    { id: "actor", label: "Aktyorlar" },
+    { id: "director", label: "Rejissyorlar" },
+    { id: "composer", label: "Bastakorlar" },
+    { id: "writer", label: "Ssenaristlar" },
+    { id: "studio", label: "Studiyalar" },
+    { id: "theme", label: "Mavzular" },
   ];
 
   // Map backend collections into theme card format (strictly real collections with items_count > 0)

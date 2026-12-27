@@ -54,8 +54,8 @@ interface PreviewResponse {
 
 interface TmdbCollectionModalProps {
   isOpen: boolean;
-  collectionId: number;
-  collectionName: string;
+  collectionId?: number | null;
+  collectionName?: string;
   onClose: () => void;
   onApplied: (msg: string) => void;
 }
@@ -188,20 +188,31 @@ export default function TmdbCollectionModal({
     setApplying(true);
     setErrorMsg(null);
     try {
-      const res = await fetchApi(`/collections/${collectionId}/auto-fill-tmdb`, {
-        method: "POST",
-        body: JSON.stringify({
-          mode: preview.mode,
-          tmdb_id: preview.tmdb_id,
-          country: preview.mode === "country" ? countryCode.trim().toUpperCase() : undefined,
-          year: preview.mode === "country" && filterYear ? Number(filterYear) : undefined,
-          min_rating: preview.mode === "country" && filterMinRating ? Number(filterMinRating) : undefined,
-          content_type: preview.mode === "country" ? filterType : "both",
-        }),
-      });
-      onApplied(
-        `TMDb: ${res.added} ta yangi qo'shildi (${res.skipped} ta mavjud edi, ${res.missing_count} ta bazada yo'q).`
-      );
+      const commonBody = {
+        mode: preview.mode,
+        tmdb_id: preview.tmdb_id,
+        country: preview.mode === "country" ? countryCode.trim().toUpperCase() : undefined,
+        year: preview.mode === "country" && filterYear ? Number(filterYear) : undefined,
+        min_rating: preview.mode === "country" && filterMinRating ? Number(filterMinRating) : undefined,
+        content_type: preview.mode === "country" ? filterType : "both",
+      };
+      if (collectionId) {
+        const res = await fetchApi(`/collections/${collectionId}/auto-fill-tmdb`, {
+          method: "POST",
+          body: JSON.stringify(commonBody),
+        });
+        onApplied(
+          `TMDb: ${res.added} ta yangi qo'shildi (${res.skipped} ta mavjud edi, ${res.missing_count} ta bazada yo'q).`
+        );
+      } else {
+        const res = await fetchApi("/collections/auto-create-tmdb", {
+          method: "POST",
+          body: JSON.stringify({ ...commonBody, name: preview.suggested_name }),
+        });
+        onApplied(
+          `"${res.name}" (${res.category_type}) ${res.created ? "yaratildi" : "yangilandi"}: ${res.added} ta qo'shildi (${res.missing_count} ta bazada yo'q).`
+        );
+      }
       onClose();
     } catch (err: any) {
       setErrorMsg(err.message || "Qo'shishda xatolik");
@@ -212,7 +223,10 @@ export default function TmdbCollectionModal({
 
   const handleApplyLocalFilter = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (applying) return;
+    if (applying || !collectionId) {
+      if (!collectionId) setErrorMsg("Baza filtri mavjud to'plam ichidan ishlatiladi (avval to'plam yarating).");
+      return;
+    }
     if (!filterGenre.trim() && !filterYear.trim() && !filterMinRating.trim()) {
       setErrorMsg("Kamida bitta filtr (Janr, Yil yoki Reyting) kiriting.");
       return;
@@ -264,10 +278,14 @@ export default function TmdbCollectionModal({
             <button
               type="button"
               onClick={handleApplyTmdb}
-              disabled={applying || toAddCount === 0}
+              disabled={applying || (Boolean(collectionId) && toAddCount === 0)}
               className="px-5 py-2.5 rounded-xl bg-primary-container hover:opacity-90 text-white text-xs sm:text-sm font-bold min-h-[44px] disabled:opacity-50"
             >
-              {applying ? "Qo'shilmoqda..." : `To'plamga qo'shish (${toAddCount} ta)`}
+              {applying
+                ? "Bajarilmoqda..."
+                : collectionId
+                ? `To'plamga qo'shish (${toAddCount} ta)`
+                : `Yaratish va qo'shish (${preview.stats.matched_count} ta)`}
             </button>
           )}
         </div>
