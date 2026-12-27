@@ -4,7 +4,17 @@ import React, { useEffect, useState } from "react";
 import DraggableModal from "@/components/DraggableModal";
 import { fetchApi } from "@/lib/api";
 
-type TmdbMode = "franchise" | "actor" | "director";
+type TmdbMode =
+  | "franchise"
+  | "actor"
+  | "director"
+  | "composer"
+  | "writer"
+  | "studio"
+  | "keyword"
+  | "similar"
+  | "country"
+  | "filter";
 
 interface SearchHit {
   id: number;
@@ -12,7 +22,6 @@ interface SearchHit {
   overview?: string;
   poster_url?: string | null;
   photo_url?: string | null;
-  known_for_department?: string;
   known_for?: string[];
 }
 
@@ -24,16 +33,14 @@ interface PreviewItem {
   title: string;
   code?: string;
   release_year?: number | null;
-  poster_url?: string | null;
   role?: string | null;
   already_in_collection?: boolean;
 }
 
 interface PreviewResponse {
-  mode: TmdbMode;
+  mode: string;
   tmdb_id: number;
   suggested_name: string;
-  description?: string | null;
   matched_items: PreviewItem[];
   missing_items: PreviewItem[];
   stats: {
@@ -57,7 +64,25 @@ const MODE_LABELS: { id: TmdbMode; label: string }[] = [
   { id: "franchise", label: "Franshiza" },
   { id: "actor", label: "Aktyor" },
   { id: "director", label: "Rejissyor" },
+  { id: "composer", label: "Bastakor" },
+  { id: "writer", label: "Ssenarist" },
+  { id: "studio", label: "Studiya" },
+  { id: "keyword", label: "Mavzu" },
+  { id: "similar", label: "O'xshash" },
+  { id: "country", label: "Davlat" },
+  { id: "filter", label: "Baza filtri" },
 ];
+
+const PLACEHOLDERS: Partial<Record<TmdbMode, string>> = {
+  franchise: "Franshiza (Fast & Furious, Avatar...)",
+  actor: "Aktyor (Vin Diesel, Tom Holland...)",
+  director: "Rejissyor (Christopher Nolan, Hayao Miyazaki...)",
+  composer: "Bastakor (Hans Zimmer, John Williams...)",
+  writer: "Ssenarist (Quentin Tarantino...)",
+  studio: "Studiya (Pixar, Marvel Studios, Ghibli, A24...)",
+  keyword: "Mavzu (time travel, zombie, space, survival...)",
+  similar: "Film nomi (Interstellar, Inception...)",
+};
 
 export default function TmdbCollectionModal({
   isOpen,
@@ -75,6 +100,13 @@ export default function TmdbCollectionModal({
   const [applying, setApplying] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Country / Discover + Local DB filter inputs
+  const [countryCode, setCountryCode] = useState("KR");
+  const [filterGenre, setFilterGenre] = useState("");
+  const [filterYear, setFilterYear] = useState("");
+  const [filterMinRating, setFilterMinRating] = useState("");
+  const [filterType, setFilterType] = useState<"movie" | "series" | "both">("movie");
+
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
@@ -85,6 +117,10 @@ export default function TmdbCollectionModal({
 
   const handleSearch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (mode === "country") {
+      await handleCountryPreview();
+      return;
+    }
     const q = query.trim();
     if (q.length < 2) return;
     setSearching(true);
@@ -102,16 +138,20 @@ export default function TmdbCollectionModal({
     }
   };
 
-  const handleSelectHit = async (hit: SearchHit) => {
+  const handleCountryPreview = async () => {
     setLoadingPreview(true);
     setErrorMsg(null);
     try {
       const res = await fetchApi("/collections/tmdb/preview", {
         method: "POST",
         body: JSON.stringify({
-          mode,
-          tmdb_id: hit.id,
+          mode: "country",
+          tmdb_id: 0,
           collection_id: collectionId,
+          country: countryCode.trim().toUpperCase() || undefined,
+          year: filterYear ? Number(filterYear) : undefined,
+          min_rating: filterMinRating ? Number(filterMinRating) : undefined,
+          content_type: filterType,
         }),
       });
       setPreview(res);
@@ -122,7 +162,28 @@ export default function TmdbCollectionModal({
     }
   };
 
-  const handleApply = async () => {
+  const handleSelectHit = async (hit: SearchHit) => {
+    setLoadingPreview(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetchApi("/collections/tmdb/preview", {
+        method: "POST",
+        body: JSON.stringify({
+          mode,
+          tmdb_id: hit.id,
+          collection_id: collectionId,
+          content_type: "both",
+        }),
+      });
+      setPreview(res);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Preview yuklashda xatolik");
+    } finally {
+      setLoadingPreview(false);
+    }
+  };
+
+  const handleApplyTmdb = async () => {
     if (!preview || applying) return;
     setApplying(true);
     setErrorMsg(null);
@@ -132,6 +193,10 @@ export default function TmdbCollectionModal({
         body: JSON.stringify({
           mode: preview.mode,
           tmdb_id: preview.tmdb_id,
+          country: preview.mode === "country" ? countryCode.trim().toUpperCase() : undefined,
+          year: preview.mode === "country" && filterYear ? Number(filterYear) : undefined,
+          min_rating: preview.mode === "country" && filterMinRating ? Number(filterMinRating) : undefined,
+          content_type: preview.mode === "country" ? filterType : "both",
         }),
       });
       onApplied(
@@ -140,6 +205,34 @@ export default function TmdbCollectionModal({
       onClose();
     } catch (err: any) {
       setErrorMsg(err.message || "Qo'shishda xatolik");
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const handleApplyLocalFilter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (applying) return;
+    if (!filterGenre.trim() && !filterYear.trim() && !filterMinRating.trim()) {
+      setErrorMsg("Kamida bitta filtr (Janr, Yil yoki Reyting) kiriting.");
+      return;
+    }
+    setApplying(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetchApi(`/collections/${collectionId}/auto-fill-filter`, {
+        method: "POST",
+        body: JSON.stringify({
+          genre: filterGenre.trim() || undefined,
+          release_year: filterYear.trim() ? Number(filterYear) : undefined,
+          min_rating: filterMinRating.trim() ? Number(filterMinRating) : undefined,
+          content_type: filterType,
+        }),
+      });
+      onApplied(`Baza filtri: ${res.added} ta qo'shildi (${res.skipped} ta mavjud edi, jami ${res.matched} ta mos).`);
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err.message || "Baza filtri xatoligi");
     } finally {
       setApplying(false);
     }
@@ -154,8 +247,8 @@ export default function TmdbCollectionModal({
       isOpen={isOpen}
       onClose={() => !applying && onClose()}
       preventClose={applying}
-      title={`TMDb Avto-To'plam — ${collectionName}`}
-      subtitle="Avval preview ko'ring, keyin bazada mavjudlarini 1 klikda qo'shing (qulflangan elementlar o'zgarmaydi)"
+      title={`TMDb & Avto-To'plam — ${collectionName}`}
+      subtitle="Franshiza, ijodkor, studiya, mavzu, o'xshash filmlar, davlat yoki baza filtri (yil/janr)"
       maxWidthClass="max-w-3xl"
       footer={
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
@@ -167,10 +260,10 @@ export default function TmdbCollectionModal({
           >
             Yopish
           </button>
-          {preview && (
+          {mode !== "filter" && preview && (
             <button
               type="button"
-              onClick={handleApply}
+              onClick={handleApplyTmdb}
               disabled={applying || toAddCount === 0}
               className="px-5 py-2.5 rounded-xl bg-primary-container hover:opacity-90 text-white text-xs sm:text-sm font-bold min-h-[44px] disabled:opacity-50"
             >
@@ -181,7 +274,7 @@ export default function TmdbCollectionModal({
       }
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {MODE_LABELS.map((m) => {
             const active = mode === m.id;
             return (
@@ -192,8 +285,9 @@ export default function TmdbCollectionModal({
                   setMode(m.id);
                   setHits([]);
                   setPreview(null);
+                  setErrorMsg(null);
                 }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold border min-h-[40px] transition-colors ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border min-h-[36px] transition-colors ${
                   active
                     ? "bg-primary-container text-white border-primary-container"
                     : "bg-white/[0.03] text-text-secondary border-white/10 hover:text-white"
@@ -205,26 +299,117 @@ export default function TmdbCollectionModal({
           })}
         </div>
 
-        <form onSubmit={handleSearch} className="flex gap-2">
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              mode === "franchise"
-                ? "Franshiza nomi (masalan: Fast & Furious, Avatar)..."
-                : "Ism (masalan: Christopher Nolan, Tom Cruise)..."
-            }
-            className="flex-1 bg-surface-container border border-white/10 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[44px]"
-          />
-          <button
-            type="submit"
-            disabled={searching || query.trim().length < 2}
-            className="px-4 py-2.5 rounded-xl bg-primary-container hover:opacity-90 text-white text-xs sm:text-sm font-bold min-h-[44px] disabled:opacity-50"
-          >
-            {searching ? "..." : "Qidirish"}
-          </button>
-        </form>
+        {mode === "filter" ? (
+          <form onSubmit={handleApplyLocalFilter} className="space-y-3 p-3.5 rounded-xl bg-white/[0.03] border border-white/10">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                value={filterGenre}
+                onChange={(e) => setFilterGenre(e.target.value)}
+                placeholder="Janr (Dahshatli, Romantika, Sirli, Tarixiy...)"
+                className="bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[42px]"
+              />
+              <input
+                type="number"
+                value={filterYear}
+                onChange={(e) => setFilterYear(e.target.value)}
+                placeholder="Yil (masalan: 2026)"
+                className="bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[42px]"
+              />
+              <input
+                type="number"
+                step="0.1"
+                value={filterMinRating}
+                onChange={(e) => setFilterMinRating(e.target.value)}
+                placeholder="Min IMDb reyting (masalan: 8.0)"
+                className="bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[42px]"
+              />
+              <select
+                value={filterType}
+                onChange={(e) => setFilterType(e.target.value as "movie" | "series" | "both")}
+                className="bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[42px]"
+              >
+                <option value="movie">Faqat kinolar</option>
+                <option value="series">Faqat seriallar</option>
+                <option value="both">Kino va seriallar</option>
+              </select>
+            </div>
+            <button
+              type="submit"
+              disabled={applying}
+              className="px-4 py-2.5 rounded-xl bg-primary-container hover:opacity-90 text-white text-xs sm:text-sm font-bold min-h-[42px] disabled:opacity-50"
+            >
+              {applying ? "To'ldirilmoqda..." : "Bazadan avtomatik to'ldirish"}
+            </button>
+          </form>
+        ) : mode === "country" ? (
+          <div className="space-y-2.5 p-3.5 rounded-xl bg-white/[0.03] border border-white/10">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <select
+                value={countryCode}
+                onChange={(e) => setCountryCode(e.target.value)}
+                className="bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[42px]"
+              >
+                <option value="KR">Koreya (KR)</option>
+                <option value="JP">Yaponiya (JP)</option>
+                <option value="TR">Turkiya (TR)</option>
+                <option value="IN">Hindiston (IN)</option>
+                <option value="FR">Fransiya (FR)</option>
+                <option value="US">AQSh (US)</option>
+                <option value="GB">Britaniya (GB)</option>
+              </select>
+              <input
+                type="number"
+                value={filterYear}
+                onChange={(e) => setFilterYear(e.target.value)}
+                placeholder="Yil (ixtiyoriy)"
+                className="bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[42px]"
+              />
+              <input
+                type="number"
+                step="0.1"
+                value={filterMinRating}
+                onChange={(e) => setFilterMinRating(e.target.value)}
+                placeholder="Min reyting"
+                className="bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[42px]"
+              />
+              <select
+                value={filterType}
+                onChange={(e) => setFilterType(e.target.value as "movie" | "series" | "both")}
+                className="bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[42px]"
+              >
+                <option value="both">Kino+Serial</option>
+                <option value="movie">Kinolar</option>
+                <option value="series">Seriallar</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={handleCountryPreview}
+              disabled={loadingPreview}
+              className="px-4 py-2 rounded-xl bg-primary-container hover:opacity-90 text-white text-xs sm:text-sm font-bold min-h-[40px]"
+            >
+              {loadingPreview ? "..." : "Preview ko'rish"}
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSearch} className="flex gap-2">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={PLACEHOLDERS[mode] || "Qidirish..."}
+              className="flex-1 bg-surface-container border border-white/10 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white focus:border-primary-container outline-none min-h-[44px]"
+            />
+            <button
+              type="submit"
+              disabled={searching || query.trim().length < 2}
+              className="px-4 py-2.5 rounded-xl bg-primary-container hover:opacity-90 text-white text-xs sm:text-sm font-bold min-h-[44px] disabled:opacity-50"
+            >
+              {searching ? "..." : "Qidirish"}
+            </button>
+          </form>
+        )}
 
         {errorMsg && (
           <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200">
@@ -232,8 +417,8 @@ export default function TmdbCollectionModal({
           </div>
         )}
 
-        {!preview && hits.length > 0 && (
-          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+        {mode !== "filter" && !preview && hits.length > 0 && (
+          <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
             {hits.map((h) => {
               const img = h.poster_url || h.photo_url;
               return (
@@ -251,9 +436,7 @@ export default function TmdbCollectionModal({
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-bold text-white truncate">{h.name}</div>
                     <div className="text-[11px] text-text-secondary truncate">
-                      {h.known_for?.length
-                        ? h.known_for.join(" • ")
-                        : h.overview || `TMDb #${h.id}`}
+                      {h.known_for?.length ? h.known_for.join(" • ") : h.overview || `TMDb #${h.id}`}
                     </div>
                   </div>
                 </button>
@@ -263,11 +446,11 @@ export default function TmdbCollectionModal({
         )}
 
         {loadingPreview && (
-          <div className="text-center py-8 text-text-secondary text-sm">Preview tayyorlanmoqda...</div>
+          <div className="text-center py-6 text-text-secondary text-sm">Preview tayyorlanmoqda...</div>
         )}
 
-        {preview && (
-          <div className="space-y-4">
+        {mode !== "filter" && preview && (
+          <div className="space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10">
                 <div className="text-[10px] text-text-secondary">TMDb jami</div>
@@ -289,13 +472,10 @@ export default function TmdbCollectionModal({
               </div>
             </div>
 
-            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-              <div className="text-xs font-bold text-white">
-                Bazada topilganlar ({preview.matched_items.length})
-              </div>
+            <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
               {preview.matched_items.length === 0 ? (
                 <div className="text-xs text-text-secondary py-3">
-                  Ushbu TMDb ro&apos;yxatidan bazada mos kino/serial topilmadi.
+                  Ushbu ro&apos;yxatdan bazada mos kino/serial topilmadi.
                 </div>
               ) : (
                 preview.matched_items.map((it) => (
@@ -304,9 +484,7 @@ export default function TmdbCollectionModal({
                     className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.03] border border-white/10"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-semibold text-white truncate">
-                        {it.title}
-                      </div>
+                      <div className="text-xs sm:text-sm font-semibold text-white truncate">{it.title}</div>
                       <div className="text-[11px] text-text-secondary">
                         {it.kind === "movie" ? "Kino" : "Serial"} • {it.release_year || "?"} • #{it.code}
                       </div>
@@ -326,7 +504,7 @@ export default function TmdbCollectionModal({
             </div>
 
             {preview.missing_items.length > 0 && (
-              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1 border-t border-white/10 pt-3">
+              <div className="space-y-1 max-h-32 overflow-y-auto pr-1 border-t border-white/10 pt-2">
                 <div className="text-xs font-bold text-text-secondary">
                   Bazada hali yo&apos;q ({preview.stats.missing_count})
                 </div>
@@ -338,9 +516,7 @@ export default function TmdbCollectionModal({
                     <span className="truncate">
                       {it.title} ({it.release_year || "?"})
                     </span>
-                    <span className="text-[10px] font-mono opacity-70 shrink-0">
-                      tmdb:{it.tmdb_id}
-                    </span>
+                    <span className="text-[10px] font-mono opacity-70 shrink-0">tmdb:{it.tmdb_id}</span>
                   </div>
                 ))}
               </div>
