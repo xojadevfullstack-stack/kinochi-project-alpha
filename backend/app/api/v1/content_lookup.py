@@ -279,3 +279,231 @@ async def translate_metadata(
         "description": uz_desc,
         "original_title": original_title,
     }
+
+
+def _merge_aliases(existing: str | None, extras: list[str]) -> str:
+    seen: set[str] = set()
+    parts: list[str] = []
+    for raw in [*(existing or "").split(","), *extras]:
+        clean = raw.strip()
+        low = clean.lower()
+        if len(clean) >= 2 and low not in seen:
+            seen.add(low)
+            parts.append(clean)
+    return ", ".join(parts[:25])
+
+
+async def _enrich_single_model(model: Any, ctype: str) -> dict[str, Any]:
+    tid = getattr(model, "tmdb_id", None)
+    if not tid:
+        return {"id": model.id, "updated": False, "reason": "no_tmdb_id"}
+    img = await tmdb_client.get_images_meta(int(tid), ctype)
+    cert = await tmdb_client.get_certification_and_releases(int(tid), ctype)
+    alts = await tmdb_client.get_alternative_titles(int(tid), ctype)
+    ext = await tmdb_client.get_external_ids(int(tid), ctype)
+
+    if img.get("logo_url"):
+        model.logo_url = img["logo_url"]
+    if img.get("backdrop_url"):
+        model.backdrop_url = img["backdrop_url"]
+    if cert.get("age_rating"):
+        model.age_rating = cert["age_rating"]
+    if cert.get("digital_release_date"):
+        model.digital_release_date = cert["digital_release_date"]
+    if ext.get("imdb_id"):
+        model.imdb_id = ext["imdb_id"]
+    if alts:
+        model.search_aliases = _merge_aliases(getattr(model, "search_aliases", None), alts)
+    return {
+        "id": model.id,
+        "tmdb_id": tid,
+        "updated": True,
+        "logo_url": getattr(model, "logo_url", None),
+        "backdrop_url": getattr(model, "backdrop_url", None),
+        "age_rating": getattr(model, "age_rating", None),
+        "digital_release_date": getattr(model, "digital_release_date", None),
+        "imdb_id": getattr(model, "imdb_id", None),
+        "search_aliases": getattr(model, "search_aliases", None),
+    }
+
+
+@router.get("/recommendations/{content_type}/{item_id}")
+@limiter.limit("60/minute")
+async def get_local_tmdb_recommendations(
+    request: Request,
+    content_type: Literal["movie", "series"],
+    item_id: int,
+    limit: int = Query(12, ge=1, le=24),
+    db: AsyncSession = Depends(get_db_session),
+) -> list[dict[str, Any]]:
+    """Return ONLY published local catalog items recommended by TMDb."""
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.series import SeriesModel
+
+    model_cls = MovieModel if content_type == "movie" else SeriesModel
+    item = await db.get(model_cls, item_id)
+    if not item or not item.tmdb_id:
+        return []
+    recs = await tmdb_client.get_similar_items(int(item.tmdb_id), content_type=content_type)
+    rec_tids = [int(r["tmdb_id"]) for r in recs if r.get("tmdb_id") and int(r["tmdb_id"]) != int(item.tmdb_id)]
+    if not rec_tids:
+        return []
+    rows = (
+        await db.execute(
+            select(model_cls).where(
+                model_cls.tmdb_id.in_(rec_tids),
+                model_cls.publish_status == "published",
+            )
+        )
+    ).scalars().all()
+    by_tid = {int(r.tmdb_id): r for r in rows if r.tmdb_id}
+    out = []
+    for tid in rec_tids:
+        r = by_tid.get(tid)
+        if not r:
+            continue
+        out.append({
+            "id": r.id,
+            "content_type": content_type,
+            "title": r.title,
+            "code": getattr(r, "code", None),
+            "poster_url": r.poster_url,
+            "release_year": r.release_year,
+            "imdb_rating": r.imdb_rating,
+            "age_rating": getattr(r, "age_rating", None),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+@router.get("/episode-groups/{series_id}")
+@limiter.limit("60/minute")
+async def get_series_episode_groups(
+    request: Request,
+    series_id: int,
+    db: AsyncSession = Depends(get_db_session),
+) -> list[dict[str, Any]]:
+    """Return TMDb story-arc / saga episode groups for anime and complex TV series."""
+    from app.infrastructure.db.models.series import SeriesModel
+
+    series = await db.get(SeriesModel, series_id)
+    if not series or not series.tmdb_id:
+        return []
+    return await tmdb_client.get_episode_groups(int(series.tmdb_id))
+
+
+@router.get("/external-ids/{content_type}/{item_id}")
+@limiter.limit("60/minute")
+async def get_item_external_ids(
+    request: Request,
+    content_type: Literal["movie", "series"],
+    item_id: int,
+    db: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Return official IMDb/TVDB/Wikidata IDs for a local movie or series."""
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.series import SeriesModel
+
+    model_cls = MovieModel if content_type == "movie" else SeriesModel
+    item = await db.get(model_cls, item_id)
+    if not item or not item.tmdb_id:
+        return {"imdb_id": None, "tvdb_id": None, "wikidata_id": None}
+    return await tmdb_client.get_external_ids(int(item.tmdb_id), content_type)
+
+
+@router.get("/changes")
+@limiter.limit("20/minute")
+async def get_local_tmdb_changes(
+    request: Request,
+    content_type: Literal["movie", "series"] = Query("movie"),
+    page: int = Query(1, ge=1, le=5),
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+) -> list[dict[str, Any]]:
+    """Intersect TMDb 24h /changes feed with local DB to surface updatable items."""
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.series import SeriesModel
+
+    changed_ids = await tmdb_client.get_changed_tmdb_ids(content_type=content_type, page=page)
+    if not changed_ids:
+        return []
+    model_cls = MovieModel if content_type == "movie" else SeriesModel
+    rows = (
+        await db.execute(select(model_cls).where(model_cls.tmdb_id.in_(changed_ids)))
+    ).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "tmdb_id": r.tmdb_id,
+            "title": r.title,
+            "code": getattr(r, "code", None),
+            "release_year": r.release_year,
+            "content_type": content_type,
+        }
+        for r in rows[:50]
+    ]
+
+
+@router.post("/enrich-item/{content_type}/{item_id}")
+@limiter.limit("30/minute")
+async def enrich_item_tmdb_extensions(
+    request: Request,
+    content_type: Literal["movie", "series"],
+    item_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+) -> dict[str, Any]:
+    """Enrich logo_url, backdrop_url, age_rating, digital_release_date, imdb_id, and search_aliases."""
+    from app.core.cache import delete_cache_pattern
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.series import SeriesModel
+
+    model_cls = MovieModel if content_type == "movie" else SeriesModel
+    item = await db.get(model_cls, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Media topilmadi")
+    res = await _enrich_single_model(item, content_type)
+    await db.commit()
+    await delete_cache_pattern(f"cache:{'movies' if content_type == 'movie' else 'series'}:*")
+    return res
+
+
+@router.post("/enrich-batch")
+@limiter.limit("10/minute")
+async def enrich_batch_tmdb_extensions(
+    request: Request,
+    content_type: Literal["movie", "series"] = Query("movie"),
+    limit: int = Query(20, ge=1, le=25),
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+) -> dict[str, Any]:
+    """Safely enrich up to 25 published items missing logo_url/age_rating/imdb_id."""
+    from sqlalchemy import or_
+    from app.core.cache import delete_cache_pattern
+    from app.infrastructure.db.models.movie import MovieModel
+    from app.infrastructure.db.models.series import SeriesModel
+
+    model_cls = MovieModel if content_type == "movie" else SeriesModel
+    rows = (
+        await db.execute(
+            select(model_cls)
+            .where(
+                model_cls.tmdb_id.is_not(None),
+                model_cls.publish_status == "published",
+                or_(model_cls.logo_url.is_(None), model_cls.age_rating.is_(None), model_cls.imdb_id.is_(None)),
+            )
+            .limit(limit)
+        )
+    ).scalars().all()
+    updated = 0
+    for row in rows:
+        try:
+            r = await _enrich_single_model(row, content_type)
+            if r.get("updated"):
+                updated += 1
+        except Exception as exc:
+            logger.warning("enrich-batch failed for %s #%s: %s", content_type, row.id, exc)
+    await db.commit()
+    await delete_cache_pattern(f"cache:{'movies' if content_type == 'movie' else 'series'}:*")
+    return {"success": True, "checked": len(rows), "updated": updated}
