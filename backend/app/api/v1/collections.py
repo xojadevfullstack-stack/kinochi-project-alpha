@@ -504,20 +504,33 @@ async def get_movie_franchise_context(
         await set_cache(cache_key, {"_not_found": True, "detail": "Kino topilmadi"}, 180)
         raise HTTPException(status_code=404, detail="Kino topilmadi")
 
-    # Find if it belongs to any collection
-    item_res = await db.execute(
-        select(CollectionItemModel).where(CollectionItemModel.movie_id == movie.id)
-    )
-    current_item = item_res.scalar_one_or_none()
-    if not current_item:
+    # Find ALL active collections this movie belongs to (avoid MultipleResultsFound!)
+    pairs = (
+        await db.execute(
+            select(CollectionItemModel, CollectionModel)
+            .join(CollectionModel, CollectionModel.id == CollectionItemModel.collection_id)
+            .where(
+                CollectionItemModel.movie_id == movie.id,
+                CollectionModel.is_active.is_(True),
+            )
+        )
+    ).all()
+    if not pairs:
         await set_cache(cache_key, {"_not_found": True, "detail": "Ushbu film hech qanday to'plamga kiritilmagan"}, 180)
         raise HTTPException(status_code=404, detail="Ushbu film hech qanday to'plamga kiritilmagan")
 
-    # Get the collection
-    col = await db.get(CollectionModel, current_item.collection_id)
-    if not col or not col.is_active:
-        await set_cache(cache_key, {"_not_found": True, "detail": "To'plam topilmadi yoki faol emas"}, 180)
-        raise HTTPException(status_code=404, detail="To'plam topilmadi yoki faol emas")
+    # Prefer franchise > chronology > director/actor/other, then deterministic collection id
+    def _col_priority(pair: tuple[CollectionItemModel, CollectionModel]) -> tuple[int, int]:
+        ctype = (pair[1].category_type or "").strip().lower()
+        if ctype == "franchise":
+            rank = 0
+        elif ctype == "chronology":
+            rank = 1
+        else:
+            rank = 2
+        return (rank, pair[1].id)
+
+    current_item, col = min(pairs, key=_col_priority)
 
     # Fetch all items in chronological order
     all_items_res = await db.execute(

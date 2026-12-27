@@ -6,20 +6,23 @@ import MovieCard from "@/components/catalog/MovieCard";
 import HomeCarouselRow from "@/components/home/HomeCarouselRow";
 import { CatalogItem } from "@/lib/api/catalog";
 
-interface RecItem extends CatalogItem {
+export interface SimilarMediaItem extends CatalogItem {
   content_type?: "movie" | "series";
 }
 
 export default function TmdbSimilarSection({
   contentType,
   itemId,
+  initialItems,
 }: {
   contentType: "movie" | "series";
   itemId: number;
+  initialItems?: SimilarMediaItem[];
 }) {
-  const [items, setItems] = useState<RecItem[]>([]);
+  const [items, setItems] = useState<SimilarMediaItem[]>(initialItems ?? []);
 
   useEffect(() => {
+    if (initialItems !== undefined) return;
     let alive = true;
     fetchApi(`/content-lookup/recommendations/${contentType}/${itemId}?limit=12`)
       .then((res) => {
@@ -29,7 +32,7 @@ export default function TmdbSimilarSection({
     return () => {
       alive = false;
     };
-  }, [contentType, itemId]);
+  }, [contentType, itemId, initialItems]);
 
   if (items.length === 0) return null;
 

@@ -294,3 +294,38 @@ async def test_reorder_syncs_release_order_for_franchise_but_preserves_for_chron
             ]
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_movie_franchise_context_handles_multiple_collections_and_prefers_franchise():
+    from app.api.v1.collections import get_movie_franchise_context
+    from starlette.requests import Request
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as session:
+            m1 = MovieModel(title="O'rgimchak odam", code="SPD1", short_code="8101", release_year=2002, publish_status="published")
+            m2 = MovieModel(title="O'rgimchak odam 2", code="SPD2", short_code="8102", release_year=2004, publish_status="published")
+            c_dir = CollectionModel(name="Sem Reymi", slug="sem-reymi", category_type="director", is_franchise=False, is_active=True)
+            c_mcu = CollectionModel(name="MCU", slug="mcu", category_type="chronology", is_franchise=True, is_active=True)
+            c_fr = CollectionModel(name="O'rgimchak odam", slug="spider-man", category_type="franchise", is_franchise=True, is_active=True)
+            session.add_all([m1, m2, c_dir, c_mcu, c_fr])
+            await session.flush()
+            session.add_all([
+                CollectionItemModel(collection_id=c_dir.id, movie_id=m1.id, chronological_order=1, release_order=1),
+                CollectionItemModel(collection_id=c_mcu.id, movie_id=m1.id, chronological_order=2, release_order=2),
+                CollectionItemModel(collection_id=c_fr.id, movie_id=m1.id, chronological_order=1, release_order=1),
+                CollectionItemModel(collection_id=c_fr.id, movie_id=m2.id, chronological_order=2, release_order=2),
+            ])
+            await session.commit()
+
+            req = Request({"type": "http", "method": "GET", "path": "/api/v1/collections/movie-context/SPD1", "headers": []})
+            ctx = await get_movie_franchise_context(request=req, movie_code="SPD1", db=session)
+            assert ctx.collection_slug == "spider-man"
+            assert ctx.total_parts == 2
+            assert ctx.next_item is not None and ctx.next_item.movie.code == "SPD2"
+    finally:
+        await engine.dispose()

@@ -80,12 +80,11 @@ export default async function MovieDetailsPage({ params }: Props) {
     notFound();
   }
 
-  let creditsData: any = prefetchedCredits;
-  if (!creditsData) {
-    try {
-      creditsData = await fetchApi(`/movies/${movie.code || movie.id}/credits`);
-    } catch {}
-  }
+  const [prefetchedSimilar, creditsFallback] = await Promise.all([
+    fetchApi(`/content-lookup/recommendations/movie/${movie.id}?limit=12`).catch(() => []),
+    prefetchedCredits ? Promise.resolve(prefetchedCredits) : fetchApi(`/movies/${movie.code || movie.id}/credits`).catch(() => null),
+  ]);
+  const creditsData: any = creditsFallback;
 
   const { bot_username: botUsername, stream_enabled: streamEnabled } = publicConfig;
   const telegramDeepLink = `https://t.me/${botUsername}?start=${movie.code}`;
@@ -386,7 +385,7 @@ export default async function MovieDetailsPage({ params }: Props) {
 
 
       {/* Bunga o'xshash kinolar (TMDb + mahalliy katalog) */}
-      <TmdbSimilarSection contentType="movie" itemId={movie.id} />
+      <TmdbSimilarSection contentType="movie" itemId={movie.id} initialItems={Array.isArray(prefetchedSimilar) ? prefetchedSimilar : []} />
 
       {/* Suratga olish guruhi (TMDb) */}
       <CastCrewSection

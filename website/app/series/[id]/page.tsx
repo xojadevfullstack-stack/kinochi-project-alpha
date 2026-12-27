@@ -126,12 +126,11 @@ export default async function SeriesDetailsPage({ params }: Props) {
     notFound();
   }
 
-  let creditsData: any = prefetchedCredits;
-  if (!creditsData) {
-    try {
-      creditsData = await fetchApi(`/series/${series.id}/credits`);
-    } catch {}
-  }
+  const [prefetchedSimilar, creditsFallback] = await Promise.all([
+    fetchApi(`/content-lookup/recommendations/series/${series.id}?limit=12`).catch(() => []),
+    prefetchedCredits ? Promise.resolve(prefetchedCredits) : fetchApi(`/series/${series.id}/credits`).catch(() => null),
+  ]);
+  const creditsData: any = creditsFallback;
 
   const { bot_username: botUsername, stream_enabled: streamEnabled } = publicConfig;
   // Fallback direct link to bot
@@ -371,7 +370,7 @@ export default async function SeriesDetailsPage({ params }: Props) {
       <SeasonEpisodesSection seasons={series.seasons} series={series} botUsername={botUsername} streamEnabled={streamEnabled} />
 
       {/* Bunga o'xshash seriallar (TMDb + mahalliy katalog) */}
-      <TmdbSimilarSection contentType="series" itemId={series.id} />
+      <TmdbSimilarSection contentType="series" itemId={series.id} initialItems={Array.isArray(prefetchedSimilar) ? prefetchedSimilar : []} />
 
       {/* Suratga olish guruhi (TMDb) */}
       <CastCrewSection
