@@ -18,6 +18,7 @@ import AdultPoster from "@/components/AdultPoster";
 import HeroTrailerBackdrop from "@/components/media/HeroTrailerBackdrop";
 import { BreadcrumbTitle } from "@/components/BreadcrumbContext";
 import MovieWatchButton from "@/components/media/MovieWatchButton";
+import WebPlayerComingSoonNotice from "@/components/media/WebPlayerComingSoonNotice";
 import MediaViewTracker from "@/components/media/MediaViewTracker";
 import TmdbSimilarSection from "@/components/media/TmdbSimilarSection";
 import { getStreamableTranslations } from "@/lib/streamHelpers.mjs";
@@ -369,6 +370,7 @@ export default async function MovieDetailsPage({ params }: Props) {
                 );
               })()}
             </div>
+            {!streamEnabled && <WebPlayerComingSoonNotice />}
           </div>
         </div>
       </div>

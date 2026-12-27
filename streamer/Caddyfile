@@ -1,0 +1,5 @@
+{$STREAM_DOMAIN} {
+	reverse_proxy streamer:8080 {
+		flush_interval -1
+	}
+}

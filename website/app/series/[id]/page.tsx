@@ -18,6 +18,7 @@ import AdultPoster from "@/components/AdultPoster";
 import HeroTrailerBackdrop from "@/components/media/HeroTrailerBackdrop";
 import { BreadcrumbTitle } from "@/components/BreadcrumbContext";
 import MediaViewTracker from "@/components/media/MediaViewTracker";
+import WebPlayerComingSoonNotice from "@/components/media/WebPlayerComingSoonNotice";
 import OnboardingSpotlight, { TourStep } from "@/components/OnboardingSpotlight";
 
 const SERIES_TOUR_STEPS: TourStep[] = [
@@ -356,6 +357,7 @@ export default async function SeriesDetailsPage({ params }: Props) {
                 );
               })()}
             </div>
+            {!streamEnabled && <WebPlayerComingSoonNotice />}
           </div>
         </div>
       </div>

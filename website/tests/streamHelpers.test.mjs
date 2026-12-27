@@ -6,6 +6,13 @@ import {
   buildStreamSignEndpoint,
   mapStreamErrorToUzbek,
   saveContinueWatching,
+  formatPlaybackTime,
+  clampSeekTime,
+  buildPlaybackKey,
+  savePlaybackProgress,
+  getPlaybackProgress,
+  clearPlaybackProgress,
+  PLAYBACK_SPEEDS,
 } from "../lib/streamHelpers.mjs";
 
 test("getStreamableTranslations filters only items with valid id and storage_channel_message_id", () => {
@@ -69,4 +76,50 @@ test("getStreamableTranslations sorts by part_number and labels parts", () => {
     { id: 10, language: "1-qism (720p)", part_number: 1, storage_channel_message_id: 601 },
     { id: 20, language: "2-qism · O'zbekcha", part_number: 2, storage_channel_message_id: 602 },
   ]);
+});
+
+test("formatPlaybackTime and clampSeekTime handle edge cases safely", () => {
+  assert.equal(formatPlaybackTime(0), "0:00");
+  assert.equal(formatPlaybackTime(-5), "0:00");
+  assert.equal(formatPlaybackTime(Number.NaN), "0:00");
+  assert.equal(formatPlaybackTime(65), "1:05");
+  assert.equal(formatPlaybackTime(3661), "1:01:01");
+
+  assert.equal(clampSeekTime(-10, 120), 0);
+  assert.equal(clampSeekTime(150, 120), 120);
+  assert.equal(clampSeekTime(45, 120), 45);
+  assert.equal(clampSeekTime(45, 0), 45);
+  assert.deepEqual(PLAYBACK_SPEEDS, [0.75, 1, 1.25, 1.5, 2]);
+});
+
+test("playback progress persists, ignores <5s, clears near end, and caps at 100 entries", () => {
+  const mem = new Map();
+  const fakeStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+
+  const key = buildPlaybackKey("movie", 42);
+  assert.equal(key, "movie:42");
+
+  savePlaybackProgress(key, 3, 600, fakeStorage);
+  assert.equal(getPlaybackProgress(key, fakeStorage), 0);
+
+  savePlaybackProgress(key, 125.7, 600, fakeStorage);
+  assert.equal(getPlaybackProgress(key, fakeStorage), 125);
+
+  // Near completion (>= 95%) clears saved position
+  savePlaybackProgress(key, 580, 600, fakeStorage);
+  assert.equal(getPlaybackProgress(key, fakeStorage), 0);
+
+  savePlaybackProgress("episode:9", 90, 1200, fakeStorage);
+  clearPlaybackProgress("episode:9", fakeStorage);
+  assert.equal(getPlaybackProgress("episode:9", fakeStorage), 0);
+
+  for (let i = 1; i <= 105; i += 1) {
+    savePlaybackProgress(`movie:${i}`, 30, 600, fakeStorage);
+  }
+  const raw = JSON.parse(mem.get("mediaplus_playback_progress"));
+  assert.equal(Object.keys(raw).length, 100);
+  assert.equal(getPlaybackProgress("movie:105", fakeStorage), 30);
 });

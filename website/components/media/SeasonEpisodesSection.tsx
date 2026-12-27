@@ -58,6 +58,7 @@ export default function SeasonEpisodesSection({
     sortedSeasons[0]?.id || 0
   );
   const [playerState, setPlayerState] = useState<{
+    episodeId: number;
     title: string;
     translations: StreamTranslationItem[];
     telegramUrl: string;
@@ -178,6 +179,7 @@ export default function SeasonEpisodesSection({
                         type: "episode",
                       });
                       setPlayerState({
+                        episodeId: episode.id,
                         title: epTitle,
                         translations: streamable,
                         telegramUrl: episodeLink,
@@ -212,15 +214,58 @@ export default function SeasonEpisodesSection({
           </div>
         )}
       </div>
-      <WebVideoPlayerModal
-        isOpen={Boolean(playerState)}
-        onClose={() => setPlayerState(null)}
-        mediaType="episode"
-        title={playerState?.title || ""}
-        posterUrl={activeSeason?.poster_url || series.poster_url || ""}
-        translations={playerState?.translations || []}
-        telegramUrl={playerState?.telegramUrl || `https://t.me/${targetBotUser}`}
-      />
+      {(() => {
+        const currentIdx = playerState
+          ? episodes.findIndex((ep) => ep.id === playerState.episodeId)
+          : -1;
+        const nextStreamable =
+          currentIdx >= 0 && isStreamActive
+            ? episodes
+                .slice(currentIdx + 1)
+                .map((ep) => ({ ep, streamable: getStreamableTranslations(ep.translations) }))
+                .find((item) => item.streamable.length > 0)
+            : undefined;
+        const handleNextEpisode = nextStreamable
+          ? () => {
+              const ep = nextStreamable.ep;
+              const nextCode = ep.code || ep.display_code || String(ep.id);
+              const nextTitle = `${series.title} (${ep.episode_number}-qism)`;
+              const nextLink = `https://t.me/${targetBotUser}?start=ep_${nextCode}`;
+              saveContinueWatching({
+                id: series.id || ep.id,
+                code: nextCode,
+                title: nextTitle,
+                poster_url: activeSeason?.poster_url || series.poster_url || null,
+                is_series: true,
+                release_year: series.release_year || null,
+                imdb_rating: series.imdb_rating || series.tmdb_rating || null,
+                genres: series.categories?.[0]?.name || "Serial",
+                type: "episode",
+              });
+              setPlayerState({
+                episodeId: ep.id,
+                title: nextTitle,
+                translations: nextStreamable.streamable,
+                telegramUrl: nextLink,
+              });
+            }
+          : undefined;
+        return (
+          <WebVideoPlayerModal
+            isOpen={Boolean(playerState)}
+            onClose={() => setPlayerState(null)}
+            mediaType="episode"
+            title={playerState?.title || ""}
+            posterUrl={activeSeason?.poster_url || series.poster_url || ""}
+            translations={playerState?.translations || []}
+            telegramUrl={playerState?.telegramUrl || `https://t.me/${targetBotUser}`}
+            nextEpisodeLabel={
+              nextStreamable ? `${nextStreamable.ep.episode_number}-qism` : undefined
+            }
+            onNextEpisode={handleNextEpisode}
+          />
+        );
+      })()}
     </section>
   );
 }
