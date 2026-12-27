@@ -79,3 +79,30 @@ def test_main_lifespan_schedules_home_bundle_prewarm():
     root = Path(__file__).resolve().parents[2]
     main_src = (root / "backend" / "app" / "main.py").read_text(encoding="utf-8")
     assert "prewarm_home_bundles" in main_src
+
+
+@pytest.mark.asyncio
+async def test_parallel_home_bundle_instantiates_real_series_service_without_type_error():
+    """Regression test: _build_home_bundle_payload_parallel and _refresh_home_bundle_bg
+    must pass telegram_api when instantiating real SeriesService(SeriesRepository(...))."""
+    from app.api.v1 import pages as pages_mod
+
+    @asynccontextmanager
+    async def _fake_session_ctx():
+        yield MagicMock()
+
+    with (
+        patch("app.infrastructure.db.session.async_session_factory", side_effect=_fake_session_ctx),
+        patch("app.infrastructure.db.repositories.movie_repo.MovieRepositoryImpl.list_movies", new=AsyncMock(return_value=([], 0))),
+        patch("app.infrastructure.db.repositories.series_repository.SeriesRepository.get_all_series", new=AsyncMock(return_value=([], 0))),
+        patch("app.api.v1.pages.list_pages", new=AsyncMock(return_value={"items": [], "total": 0})),
+        patch("app.api.v1.collections.fetch_active_collections", new=AsyncMock(return_value=[])),
+    ):
+        bundle = await pages_mod._build_home_bundle_payload_parallel("published", False, concurrency=4)
+        assert bundle["movies"] == []
+        assert bundle["series"] == []
+
+        await pages_mod._refresh_home_bundle_bg("cache:pages:home-bundle:regression", "published", False)
+        cached = await pages_mod.get_cache("cache:pages:home-bundle:regression")
+        assert cached is not None
+        assert cached["payload"]["series"] == []

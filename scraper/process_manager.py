@@ -121,6 +121,15 @@ class ProcessManager:
                 self.current_action = clean_step
             elif "qism yuklanmoqda" in lower or "qism bazaga saqlandi" in lower or "qism saqlandi" in lower:
                 self.current_action = line
+                m_ep_prog = re.search(r"qism:\s*(\d+)/(\d+).*?yuklangan:\s*(\d+)", lower)
+                if m_ep_prog:
+                    ep_tot = int(m_ep_prog.group(2))
+                    ep_done = int(m_ep_prog.group(3))
+                    self._set_progress(ep_done, ep_tot)
+                else:
+                    m_saved_prog = re.search(r"\((\d+)/(\d+)\)", line)
+                    if m_saved_prog:
+                        self._set_progress(int(m_saved_prog.group(1)), int(m_saved_prog.group(2)))
             elif "muvaffaqiyatli saqlandi" in lower or "yuklab bo'lmadi" in lower:
                 # finished the current item -> count it as done
                 self._set_progress(self.progress["current"] + 1, max(self.progress["total"], self.progress["current"] + 1))

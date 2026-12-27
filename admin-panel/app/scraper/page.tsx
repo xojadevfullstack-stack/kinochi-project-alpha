@@ -1545,7 +1545,7 @@ export default function ScraperPage() {
             <div className="space-y-3 flex-1 flex flex-col">
               <div>
                 <p className="text-xs text-text-secondary">
-                  Uzmovi, Asilmedia, AniToob va Animeelar manbalaridan to'g'ridan-to'g'ri qidirish, dublikatni tekshirish va bir klikda yuklash.
+                  Uzmovi, Asilmedia, Kinochilar, AniToob va Animeelar manbalaridan to'g'ridan-to'g'ri qidirish, dublikatni tekshirish va bir klikda yuklash.
                 </p>
               </div>
 

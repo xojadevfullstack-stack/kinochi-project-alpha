@@ -175,3 +175,130 @@ async def test_kinochilar_missing_hash_returns_none_not_tuple():
             assert not isinstance(res, tuple)
             assert item.status == "needs_review"
             assert item.error_message == "missing_start_hash"
+
+
+@pytest.mark.asyncio
+async def test_search_sites_supports_kinochilar():
+    """Verify search_sites dispatches to _search_kinochilar when source='kinochilar' or 'all'."""
+    from scraper.site_search import search_sites
+    from scraper.duplicate_checker import DuplicateCheckResult
+    from scraper.queue_manager import QueueItem
+    from unittest.mock import AsyncMock
+
+    fake_item = QueueItem(
+        id="kinochilar_6882",
+        source="kinochilar",
+        source_id="6882",
+        title="Venom",
+        original_title=None,
+        year=2018,
+        media_type="movie",
+        url="https://kinochilar.com/tarjima-kinolar/6882-venom-uzbek-tilida.html",
+        poster_url="https://kinochilar.com/uploads/6882.jpg",
+        payload={"quality_tag": "1080p"},
+    )
+    mock_checker = MagicMock()
+    mock_checker.check = AsyncMock(return_value=DuplicateCheckResult(is_duplicate=False))
+    mock_qm = MagicMock()
+    mock_qm.get_item_async = AsyncMock(return_value=None)
+
+    with patch("scraper.site_search._search_kinochilar", new=AsyncMock(return_value=[fake_item]), create=True):
+        results = await search_sites("venom", source="kinochilar", checker=mock_checker, qm=mock_qm)
+        assert len(results) == 1
+        assert results[0]["id"] == "kinochilar_6882"
+        assert results[0]["source"] == "kinochilar"
+        assert results[0]["title"] == "Venom"
+        assert results[0]["code"] == "6882"
+
+
+def test_matches_series_video_accepts_item_title_keywords():
+    """Verify matches_series_video matches donor video caption 'Jek Richer 2-qism' even when TMDb enriched title is 'Reacher'."""
+    from scraper.telethon_moderator_pipeline import matches_series_video
+    from scraper.queue_manager import QueueItem
+
+    item = QueueItem(
+        id="kinochilar_11395",
+        source="kinochilar",
+        source_id="11395",
+        title="Jek Richer",
+        original_title="Reacher",
+        year=2022,
+        media_type="series",
+        url="https://kinochilar.com/tarjima-seriallar/11395-jek-richer-barcha-qismlar-uzbek-tilida.html",
+    )
+
+    msg = MagicMock()
+    msg.id = 306700
+    msg.video = MagicMock()
+    msg.file.name = "video_11395_720_ep2.mp4"
+    msg.text = "🎬 Jek Richer barcha qismlar Uzbek tilida\n🔢 1-Mavsum, 2-qism"
+
+    assert matches_series_video(msg, "Reacher", 2, 15, item=item) is True
+    assert item.status != "needs_review"
+
+
+def test_clean_translated_title_output_strips_gemini_chatter():
+    """Verify clean_translated_title_output strips explanatory preamble and extracts the actual title."""
+    from app.infrastructure.external.translator import clean_translated_title_output
+
+    raw = 'Xalqaro bozor uchun inglizcha nomi "Ode to My Father" bo\'lgan ushbu film O\'zbekistonda ko\'pincha asl ma\'nosiga yaqin tarjima qilinadi.\n\nOtamga qasida'
+    assert clean_translated_title_output(raw, fallback="Otamga qasida") == "Otamga qasida"
+
+    raw_single = 'Xalqaro bozor uchun inglizcha nomi "Ode to My Father" bo\'lgan ushbu film O\'zbekistonda ko\'pincha asl ma\'nosiga yaqin tarjima qilinadi. Otamga qasida'
+    assert clean_translated_title_output(raw_single, fallback="Otamga qasida") == "Otamga qasida"
+
+
+@pytest.mark.asyncio
+async def test_reopen_series_episodes_card_resends_start_hash_when_card_turns_to_quality_buttons():
+    """Verify _reopen_series_episodes_card re-opens the episodes grid when @kinochilar_fast_bot overwrites the card with quality buttons."""
+    from scraper.telethon_moderator_pipeline import TelethonModeratorPipeline
+    from scraper.queue_manager import QueueItem
+    from unittest.mock import AsyncMock
+
+    pipeline = TelethonModeratorPipeline.__new__(TelethonModeratorPipeline)
+    pipeline.client = MagicMock()
+
+    # Initial card was overwritten in-place into quality buttons [['1080p']]
+    overwritten_card = MagicMock()
+    overwritten_card.id = 307018
+    b_q = MagicMock()
+    b_q.text = "1080p"
+    overwritten_card.buttons = [[b_q]]
+
+    # After re-sending /start <hash>, bot returns a card with ["Qismlar ro'yxati"]
+    sent_msg = MagicMock()
+    sent_msg.id = 307050
+
+    b_list = MagicMock()
+    b_list.text = "Qismlar ro'yxati"
+    list_card = MagicMock()
+    list_card.id = 307051
+    list_card.buttons = [[b_list]]
+    list_card.click = AsyncMock()
+
+    # After clicking ["Qismlar ro'yxati"], card edits into ['1-qism', '2-qism', ...]
+    b_ep1 = MagicMock()
+    b_ep1.text = "1-qism"
+    b_ep2 = MagicMock()
+    b_ep2.text = "2-qism"
+    grid_card = MagicMock()
+    grid_card.id = 307051
+    grid_card.buttons = [[b_ep1, b_ep2]]
+
+    pipeline.client.get_messages = AsyncMock(side_effect=[overwritten_card, grid_card])
+    pipeline.client.send_message = AsyncMock(return_value=sent_msg)
+
+    with patch("scraper.telethon_moderator_pipeline.poll_new_messages", new=AsyncMock(return_value=[list_card])):
+        new_card, new_grid_id = await pipeline._reopen_series_episodes_card(
+            target_bot="kinochilar_fast_bot",
+            episodes_grid_msg_id=307018,
+            queries_to_try=["/start o3wdydVgDp4"],
+            s_num=1,
+            season_entries=[(1, None, None, "1-Mavsum")],
+        )
+        assert new_card is grid_card
+        assert new_grid_id == 307051
+        pipeline.client.send_message.assert_called_once_with("kinochilar_fast_bot", "/start o3wdydVgDp4")
+
+
+

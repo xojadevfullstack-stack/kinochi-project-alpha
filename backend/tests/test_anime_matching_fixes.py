@@ -55,6 +55,11 @@ def test_anime_title_map_mappings():
     assert ANIME_TITLE_MAP["world's end harem"]["tmdb_id"] == 103409
     assert ANIME_TITLE_MAP["world's end harem"]["type"] == "tv"
 
+    # Ishlayotgan yovuz qirol -> The Demon King Who Lost His Job (失业魔王, TMDb 283322)
+    assert "ishlayotgan yovuz qirol" in ANIME_TITLE_MAP
+    assert ANIME_TITLE_MAP["ishlayotgan yovuz qirol"]["tmdb_id"] == 283322
+    assert ANIME_TITLE_MAP["ishlayotgan yovuz qirol"]["type"] == "tv"
+
 def test_anime_season_extraction():
     """Verify season number is accurately parsed from anime titles."""
     from scraper.telethon_moderator_pipeline import extract_season_number_from_text

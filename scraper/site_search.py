@@ -16,6 +16,7 @@ from scraper.site_parser import (
     _extract_uzmovi_items_from_html,
     _extract_asilmedia_items_from_html,
 )
+from scraper.kinochilar_parser import _extract_kinochilar_items_from_html
 from scraper.animeelar_parser import search_animeelar_async
 from scraper.anitoob_parser import search_anitoob_async
 from scraper.duplicate_checker import DuplicateChecker
@@ -52,6 +53,20 @@ async def _search_asilmedia(session: aiohttp.ClientSession, query: str) -> List[
     return []
 
 
+async def _search_kinochilar(session: aiohttp.ClientSession, query: str) -> List[QueueItem]:
+    url = f"https://kinochilar.com/index.php?do=search&subaction=search&story={urllib.parse.quote(query)}"
+    try:
+        async with session.get(url, headers=HEADERS, timeout=aiohttp.ClientTimeout(total=12)) as resp:
+            if resp.status == 200:
+                html = await resp.text(errors="ignore")
+                return _extract_kinochilar_items_from_html(html)
+            else:
+                logger.warning(f"Kinochilar search HTTP {resp.status} for query '{query}'")
+    except Exception as e:
+        logger.error(f"Error searching Kinochilar for '{query}': {e}")
+    return []
+
+
 async def search_sites(
     query: str,
     source: str = "all",
@@ -60,7 +75,7 @@ async def search_sites(
 ) -> List[Dict[str, Any]]:
     """
     Saytlardan kino/seriallarni qidiradi va bazadagi holati bilan boyitadi.
-    source: 'all', 'uzmovi', 'asilmedia'
+    source: 'all', 'uzmovi', 'asilmedia', 'kinochilar', 'anitoob', 'animeelar'
     """
     clean_q = query.strip()
     if not clean_q or len(clean_q) < 2:
@@ -79,6 +94,8 @@ async def search_sites(
             tasks.append(_search_uzmovi(session, clean_q))
         if source in ("all", "asilmedia"):
             tasks.append(_search_asilmedia(session, clean_q))
+        if source in ("all", "kinochilar"):
+            tasks.append(_search_kinochilar(session, clean_q))
         if source in ("all", "animeelar"):
             tasks.append(search_animeelar_async(clean_q, session))
         if source in ("all", "anitoob"):

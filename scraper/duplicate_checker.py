@@ -447,9 +447,16 @@ class DuplicateChecker:
         cand_orig_slug = to_slug(original_title) if original_title else ""
 
         # Qaysi ro'yxatlarni tekshiramiz? media_type berilgan bo'lsa, qat'iy o'z turi bo'yicha tekshiriladi
+        is_candidate_series = (
+            media_type in ("series", "serial")
+            or (episodes_count is not None and episodes_count > 1)
+            or bool(re.search(r"\b(s\d+|fasl|mavsum|sezon|series)\b", title, re.IGNORECASE))
+        )
         db_items: List[Dict[str, Any]] = []
-        if media_type == "movie":
+        if media_type == "movie" and not is_candidate_series:
             db_items = self._movies
+        elif is_candidate_series:
+            db_items = self._series
         elif media_type == "series":
             db_items = self._series
         else:

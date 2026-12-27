@@ -6,7 +6,7 @@ from app.infrastructure.db.session import async_session_factory
 from app.infrastructure.db.models.watch_history import WatchHistoryModel
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import SeriesModel, SeasonModel, EpisodeModel
-from app.infrastructure.db.query_filters import published_only
+from app.infrastructure.db.query_filters import exclude_adult_media, published_only
 from app.api.v1.pages import get_cache, set_cache
 import json
 
@@ -47,20 +47,20 @@ async def get_user_recommendations(user_id: int):
                     genre_scores[cat.name] += weight
                     
             elif rec.episode:
+                if not rec.episode.season or not rec.episode.season.series:
+                    continue
                 # We aggregate series stats first
                 series = rec.episode.season.series
+                stats = series_episode_stats[series.id]
+                if "series" not in stats:
+                    stats["series"] = series
                 if rec.status == "completed":
-                    series_episode_stats[series.id]["completed"] += 1
-                
-                # We need total episodes for the series. We can query it or rely on a field.
-                # Actually we can just count episodes for that series.
-                # But for performance, let's just use the tracked stats and add them later.
-                if series.id not in series_episode_stats:
-                    series_episode_stats[series.id]["series"] = series
+                    stats["completed"] += 1
                     
         # Process series stats
         for s_id, stats in series_episode_stats.items():
-            if "series" not in stats: continue
+            if "series" not in stats:
+                continue
             series = stats["series"]
             # To get total episodes properly, we might need a separate query. For simplicity here:
             total_episodes_q = await session.execute(
@@ -100,6 +100,7 @@ async def get_user_recommendations(user_id: int):
                 .limit(5)
             )
             m_stmt = published_only(m_stmt, MovieModel)
+            m_stmt = exclude_adult_media(m_stmt, MovieModel)
             m_res = await session.execute(m_stmt)
             movies = m_res.scalars().all()
             
@@ -120,6 +121,7 @@ async def get_user_recommendations(user_id: int):
                 .limit(5)
             )
             s_stmt = published_only(s_stmt, SeriesModel)
+            s_stmt = exclude_adult_media(s_stmt, SeriesModel)
             s_res = await session.execute(s_stmt)
             series = s_res.scalars().all()
             
@@ -135,11 +137,13 @@ async def get_user_recommendations(user_id: int):
             # Fallback to trending/latest (published only)
             m_stmt = select(MovieModel).options(selectinload(MovieModel.categories)).order_by(desc(MovieModel.created_at)).limit(5)
             m_stmt = published_only(m_stmt, MovieModel)
+            m_stmt = exclude_adult_media(m_stmt, MovieModel)
             m_res = await session.execute(m_stmt)
             movies = m_res.scalars().all()
             
             s_stmt = select(SeriesModel).options(selectinload(SeriesModel.categories)).order_by(desc(SeriesModel.created_at)).limit(5)
             s_stmt = published_only(s_stmt, SeriesModel)
+            s_stmt = exclude_adult_media(s_stmt, SeriesModel)
             s_res = await session.execute(s_stmt)
             series = s_res.scalars().all()
             

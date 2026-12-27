@@ -1,16 +1,34 @@
 from aiogram import Router, F
 from aiogram.filters import StateFilter
-from aiogram.types import Message, CallbackQuery, WebAppInfo
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InlineQuery,
+    InlineQueryResultArticle,
+    InlineQueryResultsButton,
+    InputTextMessageContent,
+    Message,
+    WebAppInfo,
+)
 from services.api_client import api_client
-from keyboards.inline import build_search_results_keyboard
-from utils.movie_sender import send_movie_to_user
 from config import settings
+from urllib.parse import quote_plus
 import html
 import logging
 
 logger = logging.getLogger(__name__)
 
 router = Router()
+
+
+def _build_req_tmdb_callback_data(media_type: str, media_id: object, title: str) -> str:
+    """Build a Telegram-safe req_tmdb callback_data strictly within 64 UTF-8 bytes."""
+    prefix = f"req_tmdb:{media_type}:{media_id}:"
+    max_title_bytes = max(0, 64 - len(prefix.encode("utf-8")))
+    clean_title = (title or "").replace(":", "")
+    safe_title = clean_title.encode("utf-8")[:max_title_bytes].decode("utf-8", errors="ignore")
+    return f"{prefix}{safe_title}"
 
 @router.message(StateFilter(None), F.text & ~F.text.startswith("/") & (F.chat.type == "private"))
 async def handle_search_query(message: Message):
@@ -87,7 +105,7 @@ async def handle_search_query(message: Message):
                 slug = it.get("code") or str(it.get("id"))
                 buttons.append([InlineKeyboardButton(text=f"🌌 {title}", url=f"{base_site}/collections/{slug}")])
 
-        buttons.append([InlineKeyboardButton(text="🌐 Saytda to'liq qidirish", url=f"{base_site}/search?q={query}")])
+        buttons.append([InlineKeyboardButton(text="🌐 Saytda to'liq qidirish", url=f"{base_site}/search?q={quote_plus(query)}")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
         await message.answer(
             f"🔍 <b>'{html.escape(query)}'</b> bo'yicha bazamizdan topilgan natijalar:\n\n"
@@ -116,12 +134,10 @@ async def handle_search_query(message: Message):
             cnt = it.get("request_count", 0)
             cnt_str = f" • {cnt} so'rov" if cnt > 0 else ""
             
-            # Short safe title for callback data (max 20 chars to fit within 64 byte limit)
-            safe_cb_title = e_title[:20].replace(":", "")
             buttons.append([
                 InlineKeyboardButton(
                     text=f"📥 {e_title[:22]}{y_str}{cnt_str}",
-                    callback_data=f"req_tmdb:{e_type}:{e_id}:{safe_cb_title}"
+                    callback_data=_build_req_tmdb_callback_data(e_type, e_id, e_title),
                 )
             ])
 
@@ -271,14 +287,6 @@ async def handle_collection_view(callback: CallbackQuery):
 
 
 # ── Telegram Inline Search Handler ──────────────────────────────────
-from aiogram.types import (
-    InlineQuery,
-    InlineQueryResultArticle,
-    InputTextMessageContent,
-    InlineKeyboardMarkup,
-    InlineKeyboardButton,
-    InlineQueryResultsButton,
-)
 
 @router.inline_query()
 async def handle_inline_search(inline_query: InlineQuery):
@@ -378,7 +386,7 @@ async def handle_inline_search(inline_query: InlineQuery):
                             parse_mode="HTML"
                         ),
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                            [InlineKeyboardButton(text=f"📥 Qo'shishni so'rash ({req_cnt} ta so'rov)", callback_data=f"req_tmdb:{e_type}:{e_id}:{e_title[:20].replace(':', '')}")],
+                            [InlineKeyboardButton(text=f"📥 Qo'shishni so'rash ({req_cnt} ta so'rov)", callback_data=_build_req_tmdb_callback_data(e_type, e_id, e_title))],
                             [InlineKeyboardButton(text="🌐 Saytda to'liq ko'rish / so'rash", url=f"{base_site}/requests")]
                         ])
                     )
