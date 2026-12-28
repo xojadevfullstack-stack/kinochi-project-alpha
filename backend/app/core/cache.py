@@ -150,12 +150,14 @@ async def invalidate_media_cache(media_type: str = "all") -> None:
         await delete_cache_pattern("cache:search:*")
         await delete_cache_pattern("cache:collections:*")
         await delete_cache_pattern("cache:pages:*")
+        await delete_cache_pattern("cache:featured:*")
     elif media_type in ("series", "season", "episode"):
         await delete_cache_pattern("cache:series:*")
         await delete_cache_pattern("cache:episode:*")
         await delete_cache_pattern("cache:search:*")
         await delete_cache_pattern("cache:collections:*")
         await delete_cache_pattern("cache:pages:*")
+        await delete_cache_pattern("cache:featured:*")
     else:
         await delete_cache_pattern("cache:movies:*")
         await delete_cache_pattern("cache:series:*")

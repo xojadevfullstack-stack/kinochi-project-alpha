@@ -4,6 +4,7 @@ import { fetchApi } from "@/lib/api";
 import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
+import HeroCarousel from "@/components/home/HeroCarousel";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -37,6 +38,7 @@ export default async function MoviesListPage({
   let movies: CatalogItem[] = [];
   let total = 0;
   let categories: Category[] = [];
+  let heroItems: any[] = [];
   const pageSize = 36;
   
   try {
@@ -52,7 +54,7 @@ export default async function MoviesListPage({
       excludeAnime: true,
     });
 
-    const [moviesData, categoriesData] = await Promise.all([
+    const [moviesData, categoriesData, heroData] = await Promise.all([
       fetchApi(query).catch((e) => {
         console.error("fetch movies failed:", e);
         return { items: [], total: 0 };
@@ -61,10 +63,12 @@ export default async function MoviesListPage({
         console.error("fetch categories failed:", e);
         return [];
       }),
+      fetchApi("/featured/hero/movie").catch(() => ({ items: [] })),
     ]);
     movies = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
     total = moviesData?.total ?? movies.length;
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
+    heroItems = Array.isArray(heroData?.items) ? heroData.items : [];
   } catch (error) {
     console.error("Failed to fetch movies or categories:", error);
   }
@@ -97,6 +101,12 @@ export default async function MoviesListPage({
             <LiveSearch placeholder="Kinolardan qidirish..." className="w-full" />
           </div>
         </div>
+
+        {heroItems.length > 0 && !searchParams.search && (
+          <div className="-mx-gutter">
+            <HeroCarousel items={heroItems} />
+          </div>
+        )}
 
         {/* Unified Compact Filtrlar Bar (Bo'limlar, Turi, Janrlar, Yillar) */}
         <section className="relative z-20 space-y-3">

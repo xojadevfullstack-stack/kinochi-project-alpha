@@ -55,8 +55,28 @@ interface DashboardStats {
   recent_items: RecentItem[];
 }
 
+interface MissedSearchItem {
+  query_norm: string;
+  query_display: string;
+  miss_count: number;
+  last_searched_at?: string | null;
+}
+
+interface ActionCenterData {
+  draft_movies_count: number;
+  draft_series_count: number;
+  missing_poster_movies: number;
+  missing_trailer_movies: number;
+  open_reports_count: number;
+  pending_requests_count: number;
+  rejected_count: number;
+  donor_issues_count: number;
+  top_missed_searches: MissedSearchItem[];
+}
+
 export default function Dashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [actionCenter, setActionCenter] = useState<ActionCenterData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,8 +84,12 @@ export default function Dashboard() {
     if (!silent) setLoading(true);
     setError(null);
     try {
-      const data = await fetchApi("/statistics/dashboard");
+      const [data, acData] = await Promise.all([
+        fetchApi("/statistics/dashboard"),
+        fetchApi("/statistics/action-center").catch(() => null),
+      ]);
       setStats(data);
+      if (acData) setActionCenter(acData);
     } catch (err: any) {
       if (!silent) setError(err.message || "Statistikalarni yuklab bo'lmadi");
     } finally {
@@ -217,6 +241,87 @@ export default function Dashboard() {
           <span>3) Video faylni sudrab tashlang</span>
         </div>
       </section>
+
+      {/* Action Center ("Diqqat talab qiladi") + Top Missed Searches */}
+      {actionCenter && (
+        <section className="glass-panel rounded-2xl p-4 sm:p-5 mb-6 sm:mb-8 border border-[#E50914]/20">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 className="font-display text-base sm:text-lg font-bold text-text-primary flex items-center gap-2">
+              <span className="material-symbols-outlined text-[#E50914] text-xl">notifications_active</span>
+              Diqqat talab qiladi
+            </h3>
+            <Link
+              href="/featured"
+              className="text-[11px] font-bold uppercase tracking-wider text-[#E50914] hover:underline flex items-center gap-1"
+            >
+              Vitrina &amp; TOP 10
+              <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            {[
+              { label: "Qoralama kinolar", count: actionCenter.draft_movies_count, href: "/movies?status=pending", icon: "movie" },
+              { label: "Qoralama seriallar", count: actionCenter.draft_series_count, href: "/series", icon: "live_tv" },
+              { label: "Ochiq shikoyatlar", count: actionCenter.open_reports_count, href: "/reports", icon: "report_problem" },
+              { label: "Yangi so'rovlar", count: actionCenter.pending_requests_count, href: "/requests", icon: "add_to_queue" },
+              { label: "Rad etilganlar", count: actionCenter.rejected_count, href: "/rejected", icon: "rule_folder" },
+              { label: "Donor xatolari", count: actionCenter.donor_issues_count, href: "/donor-channels", icon: "hub" },
+            ].map((item) => {
+              const hot = item.count > 0;
+              return (
+                <Link
+                  key={item.label}
+                  href={item.href}
+                  className={`p-3 rounded-xl border transition flex flex-col gap-1 ${
+                    hot
+                      ? "bg-[#E50914]/10 border-[#E50914]/35 hover:border-[#E50914]"
+                      : "bg-white/[0.02] border-white/10 hover:border-white/25"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className={`material-symbols-outlined text-base ${hot ? "text-[#E50914]" : "text-text-secondary"}`}>
+                      {item.icon}
+                    </span>
+                    <span className={`font-display text-lg font-black leading-none ${hot ? "text-white" : "text-text-secondary"}`}>
+                      {item.count}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-medium text-text-secondary truncate">{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 pt-3 border-t border-white/5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-3 text-text-secondary flex-wrap">
+              <Link href="/audit" className="hover:text-white transition">
+                Postersiz kinolar: <strong className="text-white">{actionCenter.missing_poster_movies}</strong>
+              </Link>
+              <span className="text-white/20">•</span>
+              <Link href="/audit" className="hover:text-white transition">
+                Treylersiz kinolar: <strong className="text-white">{actionCenter.missing_trailer_movies}</strong>
+              </Link>
+            </div>
+
+            {actionCenter.top_missed_searches.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-text-secondary">Topilmagan qidiruvlar:</span>
+                {actionCenter.top_missed_searches.slice(0, 6).map((m) => (
+                  <Link
+                    key={m.query_norm}
+                    href="/requests"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/5 hover:bg-[#E50914]/20 border border-white/10 hover:border-[#E50914]/50 text-[11px] text-white transition"
+                  >
+                    <span className="truncate max-w-[140px]">{m.query_display}</span>
+                    <span className="text-[#E50914] font-bold">×{m.miss_count}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Metrics Grid */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-6 sm:mb-8">

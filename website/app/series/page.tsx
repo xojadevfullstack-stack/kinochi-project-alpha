@@ -4,6 +4,7 @@ import { fetchApi } from "@/lib/api";
 import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
+import HeroCarousel from "@/components/home/HeroCarousel";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -37,6 +38,7 @@ export default async function SeriesListPage({
   let seriesList: CatalogItem[] = [];
   let total = 0;
   let categories: Category[] = [];
+  let heroItems: any[] = [];
   const pageSize = 36;
   
   try {
@@ -52,7 +54,7 @@ export default async function SeriesListPage({
       excludeAnime: true,
     });
 
-    const [seriesData, categoriesData] = await Promise.all([
+    const [seriesData, categoriesData, heroData] = await Promise.all([
       fetchApi(query).catch((e) => {
         console.error("fetch series failed:", e);
         return { items: [], total: 0 };
@@ -61,10 +63,12 @@ export default async function SeriesListPage({
         console.error("fetch categories failed:", e);
         return [];
       }),
+      fetchApi("/featured/hero/series").catch(() => ({ items: [] })),
     ]);
     seriesList = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
     total = seriesData?.total ?? seriesList.length;
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
+    heroItems = Array.isArray(heroData?.items) ? heroData.items : [];
   } catch (error) {
     console.error("Failed to fetch series or categories:", error);
   }
@@ -97,6 +101,12 @@ export default async function SeriesListPage({
             <LiveSearch placeholder="Seriallardan qidirish..." className="w-full" />
           </div>
         </div>
+
+        {heroItems.length > 0 && !searchParams.search && (
+          <div className="-mx-gutter">
+            <HeroCarousel items={heroItems} />
+          </div>
+        )}
 
         {/* Unified Compact Filtrlar Bar (Bo'limlar, Turi, Janrlar, Yillar) */}
         <section className="relative z-20 space-y-3">

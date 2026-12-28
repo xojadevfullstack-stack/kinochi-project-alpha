@@ -5,6 +5,7 @@ import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import BackButton from "@/components/BackButton";
+import HeroCarousel from "@/components/home/HeroCarousel";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -34,6 +35,7 @@ export default async function CartoonsListPage({
   let cartoons: CatalogItem[] = [];
   let total = 0;
   let categories: any[] = [];
+  let heroItems: any[] = [];
   const pageSize = 36;
 
   try {
@@ -46,13 +48,14 @@ export default async function CartoonsListPage({
       sort: searchParams.sort,
     };
 
-    const [moviesData, seriesData, categoriesData] = await Promise.all([
+    const [moviesData, seriesData, categoriesData, heroData] = await Promise.all([
       fetchApi(buildCatalogListQuery("/movies", common)).catch((e) => {
         console.error("fetch cartoons failed:", e);
         return { items: [], total: 0 };
       }),
       fetchApi(buildCatalogListQuery("/series", common)).catch(() => ({ items: [], total: 0 })),
       fetchApi("/categories").catch(() => []),
+      fetchApi("/featured/hero/cartoon").catch(() => ({ items: [] })),
     ]);
 
     const mItems = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
@@ -61,6 +64,7 @@ export default async function CartoonsListPage({
     cartoons = sortCombinedCatalogItems([...mItems, ...sItems], searchParams.sort);
     total = (moviesData?.total || 0) + (seriesData?.total || 0);
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
+    heroItems = Array.isArray(heroData?.items) ? heroData.items : [];
   } catch (err) {
     console.error("Failed to load cartoons:", err);
   }
@@ -92,6 +96,12 @@ export default async function CartoonsListPage({
             <LiveSearch placeholder="Multfilmlardan qidirish..." className="w-full" />
           </div>
         </div>
+
+        {heroItems.length > 0 && !searchParams.search && (
+          <div className="-mx-gutter">
+            <HeroCarousel items={heroItems} />
+          </div>
+        )}
 
         {/* Filter Bar */}
         <section className="relative z-20 space-y-3">

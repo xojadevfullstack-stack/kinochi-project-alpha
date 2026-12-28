@@ -144,6 +144,8 @@ async def test_featured_crud_and_smart_merge_api(db_session: AsyncSession):
     app.dependency_overrides[get_db_session] = _override_db
     app.dependency_overrides[get_current_admin] = _override_admin
     try:
+        from app.core.cache import clear_memory_cache
+        clear_memory_cache()
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             # 1. Empty state -> pure smart auto for hero & top10 across categories
             r0 = await client.get("/api/v1/featured/resolved")

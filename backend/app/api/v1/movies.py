@@ -561,6 +561,49 @@ async def get_movie(
     return movie
 
 
+from typing import Literal
+from pydantic import BaseModel, Field
+
+
+class BulkMovieStatusRequest(BaseModel):
+    movie_ids: list[int] = Field(..., min_length=1, max_length=100)
+    publish_status: Literal["published", "draft", "pending"]
+
+
+@router.post("/bulk-status")
+async def bulk_update_movie_status(
+    payload: BulkMovieStatusRequest,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Bulk update publish_status for multiple movies in a single request (Admin only)."""
+    from app.core.request_fulfillment import fulfill_matching_requests
+
+    unique_ids = sorted({int(mid) for mid in payload.movie_ids if int(mid) > 0})
+    if not unique_ids:
+        raise HTTPException(status_code=400, detail="Hech qanday kino ID berilmadi")
+
+    rows = list((await db.execute(select(MovieModel).where(MovieModel.id.in_(unique_ids)))).scalars().all())
+    for m in rows:
+        m.publish_status = payload.publish_status
+        if payload.publish_status == "published":
+            await fulfill_matching_requests(
+                db,
+                media_type="movie",
+                title=m.title,
+                original_title=getattr(m, "original_title", None),
+                tmdb_id=getattr(m, "tmdb_id", None),
+                media_id=m.id,
+                code=getattr(m, "short_code", None) or getattr(m, "code", None),
+            )
+    await db.commit()
+    await delete_cache_pattern("cache:movies:*")
+    await delete_cache_pattern("cache:search:*")
+    await delete_cache_pattern("cache:pages:*")
+    await delete_cache_pattern("cache:featured:*")
+    return {"success": True, "updated_count": len(rows), "publish_status": payload.publish_status}
+
+
 @router.put("/{movie_id}", response_model=MovieResponse)
 @limiter.limit("20/minute")
 async def update_movie(
@@ -611,7 +654,17 @@ async def update_movie(
             logger.warning("Movie topic rename failed for %s: %s", movie_id, topic_err)
     if data.get("publish_status") == "published":
         from app.core.channel_announcer import maybe_enqueue_channel_announcement
+        from app.core.request_fulfillment import fulfill_matching_requests
         await maybe_enqueue_channel_announcement(db, media_type="movie", media_id=movie_id)
+        await fulfill_matching_requests(
+            db,
+            media_type="movie",
+            title=updated_movie.title,
+            original_title=getattr(updated_movie, "original_title", None),
+            tmdb_id=getattr(updated_movie, "tmdb_id", None),
+            media_id=updated_movie.id,
+            code=getattr(updated_movie, "short_code", None) or getattr(updated_movie, "code", None),
+        )
         await db.commit()
 
     if "tmdb_id" in data or "poster_url" in data:

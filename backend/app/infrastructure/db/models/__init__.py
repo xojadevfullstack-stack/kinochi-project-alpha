@@ -33,6 +33,7 @@ from app.infrastructure.db.models.channel_digest import ChannelDigestEntryModel
 from app.infrastructure.db.models.support import SupportSettingsModel
 from app.infrastructure.db.models.donor_channel import DonorChannelModel
 from app.infrastructure.db.models.featured_slot import FeaturedSlotModel
+from app.infrastructure.db.models.search_miss import SearchMissLogModel
 
 __all__ = [
     "CategoryModel",
@@ -74,4 +75,5 @@ __all__ = [
     "SupportSettingsModel",
     "DonorChannelModel",
     "FeaturedSlotModel",
+    "SearchMissLogModel",
 ]

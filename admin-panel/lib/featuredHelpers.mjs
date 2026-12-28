@@ -170,3 +170,38 @@ export function serializePinnedItems(pinnedMap) {
 export function isTabDirty(currentMap, savedMap) {
   return JSON.stringify(serializePinnedItems(currentMap)) !== JSON.stringify(serializePinnedItems(savedMap));
 }
+
+export function buildPresetPinnedMap(pool, preset, maxSlots = MAX_SLOTS) {
+  const list = Array.isArray(pool) ? [...pool].filter(Boolean) : [];
+  const seen = new Set();
+  const deduped = [];
+  for (const item of list) {
+    const key = mediaKey(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(item);
+  }
+
+  deduped.sort((a, b) => {
+    if (preset === "views") {
+      const diff = Number(b.views_count || 0) - Number(a.views_count || 0);
+      if (diff !== 0) return diff;
+    } else if (preset === "latest") {
+      const yDiff = Number(b.release_year || 0) - Number(a.release_year || 0);
+      if (yDiff !== 0) return yDiff;
+      const tDiff = String(b.created_at || "").localeCompare(String(a.created_at || ""));
+      if (tDiff !== 0) return tDiff;
+    } else {
+      // default: imdb
+      const rDiff = Number(b.imdb_rating || b.tmdb_rating || 0) - Number(a.imdb_rating || a.tmdb_rating || 0);
+      if (rDiff !== 0) return rDiff;
+    }
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
+
+  const map = {};
+  deduped.slice(0, maxSlots).forEach((item, idx) => {
+    map[idx + 1] = { ...item, slot_position: idx + 1, slot_source: "manual" };
+  });
+  return map;
+}

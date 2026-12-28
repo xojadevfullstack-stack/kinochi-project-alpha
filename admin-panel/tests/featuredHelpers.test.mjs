@@ -10,6 +10,7 @@ import {
   unpinPosition,
   serializePinnedItems,
   isTabDirty,
+  buildPresetPinnedMap,
 } from "../lib/featuredHelpers.mjs";
 
 const makePool = (count = 12) =>
@@ -106,4 +107,17 @@ test("unpinPosition, serializePinnedItems, extractPinnedMap, and isTabDirty", ()
   assert.deepEqual(serializePinnedItems(unpinned), [
     { position: 1, media_type: "movie", media_id: 7 },
   ]);
+});
+
+test("buildPresetPinnedMap sorts by imdb, views, and latest without duplicates", () => {
+  const pool = [
+    { id: 1, is_series: false, title: "Old Hit", imdb_rating: 9.1, views_count: 100, release_year: 2010 },
+    { id: 2, is_series: false, title: "Viral", imdb_rating: 6.5, views_count: 900, release_year: 2022 },
+    { id: 3, is_series: true, title: "Newest", imdb_rating: 7.4, views_count: 50, release_year: 2026 },
+    { id: 1, is_series: false, title: "Old Hit Dup", imdb_rating: 9.1, views_count: 100, release_year: 2010 },
+  ];
+  assert.equal(buildPresetPinnedMap(pool, "imdb", 3)[1].id, 1);
+  assert.equal(buildPresetPinnedMap(pool, "views", 3)[1].id, 2);
+  assert.equal(buildPresetPinnedMap(pool, "latest", 3)[1].id, 3);
+  assert.equal(Object.keys(buildPresetPinnedMap(pool, "imdb", 10)).length, 3);
 });

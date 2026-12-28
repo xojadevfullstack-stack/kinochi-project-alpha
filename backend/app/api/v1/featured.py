@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_admin, get_db_session
-from app.core.cache import delete_cache_pattern
+from app.core.cache import delete_cache_pattern, get_cache, set_cache
 from app.core.curation import (
     MAX_SLOTS,
     VALID_CATEGORIES,
@@ -62,9 +62,34 @@ async def get_resolved_featured(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Return smartly merged Hero & Top 10 slots across all 6 categories."""
-    return await resolve_featured_bundle(
+    cache_key = f"cache:featured:resolved:{include_adult}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+    bundle = await resolve_featured_bundle(
         session, include_adult=include_adult, publish_status="published"
     )
+    await set_cache(cache_key, bundle, 60)
+    return bundle
+
+
+@router.get("/{section}/{category}")
+async def get_single_featured_section(
+    section: str,
+    category: str,
+    include_adult: bool = Query(True),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Return smartly merged slots for a single section/category (used by dedicated website pages)."""
+    sec, cat = _validate_section_category(section, category)
+    cache_key = f"cache:featured:resolved:{include_adult}"
+    bundle = await get_cache(cache_key)
+    if bundle is None:
+        bundle = await resolve_featured_bundle(
+            session, include_adult=include_adult, publish_status="published"
+        )
+        await set_cache(cache_key, bundle, 60)
+    return {"section": sec, "category": cat, "items": bundle.get(sec, {}).get(cat, [])}
 
 
 @router.get("/media-search")

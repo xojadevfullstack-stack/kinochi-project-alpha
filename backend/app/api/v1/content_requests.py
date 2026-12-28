@@ -581,6 +581,7 @@ async def admin_update_content_request(
     if not item:
         raise HTTPException(status_code=404, detail="So'rov topilmadi")
 
+    prev_status = item.status
     if payload.status:
         item.status = payload.status
     if payload.admin_notes is not None:
@@ -595,6 +596,14 @@ async def admin_update_content_request(
 
     await db.commit()
     await db.refresh(item)
+    if prev_status != "completed" and item.status == "completed" and item.telegram_user_id:
+        from app.core.request_fulfillment import notify_request_completed
+        await notify_request_completed(
+            telegram_user_id=item.telegram_user_id,
+            title=item.title,
+            media_type=item.media_type,
+            code=payload.linked_content_code,
+        )
     return {
         "success": True,
         "message": "So'rov muvaffaqiyatli yangilandi va kontentga ulandi",

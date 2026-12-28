@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Any, List, Literal, Optional
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import select, func, desc
+from sqlalchemy import select, func, desc, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db_session, get_current_admin
@@ -12,8 +12,12 @@ from app.api.limiter import limiter
 from app.core.analytics import get_analytics_overview, record_media_view
 from app.core.cache import get_cache, set_cache
 from app.infrastructure.db.models.content_request import ContentRequestModel
+from app.infrastructure.db.models.donor_channel import DonorChannelModel
 from app.infrastructure.db.models.ingest_item import IngestItemModel
 from app.infrastructure.db.models.movie import MovieModel
+from app.infrastructure.db.models.rejected_item import RejectedItemModel
+from app.infrastructure.db.models.report import ReportModel
+from app.infrastructure.db.models.search_miss import SearchMissLogModel
 from app.infrastructure.db.models.series import SeriesModel
 from app.infrastructure.db.models.user import UserModel
 from app.infrastructure.db.query_filters import build_media_breakdown, count_published_media_breakdown
@@ -352,3 +356,88 @@ async def get_tmdb_insights(
     }
     await set_cache(cache_key, payload, ttl_seconds=600)
     return payload
+
+
+@router.get("/action-center")
+async def get_action_center(
+    session: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+) -> dict[str, Any]:
+    """Consolidated daily operator checklist with real live counts and top missed searches."""
+    draft_movies = (
+        await session.execute(
+            select(func.count(MovieModel.id)).where(MovieModel.publish_status != "published")
+        )
+    ).scalar() or 0
+    draft_series = (
+        await session.execute(
+            select(func.count(SeriesModel.id)).where(SeriesModel.publish_status != "published")
+        )
+    ).scalar() or 0
+    missing_poster_movies = (
+        await session.execute(
+            select(func.count(MovieModel.id)).where(
+                or_(MovieModel.poster_url.is_(None), MovieModel.poster_url == "")
+            )
+        )
+    ).scalar() or 0
+    missing_trailer_movies = (
+        await session.execute(
+            select(func.count(MovieModel.id)).where(
+                or_(MovieModel.trailer_url.is_(None), MovieModel.trailer_url == "")
+            )
+        )
+    ).scalar() or 0
+    open_reports = (
+        await session.execute(
+            select(func.count(ReportModel.id)).where(ReportModel.status == "pending")
+        )
+    ).scalar() or 0
+    pending_requests = (
+        await session.execute(
+            select(func.count(ContentRequestModel.id)).where(ContentRequestModel.status == "pending")
+        )
+    ).scalar() or 0
+    rejected_count = (
+        await session.execute(
+            select(func.count(RejectedItemModel.id)).where(RejectedItemModel.status == "rejected")
+        )
+    ).scalar() or 0
+    donor_issues = (
+        await session.execute(
+            select(func.count(DonorChannelModel.id)).where(
+                DonorChannelModel.is_active.is_(True),
+                or_(
+                    DonorChannelModel.last_status.in_(("error", "flood_wait", "blocked", "unauthorized")),
+                    (DonorChannelModel.last_error.is_not(None) & (DonorChannelModel.last_error != "")),
+                ),
+            )
+        )
+    ).scalar() or 0
+    missed_rows = (
+        await session.execute(
+            select(SearchMissLogModel)
+            .order_by(desc(SearchMissLogModel.miss_count), desc(SearchMissLogModel.last_searched_at))
+            .limit(8)
+        )
+    ).scalars().all()
+
+    return {
+        "draft_movies_count": int(draft_movies),
+        "draft_series_count": int(draft_series),
+        "missing_poster_movies": int(missing_poster_movies),
+        "missing_trailer_movies": int(missing_trailer_movies),
+        "open_reports_count": int(open_reports),
+        "pending_requests_count": int(pending_requests),
+        "rejected_count": int(rejected_count),
+        "donor_issues_count": int(donor_issues),
+        "top_missed_searches": [
+            {
+                "query_norm": r.query_norm,
+                "query_display": r.query_display,
+                "miss_count": int(r.miss_count or 0),
+                "last_searched_at": r.last_searched_at.isoformat() if r.last_searched_at else None,
+            }
+            for r in missed_rows
+        ],
+    }

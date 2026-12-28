@@ -5,6 +5,7 @@ import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import BackButton from "@/components/BackButton";
+import HeroCarousel from "@/components/home/HeroCarousel";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -34,6 +35,7 @@ export default async function AnimeListPage({
   let animes: CatalogItem[] = [];
   let total = 0;
   let categories: any[] = [];
+  let heroItems: any[] = [];
   const pageSize = 36;
 
   try {
@@ -46,10 +48,11 @@ export default async function AnimeListPage({
       sort: searchParams.sort,
     };
 
-    const [seriesData, moviesData, categoriesData] = await Promise.all([
+    const [seriesData, moviesData, categoriesData, heroData] = await Promise.all([
       fetchApi(buildCatalogListQuery("/series", common)).catch(() => ({ items: [], total: 0 })),
       fetchApi(buildCatalogListQuery("/movies", common)).catch(() => ({ items: [], total: 0 })),
       fetchApi("/categories").catch(() => []),
+      fetchApi("/featured/hero/anime").catch(() => ({ items: [] })),
     ]);
 
     const sItems = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
@@ -58,6 +61,7 @@ export default async function AnimeListPage({
     animes = sortCombinedCatalogItems([...sItems, ...mItems], searchParams.sort);
     total = (seriesData?.total || 0) + (moviesData?.total || 0);
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
+    heroItems = Array.isArray(heroData?.items) ? heroData.items : [];
   } catch (err) {
     console.error("Failed to load anime:", err);
   }
@@ -89,6 +93,12 @@ export default async function AnimeListPage({
             <LiveSearch placeholder="Animedan qidirish..." className="w-full" />
           </div>
         </div>
+
+        {heroItems.length > 0 && !searchParams.search && (
+          <div className="-mx-gutter">
+            <HeroCarousel items={heroItems} />
+          </div>
+        )}
 
         {/* Filter Bar */}
         <section className="relative z-20 space-y-3">

@@ -10,9 +10,11 @@ from pydantic import BaseModel
 from sqlalchemy import select, or_, func, case, desc, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db_session
+from datetime import datetime, timezone
+from app.api.deps import get_current_admin, get_db_session
 from app.api.limiter import limiter
 from app.infrastructure.db.models.movie import MovieModel
+from app.infrastructure.db.models.search_miss import SearchMissLogModel
 from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
 from app.infrastructure.db.models.collection import CollectionModel
 from app.infrastructure.db.query_filters import (
@@ -205,6 +207,8 @@ async def live_search(
     cache_key = f"cache:search:live:{clean_query.lower()}:{limit}:{include_adult}"
     cached = await get_cache(cache_key)
     if cached:
+        if int(cached.get("total") or 0) == 0 and len(clean_query) >= 2:
+            await _record_search_miss(db, clean_query)
         return cached
 
     results: list[LiveSearchResultItem] = []
@@ -471,4 +475,55 @@ async def live_search(
     response_data = response.model_dump(mode="json")
     await set_cache(cache_key, response_data, 120)
 
+    # Track zero-result demand (fail-open savepoint, skip raw short codes)
+    if len(trimmed_results) == 0 and len(clean_query) >= 2 and not is_potential_code:
+        await _record_search_miss(db, clean_query)
+
     return response
+
+
+async def _record_search_miss(db: AsyncSession, clean_query: str) -> None:
+    try:
+        q_norm = re.sub(r"\s+", " ", clean_query.lower())[:120]
+        q_disp = re.sub(r"\s+", " ", clean_query)[:120]
+        async with db.begin_nested():
+            existing_miss = (
+                await db.execute(
+                    select(SearchMissLogModel).where(SearchMissLogModel.query_norm == q_norm)
+                )
+            ).scalar_one_or_none()
+            if existing_miss:
+                existing_miss.miss_count = int(existing_miss.miss_count or 0) + 1
+                existing_miss.last_searched_at = datetime.now(timezone.utc)
+            else:
+                db.add(SearchMissLogModel(query_norm=q_norm, query_display=q_disp, miss_count=1))
+        await db.commit()
+    except Exception as miss_err:
+        logger.debug("Search miss log skipped: %s", miss_err)
+
+
+@router.get("/misses")
+async def get_search_misses(
+    limit: int = Query(15, ge=1, le=50),
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Return most frequently searched queries that yielded 0 results (Admin only)."""
+    rows = (
+        await db.execute(
+            select(SearchMissLogModel)
+            .order_by(desc(SearchMissLogModel.miss_count), desc(SearchMissLogModel.last_searched_at))
+            .limit(limit)
+        )
+    ).scalars().all()
+    return {
+        "items": [
+            {
+                "query_norm": r.query_norm,
+                "query_display": r.query_display,
+                "miss_count": int(r.miss_count or 0),
+                "last_searched_at": r.last_searched_at.isoformat() if r.last_searched_at else None,
+            }
+            for r in rows
+        ]
+    }

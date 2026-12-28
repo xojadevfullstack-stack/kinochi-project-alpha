@@ -97,12 +97,25 @@ export default function GlobalCommandModal({ isOpen, onClose }: GlobalCommandMod
     }
   };
 
+  const handleFlushCache = async () => {
+    setFixingKey("cache_flush");
+    setNotice(null);
+    try {
+      await fetchApi("/admin/cache/flush", { method: "POST" });
+      setNotice("✅ In-memory va Redis keshlari tozalandi.");
+    } catch (e: any) {
+      setNotice(`❌ ${e.message || "Kesh tozalashda xato"}`);
+    } finally {
+      setFixingKey(null);
+    }
+  };
+
   return (
     <DraggableModal
       isOpen={isOpen}
       onClose={onClose}
       title="Tezkor Boshqaruv (Ctrl+K)"
-      subtitle="Istalgan kino yoki serialni topib tahrirlash, video ulash yoki Avto-Info qilish"
+      subtitle="Istalgan kino yoki serialni topib tahrirlash, video ulash yoki tizim buyruqlarini bajarish"
       maxWidthClass="max-w-2xl"
     >
       <div className="space-y-4">
@@ -149,11 +162,44 @@ export default function GlobalCommandModal({ isOpen, onClose }: GlobalCommandMod
           </button>
           <button
             type="button"
-            onClick={() => navigateAndClose("/collections")}
+            onClick={() => navigateAndClose("/featured")}
+            className="p-2.5 rounded-xl bg-white/5 hover:bg-[#E50914] border border-white/10 hover:border-[#E50914] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+          >
+            <span className="material-symbols-outlined text-base">view_carousel</span>
+            Vitrina &amp; TOP 10
+          </button>
+          <button
+            type="button"
+            onClick={handleFlushCache}
+            disabled={fixingKey === "cache_flush"}
+            className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+          >
+            <span className="material-symbols-outlined text-base">cleaning_services</span>
+            {fixingKey === "cache_flush" ? "..." : "Keshni tozalash"}
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateAndClose("/broadcasts")}
             className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
           >
-            <span className="material-symbols-outlined text-base">view_timeline</span>
-            To&apos;plamlar
+            <span className="material-symbols-outlined text-base">podcasts</span>
+            Broadcast
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateAndClose("/donor-channels")}
+            className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            <span className="material-symbols-outlined text-base">hub</span>
+            Donor Kanallar
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateAndClose("/reports")}
+            className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            <span className="material-symbols-outlined text-base">report_problem</span>
+            Shikoyatlar
           </button>
           <button
             type="button"

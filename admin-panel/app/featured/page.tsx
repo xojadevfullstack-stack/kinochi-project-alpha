@@ -5,6 +5,7 @@ import { fetchApi } from "@/lib/api";
 import {
   CATEGORIES,
   MAX_SLOTS,
+  buildPresetPinnedMap,
   extractPinnedMap,
   isTabDirty,
   mediaKey,
@@ -61,6 +62,7 @@ export default function FeaturedConstructorPage() {
 
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
   const [activeDrag, setActiveDrag] = useState<DragPayload | null>(null);
+  const [undoStack, setUndoStack] = useState<Record<FeaturedSection, SectionCategoryMap<PinnedMap>>[]>([]);
 
   const showToast = useCallback((type: "ok" | "err", text: string) => {
     setToast({ type, text });
@@ -68,6 +70,33 @@ export default function FeaturedConstructorPage() {
       setToast((prev) => (prev?.text === text ? null : prev));
     }, 3500);
   }, []);
+
+  const clonePinnedState = (
+    src: Record<FeaturedSection, SectionCategoryMap<PinnedMap>>
+  ): Record<FeaturedSection, SectionCategoryMap<PinnedMap>> => {
+    const out = makeEmptySectionMap<PinnedMap>(() => ({}));
+    for (const sec of ["hero", "top10"] as FeaturedSection[]) {
+      for (const { key } of CATEGORIES) {
+        const cat = key as FeaturedCategory;
+        out[sec][cat] = { ...src[sec][cat] };
+      }
+    }
+    return out;
+  };
+
+  const pushUndoSnapshot = useCallback((snapshot: Record<FeaturedSection, SectionCategoryMap<PinnedMap>>) => {
+    setUndoStack((prev) => [...prev.slice(-19), clonePinnedState(snapshot)]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setDraftPinned(last);
+      showToast("ok", "Oxirgi o'zgarish bekor qilindi (Ctrl+Z).");
+      return prev.slice(0, -1);
+    });
+  }, [showToast]);
 
   const loadResolved = useCallback(async () => {
     setLoading(true);
@@ -161,15 +190,18 @@ export default function FeaturedConstructorPage() {
 
   const applyPlace = useCallback(
     (section: FeaturedSection, category: FeaturedCategory, pos: number, item: FeaturedMediaItem) => {
-      setDraftPinned((prev) => ({
-        ...prev,
-        [section]: {
-          ...prev[section],
-          [category]: placeItemAtPosition(prev[section][category], pos, item, MAX_SLOTS),
-        },
-      }));
+      setDraftPinned((prev) => {
+        pushUndoSnapshot(prev);
+        return {
+          ...prev,
+          [section]: {
+            ...prev[section],
+            [category]: placeItemAtPosition(prev[section][category], pos, item, MAX_SLOTS),
+          },
+        };
+      });
     },
-    []
+    [pushUndoSnapshot]
   );
 
   const applyReorder = useCallback(
@@ -178,26 +210,56 @@ export default function FeaturedConstructorPage() {
         section === "hero"
           ? mergePreviewSlots(draftPinned.hero[category], autoPools.hero[category], MAX_SLOTS)
           : mergePreviewSlots(draftPinned.top10[category], autoPools.top10[category], MAX_SLOTS);
-      setDraftPinned((prev) => ({
-        ...prev,
-        [section]: {
-          ...prev[section],
-          [category]: reorderSlotsInDraft(prev[section][category], currentResolved, fromPos, toPos, MAX_SLOTS),
-        },
-      }));
+      setDraftPinned((prev) => {
+        pushUndoSnapshot(prev);
+        return {
+          ...prev,
+          [section]: {
+            ...prev[section],
+            [category]: reorderSlotsInDraft(prev[section][category], currentResolved, fromPos, toPos, MAX_SLOTS),
+          },
+        };
+      });
     },
-    [draftPinned, autoPools]
+    [draftPinned, autoPools, pushUndoSnapshot]
   );
 
-  const applyUnpin = useCallback((section: FeaturedSection, category: FeaturedCategory, pos: number) => {
-    setDraftPinned((prev) => ({
-      ...prev,
-      [section]: {
-        ...prev[section],
-        [category]: unpinPosition(prev[section][category], pos),
-      },
-    }));
-  }, []);
+  const applyUnpin = useCallback(
+    (section: FeaturedSection, category: FeaturedCategory, pos: number) => {
+      setDraftPinned((prev) => {
+        pushUndoSnapshot(prev);
+        return {
+          ...prev,
+          [section]: {
+            ...prev[section],
+            [category]: unpinPosition(prev[section][category], pos),
+          },
+        };
+      });
+    },
+    [pushUndoSnapshot]
+  );
+
+  const applyPreset = useCallback(
+    (section: FeaturedSection, category: FeaturedCategory, preset: "imdb" | "views" | "latest") => {
+      const pool = autoPools[section][category] || [];
+      if (pool.length === 0) return;
+      const presetMap = buildPresetPinnedMap(pool, preset, MAX_SLOTS) as PinnedMap;
+      setDraftPinned((prev) => {
+        pushUndoSnapshot(prev);
+        return {
+          ...prev,
+          [section]: {
+            ...prev[section],
+            [category]: presetMap,
+          },
+        };
+      });
+      const label = preset === "imdb" ? "Top IMDb" : preset === "views" ? "Eng ko'p ko'rilgan" : "Eng yangi";
+      showToast("ok", `"${label}" shabloni qo'llandi (Saqlash ni bosing).`);
+    },
+    [autoPools, pushUndoSnapshot, showToast]
+  );
 
   const handleDropOnSlot = useCallback(
     (
@@ -242,6 +304,7 @@ export default function FeaturedConstructorPage() {
       setSavedPinned(nextSaved);
       setDraftPinned(nextDraft);
       setAutoPools(nextPools);
+      setUndoStack([]);
       showToast("ok", `${dirtyList.length} ta bo'lim muvaffaqiyatli saqlandi va saytda yangilandi.`);
     } catch (err: any) {
       showToast("err", err?.message || "Saqlashda xatolik yuz berdi.");
@@ -249,6 +312,22 @@ export default function FeaturedConstructorPage() {
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (hasUnsaved && !saving) handleSaveAll();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   const handleRevertDraft = () => {
     const reverted = makeEmptySectionMap<PinnedMap>(() => ({}));
@@ -333,6 +412,17 @@ export default function FeaturedConstructorPage() {
 
             <button
               type="button"
+              disabled={undoStack.length === 0 || saving}
+              onClick={handleUndo}
+              title="Orqaga qaytarish (Ctrl+Z)"
+              className="px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-zinc-300 disabled:opacity-30 flex items-center gap-1 transition"
+            >
+              <span className="material-symbols-outlined text-[16px]">undo</span>
+              <span className="hidden sm:inline">Orqaga</span>
+            </button>
+
+            <button
+              type="button"
               disabled={!hasUnsaved || saving}
               onClick={handleRevertDraft}
               className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-zinc-300 disabled:opacity-35 transition"
@@ -344,6 +434,7 @@ export default function FeaturedConstructorPage() {
               type="button"
               disabled={!hasUnsaved || saving}
               onClick={handleSaveAll}
+              title="Saqlash (Ctrl+S)"
               className="px-4 py-2 rounded-xl bg-[#E50914] hover:bg-[#B80710] disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg transition"
             >
               <span className="material-symbols-outlined text-[16px]">save</span>
@@ -416,16 +507,42 @@ export default function FeaturedConstructorPage() {
               onMoveSlot={(fromPos, toPos) => applyReorder("hero", heroCat, fromPos, toPos)}
               onUnpinSlot={(pos) => applyUnpin("hero", heroCat, pos)}
             />
-            {editMode && Object.keys(draftPinned.hero[heroCat] || {}).length > 0 && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => handleClearCurrentToAuto("hero", heroCat)}
-                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
-                >
-                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
-                  Hero ({CATEGORIES.find((c) => c.key === heroCat)?.label}) ni to&apos;liq avtoga qaytarish
-                </button>
+            {editMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Shablon:</span>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("hero", heroCat, "imdb")}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E50914] border border-white/10 hover:border-[#E50914] text-[10px] font-bold text-zinc-300 hover:text-white transition"
+                  >
+                    Top IMDb
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("hero", heroCat, "views")}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E50914] border border-white/10 hover:border-[#E50914] text-[10px] font-bold text-zinc-300 hover:text-white transition"
+                  >
+                    Ko&apos;p ko&apos;rilgan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("hero", heroCat, "latest")}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E50914] border border-white/10 hover:border-[#E50914] text-[10px] font-bold text-zinc-300 hover:text-white transition"
+                  >
+                    Eng yangi
+                  </button>
+                </div>
+                {Object.keys(draftPinned.hero[heroCat] || {}).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearCurrentToAuto("hero", heroCat)}
+                    className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">restart_alt</span>
+                    Hero ({CATEGORIES.find((c) => c.key === heroCat)?.label}) ni avtoga qaytarish
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -457,16 +574,42 @@ export default function FeaturedConstructorPage() {
               onMoveSlot={(fromPos, toPos) => applyReorder("top10", top10Cat, fromPos, toPos)}
               onUnpinSlot={(pos) => applyUnpin("top10", top10Cat, pos)}
             />
-            {editMode && Object.keys(draftPinned.top10[top10Cat] || {}).length > 0 && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => handleClearCurrentToAuto("top10", top10Cat)}
-                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
-                >
-                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
-                  TOP 10 ({CATEGORIES.find((c) => c.key === top10Cat)?.label}) ni to&apos;liq avtoga qaytarish
-                </button>
+            {editMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Shablon:</span>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("top10", top10Cat, "imdb")}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E50914] border border-white/10 hover:border-[#E50914] text-[10px] font-bold text-zinc-300 hover:text-white transition"
+                  >
+                    Top IMDb
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("top10", top10Cat, "views")}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E50914] border border-white/10 hover:border-[#E50914] text-[10px] font-bold text-zinc-300 hover:text-white transition"
+                  >
+                    Ko&apos;p ko&apos;rilgan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("top10", top10Cat, "latest")}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E50914] border border-white/10 hover:border-[#E50914] text-[10px] font-bold text-zinc-300 hover:text-white transition"
+                  >
+                    Eng yangi
+                  </button>
+                </div>
+                {Object.keys(draftPinned.top10[top10Cat] || {}).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearCurrentToAuto("top10", top10Cat)}
+                    className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">restart_alt</span>
+                    TOP 10 ({CATEGORIES.find((c) => c.key === top10Cat)?.label}) ni avtoga qaytarish
+                  </button>
+                )}
               </div>
             )}
           </div>
