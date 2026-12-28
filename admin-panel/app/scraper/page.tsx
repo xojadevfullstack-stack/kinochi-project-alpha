@@ -243,7 +243,11 @@ export default function ScraperPage() {
     if (!tmdbSearchQuery.trim()) return;
     setSearchingTmdb(true);
     try {
-      const results = await fetchApi(`/content-lookup/search?q=${encodeURIComponent(tmdbSearchQuery.trim())}`);
+      const mType = String(editingItem?.media_type || "movie").toLowerCase();
+      const targetType = mType === "series" || mType === "tv" || mType === "anime" || mType === "dorama" ? "tv" : "movie";
+      const results = await fetchApi(
+        `/content-lookup/search?q=${encodeURIComponent(tmdbSearchQuery.trim())}&content_type=${targetType}`
+      );
       setTmdbResults(Array.isArray(results) ? results : []);
     } catch (err: any) {
       setActionMsg({ type: "error", text: "TMDb qidiruv xatosi: " + (err?.message || "") });

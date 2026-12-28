@@ -158,20 +158,22 @@ async def external_search(
     if not clean_q:
         return ExternalSearchResponse(query=q, total=0, results=[])
 
-    cache_key = f"cache:ext_search:{media_type}:{clean_q.lower()}:{limit}"
+    cache_key = f"cache:ext_search:v2:{media_type}:{clean_q.lower()}:{limit}"
     cached = await get_cache(cache_key)
     if cached:
         return cached
 
     tmdb = TMDbClient()
     raw_results: list[dict] = []
+    movie_raw: list[dict] = []
+    tv_raw: list[dict] = []
 
     # 1. TMDB Search
     try:
         if media_type in ("all", "movie"):
             movie_res = await tmdb.search(clean_q, content_type="movie")
             for m in movie_res[:limit]:
-                raw_results.append({
+                movie_raw.append({
                     "tmdb_id": m.get("tmdb_id") or m.get("id"),
                     "title": m.get("title") or "Nomsiz",
                     "original_title": m.get("original_title"),
@@ -185,7 +187,7 @@ async def external_search(
         if media_type in ("all", "series"):
             tv_res = await tmdb.search(clean_q, content_type="tv")
             for t in tv_res[:limit]:
-                raw_results.append({
+                tv_raw.append({
                     "tmdb_id": t.get("tmdb_id") or t.get("id"),
                     "title": t.get("title") or "Nomsiz",
                     "original_title": t.get("original_title"),
@@ -197,6 +199,17 @@ async def external_search(
                 })
     except Exception as e:
         logger.error(f"Error querying TMDB for external search: {e}", exc_info=True)
+
+    # Interleave movies and series so movies never starve series under [:limit]
+    if media_type == "all":
+        for i in range(max(len(movie_raw), len(tv_raw))):
+            if i < len(movie_raw):
+                raw_results.append(movie_raw[i])
+            if i < len(tv_raw):
+                raw_results.append(tv_raw[i])
+    else:
+        raw_results.extend(movie_raw)
+        raw_results.extend(tv_raw)
 
     # 2. Kinopoisk Search if needed
     if len(raw_results) < 5:

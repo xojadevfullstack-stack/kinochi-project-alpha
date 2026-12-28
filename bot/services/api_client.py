@@ -296,6 +296,8 @@ class APIClient:
             return response.json()
         except httpx.HTTPError as e:
             logger.error(f"Error searching series with query '{query}': {e}")
+            return {"items": [], "total": 0}
+
     async def live_search(self, query: str, limit: int = 10) -> Dict[str, Any]:
         try:
             response = await self.client.get(
