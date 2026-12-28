@@ -275,7 +275,7 @@ async def live_search(
     Live autocomplete search endpoint.
     Searches across movies, series, and franchises with instant response time.
     """
-    clean_query = q.strip()
+    clean_query = re.sub(r"\s+", " ", q.strip())
     if not clean_query:
         return LiveSearchResponse(query=q, total=0, results=[])
 
@@ -457,32 +457,49 @@ async def live_search(
         (MovieModel.title_en.ilike(f"{clean_query}%"), 2),
         else_=3,
     )
+    fetch_limit = min(max(limit * 3, 15), 40)
     movie_stmt = (
         select(MovieModel)
         .where(movie_filter)
         .order_by(movie_order, MovieModel.imdb_rating.desc().nullslast())
-        .limit(limit)
+        .limit(fetch_limit)
     )
     movie_stmt = published_only(movie_stmt, MovieModel)
     if not include_adult:
         movie_stmt = exclude_adult_media(movie_stmt, MovieModel)
     movies_res = await db.execute(movie_stmt)
-    movie_items: list[LiveSearchResultItem] = []
+    ranked_candidates: list[tuple[int, float, LiveSearchResultItem]] = []
+    q_low = clean_query.lower()
+    word_start_re = re.compile(rf"(?<!\w){re.escape(q_low)}")
+
+    def _match_tier(model_obj: object) -> int:
+        primary_fields = [
+            (getattr(model_obj, f, None) or "").lower()
+            for f in ("title", "original_title", "title_en", "title_ru")
+        ]
+        if any(f == q_low for f in primary_fields if f):
+            return 0
+        if any(f.startswith(q_low) for f in primary_fields if f):
+            return 1
+        aliases = (getattr(model_obj, "search_aliases", None) or "").lower()
+        if any(word_start_re.search(f) for f in [*primary_fields, aliases] if f):
+            return 2
+        return 3
+
     for m in movies_res.scalars().all():
         if not any(r.id == m.id and r.type == "movie" for r in results):
-            movie_items.append(
-                LiveSearchResultItem(
-                    id=m.id,
-                    title=m.title,
-                    original_title=m.original_title,
-                    code=m.code,
-                    short_code=m.short_code,
-                    year=m.release_year,
-                    poster_url=m.poster_url,
-                    imdb_rating=m.imdb_rating,
-                    type="movie",
-                )
+            item = LiveSearchResultItem(
+                id=m.id,
+                title=m.title,
+                original_title=m.original_title,
+                code=m.code,
+                short_code=m.short_code,
+                year=m.release_year,
+                poster_url=m.poster_url,
+                imdb_rating=m.imdb_rating,
+                type="movie",
             )
+            ranked_candidates.append((_match_tier(m), -(float(m.imdb_rating or 0.0)), item))
 
     # 4. Search Series
     series_conditions = build_multilingual_title_conditions(SeriesModel, clean_query)
@@ -505,42 +522,33 @@ async def live_search(
         select(SeriesModel)
         .where(series_filter)
         .order_by(series_order, SeriesModel.imdb_rating.desc().nullslast())
-        .limit(limit)
+        .limit(fetch_limit)
     )
     series_stmt = published_only(series_stmt, SeriesModel)
     if not include_adult:
         series_stmt = exclude_adult_media(series_stmt, SeriesModel)
     series_res = await db.execute(series_stmt)
-    series_items: list[LiveSearchResultItem] = []
     for s in series_res.scalars().all():
         if not any(r.id == s.id and r.type == "series" for r in results):
-            series_items.append(
-                LiveSearchResultItem(
-                    id=s.id,
-                    title=s.title,
-                    original_title=s.original_title,
-                    code=f"s_{s.id}",
-                    year=s.release_year,
-                    poster_url=s.poster_url,
-                    imdb_rating=s.imdb_rating,
-                    type="series",
-                )
+            item = LiveSearchResultItem(
+                id=s.id,
+                title=s.title,
+                original_title=s.original_title,
+                code=f"s_{s.id}",
+                year=s.release_year,
+                poster_url=s.poster_url,
+                imdb_rating=s.imdb_rating,
+                type="series",
             )
+            ranked_candidates.append((_match_tier(s), -(float(s.imdb_rating or 0.0)), item))
 
-    q_low = clean_query.lower()
+    ranked_candidates.sort(key=lambda row: (row[0], row[1]))
+    # For short single-word queries (e.g. 'one'), drop mid-word noise ('thrONEs', 'stONE') when real matches exist.
+    is_short_single_word = len(q_low) <= 4 and " " not in q_low and not is_potential_code
+    if is_short_single_word and any(tier <= 2 for tier, _, _ in ranked_candidates):
+        ranked_candidates = [row for row in ranked_candidates if row[0] <= 2]
 
-    def _rank_key(item: LiveSearchResultItem) -> tuple[int, float]:
-        t_low = (item.title or "").lower()
-        orig_low = (item.original_title or "").lower()
-        if t_low == q_low or orig_low == q_low:
-            tier = 0
-        elif t_low.startswith(q_low) or orig_low.startswith(q_low):
-            tier = 1
-        else:
-            tier = 2
-        return (tier, -(float(item.imdb_rating or 0.0)))
-
-    results.extend(sorted([*movie_items, *series_items], key=_rank_key))
+    results.extend(item for _, _, item in ranked_candidates)
 
     # Trim to limit
     trimmed_results = results[:limit]

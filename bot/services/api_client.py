@@ -299,16 +299,36 @@ class APIClient:
             return {"items": [], "total": 0}
 
     async def live_search(self, query: str, limit: int = 10) -> Dict[str, Any]:
-        try:
-            response = await self.client.get(
-                "/search/live",
-                params={"q": query, "limit": limit}
-            )
-            response.raise_for_status()
-            return response.json()
-        except httpx.HTTPError as e:
-            logger.error(f"Error live searching with query '{query}': {e}")
-            return {"query": query, "total": 0, "results": []}
+        import asyncio
+
+        for attempt in range(2):
+            try:
+                response = await self.client.get(
+                    "/search/live",
+                    params={"q": query, "limit": limit},
+                    timeout=15.0,
+                )
+                if response.status_code in (502, 503, 504) and attempt == 0:
+                    logger.warning(f"Transient HTTP {response.status_code} live searching '{query}', retrying...")
+                    await asyncio.sleep(0.8)
+                    continue
+                response.raise_for_status()
+                return response.json()
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
+                if attempt == 0:
+                    logger.warning(f"Transient error live searching '{query}', retrying: {e}")
+                    await asyncio.sleep(0.8)
+                    continue
+                logger.error(f"Network/timeout error live searching '{query}': {e}")
+                raise APIConnectionError(f"Live search timeout or connection error: {e}")
+            except httpx.HTTPError as e:
+                resp = getattr(e, "response", None)
+                status = getattr(resp, "status_code", None)
+                logger.error(f"Error live searching with query '{query}' (status={status}): {e}")
+                if status is not None and status >= 500:
+                    raise APIConnectionError(f"Live search server error ({status}): {e}")
+                return {"query": query, "total": 0, "results": []}
+        raise APIConnectionError(f"Live search failed after retries for '{query}'")
 
     async def get_pages(self, skip: int = 0, limit: int = 100) -> Dict[str, Any]:
         try:

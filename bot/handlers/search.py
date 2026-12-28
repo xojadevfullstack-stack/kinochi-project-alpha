@@ -11,7 +11,7 @@ from aiogram.types import (
     Message,
     WebAppInfo,
 )
-from services.api_client import api_client
+from services.api_client import APIConnectionError, api_client
 from config import settings
 from urllib.parse import quote_plus
 import html
@@ -83,6 +83,14 @@ async def handle_search_query(message: Message):
     try:
         live_res = await api_client.live_search(query=query, limit=5)
         local_results = live_res.get("results", [])
+    except APIConnectionError as e:
+        logger.warning(f"Local live search unavailable in bot: {e}")
+        await message.answer(
+            "⏳ Serverga ulanishda vaqtinchalik kechikish yuz berdi. "
+            "Iltimos, birozdan so'ng qayta urinib ko'ring.",
+            parse_mode="HTML",
+        )
+        return
     except Exception as e:
         logger.warning(f"Local live search error in bot: {e}")
         local_results = []
@@ -331,6 +339,21 @@ async def handle_inline_search(inline_query: InlineQuery):
     try:
         search_result = await api_client.live_search(query=query, limit=15)
         combined_results = search_result.get("results", [])
+    except APIConnectionError as e:
+        logger.warning(f"Inline live search unavailable: {e}")
+        try:
+            await inline_query.answer(
+                results=[],
+                cache_time=1,
+                is_personal=False,
+                button=InlineQueryResultsButton(
+                    text="⏳ Vaqtinchalik kechikish — qayta urinib ko'ring",
+                    start_parameter="search",
+                ),
+            )
+        except Exception:
+            pass
+        return
     except Exception as e:
         logger.error(f"Inline search error: {e}", exc_info=True)
         combined_results = []

@@ -148,25 +148,21 @@ def _translit_search_variants(text: str) -> list[str]:
     """Generate Cyrillic<->Latin phonetic variants for cross-script DB search."""
     if not text:
         return []
+    preserve_cap = text[0].isupper()
     low = text.lower()
-    out: list[str] = []
     if any("\u0400" <= ch <= "\u04FF" for ch in low):
         lat = "".join(_CYR_TO_LAT_SEARCH.get(ch, ch) for ch in low)
-        if lat != low:
-            out.append(lat)
-            cap_lat = lat.capitalize()
-            if cap_lat not in out:
-                out.append(cap_lat)
-    elif re.search(r"[a-z]", low):
+        if lat == low:
+            return []
+        return [lat[0].upper() + lat[1:] if preserve_cap else lat]
+    if re.search(r"[a-z]", low):
         cyr = low
         for lat_tok, cyr_tok in _LAT_TO_CYR_PAIRS:
             cyr = cyr.replace(lat_tok, cyr_tok)
-        if cyr != low:
-            out.append(cyr)
-            cap_cyr = cyr.capitalize()
-            if cap_cyr not in out:
-                out.append(cap_cyr)
-    return out
+        if cyr == low:
+            return []
+        return [cyr[0].upper() + cyr[1:] if preserve_cap else cyr]
+    return []
 
 
 _KNOWN_SEARCH_GENRES: frozenset[str] = frozenset(
@@ -185,29 +181,30 @@ def build_genre_search_conditions(model: Any, query_text: str) -> list[Any]:
 
 
 def build_multilingual_title_conditions(model: Any, query_text: str) -> list[Any]:
-    """Build ILIKE conditions across title, original_title, title_ru, title_en, and search_aliases."""
-    clean_q = str(query_text or "").strip()
+    """Build compact ILIKE conditions across title, original_title, title_ru, title_en, and search_aliases."""
+    clean_q = re.sub(r"\s+", " ", str(query_text or "").strip())
     if not clean_q:
         return []
     query_variants = [clean_q]
     for tv in _translit_search_variants(clean_q):
-        if tv not in query_variants:
+        if tv.lower() not in {v.lower() for v in query_variants}:
             query_variants.append(tv)
 
+    # %word1%word2% is a strict superset of %word1 word2% for OR-ed ILIKE clauses.
     patterns: list[str] = []
     stripped_patterns: list[str] = []
-    for qv in query_variants:
+    for idx, qv in enumerate(query_variants):
         words = [w for w in re.split(r"[\s\-_:]+", qv) if w]
-        word_wildcard = f"%{'%'.join(words)}%" if words else f"%{qv}%"
-        for pat in (f"%{qv}%", word_wildcard):
-            if pat not in patterns:
-                patterns.append(pat)
+        pat = f"%{'%'.join(words)}%" if words else f"%{qv}%"
+        if pat not in patterns:
+            patterns.append(pat)
 
         stripped_q = re.sub(r"['ʻ’`´\u2018\u02bb\u02bc]", "", qv)
         stripped_words = [w for w in re.split(r"[\s\-_:]+", stripped_q) if w]
-        for spat in (f"%{stripped_q}%", f"%{'%'.join(stripped_words)}%" if stripped_words else f"%{stripped_q}%"):
-            if spat not in stripped_patterns:
-                stripped_patterns.append(spat)
+        spat = f"%{'%'.join(stripped_words)}%" if stripped_words else f"%{stripped_q}%"
+        # Keep apostrophe-stripped column scan for primary query, or translit variants that introduced apostrophes.
+        if (idx == 0 or spat != pat) and spat not in stripped_patterns:
+            stripped_patterns.append(spat)
 
     conditions: list[Any] = []
     for attr in ("title", "original_title", "title_ru", "title_en", "search_aliases"):
@@ -215,29 +212,30 @@ def build_multilingual_title_conditions(model: Any, query_text: str) -> list[Any
         if col is not None:
             for pat in patterns:
                 conditions.append(col.ilike(pat))
-            norm_col = func.replace(
-                func.replace(
+            if stripped_patterns:
+                norm_col = func.replace(
                     func.replace(
                         func.replace(
                             func.replace(
-                                func.replace(func.replace(col, "'", ""), "ʻ", ""),
-                                "’",
+                                func.replace(
+                                    func.replace(func.replace(col, "'", ""), "ʻ", ""),
+                                    "’",
+                                    "",
+                                ),
+                                "`",
                                 "",
                             ),
-                            "`",
+                            "\u2018",
                             "",
                         ),
-                        "\u2018",
+                        "\u02bc",
                         "",
                     ),
-                    "\u02bc",
+                    "´",
                     "",
-                ),
-                "´",
-                "",
-            )
-            for pat in stripped_patterns:
-                conditions.append(norm_col.ilike(pat))
+                )
+                for pat in stripped_patterns:
+                    conditions.append(norm_col.ilike(pat))
     return conditions
 
 
