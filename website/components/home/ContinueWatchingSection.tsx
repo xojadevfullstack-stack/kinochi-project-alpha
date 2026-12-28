@@ -259,11 +259,11 @@ export default function ContinueWatchingSection() {
   }, [loadItems]);
 
   const emptyOrLoadingNode = loading ? (
-    <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-4 pt-1">
+    <div className="flex gap-2.5 sm:gap-4 overflow-x-auto pb-4 pt-1">
       {[1, 2, 3, 4].map((i) => (
         <div
           key={i}
-          className="w-[140px] sm:w-[170px] md:w-[200px] shrink-0 aspect-[2/3] rounded-xl bg-white/5 animate-pulse"
+          className="w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] shrink-0 aspect-[2/3] rounded-2xl bg-slate-200/80 dark:bg-white/[0.06] animate-pulse"
         />
       ))}
     </div>
@@ -297,13 +297,13 @@ export default function ContinueWatchingSection() {
     <HomeCarouselRow
       title="Davom ettirish"
       rightHref={items.length > 0 ? "/profile?tab=history" : undefined}
-      rightLabel="Barchasi (Tarix)"
+      rightLabel="Barchasi"
       rightIcon="arrow_forward"
       showArrows={!loading && items.length > 0}
       sectionClassName="max-w-container-max mx-auto px-gutter mb-12 sm:mb-16 mt-6 relative z-20"
       headerClassName="flex items-center justify-between mb-4 gap-2"
       titleClassName="font-headline-md text-lg sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold whitespace-nowrap"
-      trackClassName="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1"
+      trackClassName="flex gap-2.5 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1"
       emptyState={emptyOrLoadingNode}
     >
       {items.map((item) => {
@@ -330,7 +330,7 @@ export default function ContinueWatchingSection() {
         return (
           <div
             key={`cw-${item.id}-${item.code || ""}`}
-            className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start"
+            className="w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] shrink-0 snap-start"
           >
             <MovieCard item={catalogItem} statusBadge="in_progress" href={targetHref} />
           </div>

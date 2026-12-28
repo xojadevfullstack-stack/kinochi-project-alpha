@@ -212,15 +212,15 @@ export default function MovieCard({
         {/* Top Left Badges: Status + Real Language/Quality */}
         <div className="absolute top-2 left-2 z-10 flex flex-col gap-1 items-start pointer-events-none">
           {statusBadge === "completed" && (
-            <div className="px-2 py-0.5 bg-emerald-500/90 backdrop-blur-md rounded-md text-white text-[10px] font-bold uppercase tracking-wider border border-emerald-400/30 flex items-center gap-1 shadow-sm">
+            <div className="px-1.5 py-0.5 bg-black/75 rounded-md text-emerald-400 text-[9px] sm:text-[10px] font-bold tracking-wide border border-emerald-400/35 flex items-center gap-1 shadow-sm whitespace-nowrap">
               <span className="material-symbols-outlined text-[11px]">check_circle</span>
               Ko&apos;rilgan
             </div>
           )}
           {statusBadge === "in_progress" && (
-            <div className="px-2 py-0.5 bg-sky-500/90 backdrop-blur-md rounded-md text-white text-[10px] font-bold uppercase tracking-wider border border-sky-400/30 flex items-center gap-1 shadow-sm">
-              <span className="material-symbols-outlined text-[11px]">schedule</span>
-              Davom etmoqda
+            <div className="px-1.5 py-0.5 bg-black/75 rounded-md text-white text-[9px] sm:text-[10px] font-bold tracking-wide border border-[#E50914]/50 flex items-center gap-1 shadow-sm whitespace-nowrap">
+              <span className="material-symbols-outlined text-[11px] text-[#E50914]">schedule</span>
+              Davom
             </div>
           )}
           {(langInfo.codes.length > 0 || langInfo.isLeakQuality) && (
