@@ -1033,7 +1033,7 @@ async def process_publish_job(
             prev_p = status_map.get(plat) if isinstance(status_map.get(plat), dict) else {}
             prev_retries = int(prev_p.get("retries") or 0)
             is_policy_skip = (not res.success) and any(
-                k in str(res.error or "") for k in ("tavsiya qoidasi:", "Reels 90s dan oshsa", "watermark")
+                k in str(res.error or "") for k in ("tavsiya qoidasi:", "YouTube Shorts qoidasi:", "Reels 90s dan oshsa", "watermark")
             )
             new_status = "published" if res.success else ("skipped" if is_policy_skip else "failed")
             status_map[plat] = {
@@ -1247,7 +1247,7 @@ async def run_smm_worker_tick(
             ).scalar() or 0
             if int(day_created_cnt) < daily_limit:
                 need_prime_rubric = False
-                if (int(buffered) > 0 or gen_job is not None) and (now_local.hour < 14 or now_local.hour >= 19):
+                if (int(buffered) > 0 or gen_job is not None) and now_local.hour >= 19:
                     existing_rubrics = list(
                         (
                             await db.execute(
@@ -1295,7 +1295,7 @@ async def run_smm_worker_tick(
         ):
             sched_order = (
                 (case((SmmClipJobModel.clip_mode != "scene", 0), else_=1), SmmClipJobModel.id.asc())
-                if (now_local.hour < 14 or now_local.hour >= 19)
+                if now_local.hour >= 19
                 else (SmmClipJobModel.id.asc(),)
             )
             pub_job = (await db.execute(select(SmmClipJobModel).where(SmmClipJobModel.status == "scheduled").order_by(*sched_order).limit(1))).scalar_one_or_none()

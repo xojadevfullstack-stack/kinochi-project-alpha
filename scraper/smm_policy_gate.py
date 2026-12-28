@@ -106,14 +106,13 @@ def check_publish_gate(
         return False, "Tozalanmagan qimor/reklama banneri aniqlandi"
     if has_watermark and plat != "telegram":
         return False, "Begona watermark/reklama logotipi tavsiya algoritmi tomonidan bloklanadi"
-    if plat == "instagram":
-        if clip_mode and (clip_mode or "").strip().lower() == "scene":
-            return False, "Instagram tavsiya qoidasi: xom 'scene' o'rniga ovozli rubrika talab qilinadi"
-        if not ig_recommendable:
-            return False, "Instagram tavsiya qoidasi: zo'ravonlik/alkogol/tamaki/provokatsion kadr cheklandi"
+    if plat == "youtube" and (clip_mode or "").strip().lower() == "scene":
+        return False, "YouTube Shorts qoidasi: xom 'scene' o'rniga ovozli rubrika talab qilinadi"
+    if plat == "instagram" and not ig_recommendable:
+        return False, "Instagram tavsiya qoidasi: zo'ravonlik/alkogol/tamaki/provokatsion kadr cheklandi"
     elif plat == "facebook" and not ig_recommendable:
         return False, "Facebook tavsiya qoidasi: zo'ravonlik/alkogol/tamaki/provokatsion kadr cheklandi"
-    if plat in {"youtube", "tiktok", "facebook"} and (clip_mode or "").strip().lower() == "scene" and not copyright_shield_applied:
+    if plat in {"tiktok", "facebook"} and (clip_mode or "").strip().lower() == "scene" and not copyright_shield_applied:
         return False, "Copyright Strike xavfi: xom 'scene' uchun copyright_shield himoyasi shart"
 
     if duration_sec is not None and duration_sec > 0:

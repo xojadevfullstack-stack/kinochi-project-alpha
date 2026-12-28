@@ -91,7 +91,7 @@ async def test_pick_rubric_media_selects_eligible_movie_by_rubric(db_session):
     assert gem is not None and gem["movie_code"] == "1012"
 
 
-def test_select_daily_slot_mode_runs_two_rubrics_and_one_scene_daily():
+def test_select_daily_slot_mode_runs_one_rubric_and_two_scenes_daily():
     from scraper.smm_rubric_planner import select_daily_slot_mode
 
     for wd in range(7):
@@ -101,13 +101,11 @@ def test_select_daily_slot_mode_runs_two_rubrics_and_one_scene_daily():
         m1 = select_daily_slot_mode(dt_11, completed_today=[])
         m2 = select_daily_slot_mode(dt_16, completed_today=[m1])
         m3 = select_daily_slot_mode(dt_21, completed_today=[m1, m2])
-        assert m1 in RUBRIC_MODES
+        assert m1 == "scene"
         assert m2 == "scene"
-        assert m3 in RUBRIC_MODES and m3 != m1
-        # Once morning already ran 1 rubric, repeated morning check returns scene (no infinite morning rubric)
-        assert select_daily_slot_mode(dt_11, completed_today=[m1]) == "scene"
-        # Once 2 rubrics already ran today, extra slot falls back to scene
-        assert select_daily_slot_mode(dt_21, completed_today=[m1, m3]) == "scene"
+        assert m3 in RUBRIC_MODES
+        # Once 1 rubric already ran today, repeated evening slot falls back to scene
+        assert select_daily_slot_mode(dt_21, completed_today=[m3]) == "scene"
 
 
 @pytest.mark.asyncio

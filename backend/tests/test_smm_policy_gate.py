@@ -368,20 +368,26 @@ def test_sanitize_caption_removes_engagement_bait_for_instagram_and_facebook():
     assert "'+' qoldiring" not in fb
 
 
-def test_check_publish_gate_blocks_raw_scene_and_non_recommendable_on_instagram(tmp_path):
+def test_check_publish_gate_allows_clean_scene_on_instagram_and_blocks_scene_on_youtube(tmp_path):
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"mp4-data")
 
     ok_ig_rubric, _ = check_publish_gate("instagram", str(clip), "Kod #1042", duration_sec=45.0, clip_mode="tavsiya", ig_recommendable=True)
     assert ok_ig_rubric is True
 
-    bad_ig_scene, err_scene = check_publish_gate("instagram", str(clip), "Kod #1042", duration_sec=28.0, clip_mode="scene", ig_recommendable=True)
-    assert bad_ig_scene is False
-    assert err_scene and "Instagram tavsiya qoidasi" in err_scene
+    ok_ig_scene, err_scene = check_publish_gate("instagram", str(clip), "Kod #1042", duration_sec=28.0, clip_mode="scene", ig_recommendable=True)
+    assert ok_ig_scene is True and err_scene is None
 
     bad_ig_rec, err_rec = check_publish_gate("instagram", str(clip), "Kod #1042", duration_sec=45.0, clip_mode="tavsiya", ig_recommendable=False)
     assert bad_ig_rec is False
     assert err_rec and "Instagram tavsiya qoidasi" in err_rec
+
+    bad_yt_scene, err_yt = check_publish_gate("youtube", str(clip), "Kod #1042", duration_sec=28.0, clip_mode="scene", ig_recommendable=True)
+    assert bad_yt_scene is False
+    assert err_yt and "YouTube Shorts qoidasi" in err_yt
+
+    ok_yt_rubric, _ = check_publish_gate("youtube", str(clip), "Kod #1042", duration_sec=45.0, clip_mode="tavsiya", ig_recommendable=True)
+    assert ok_yt_rubric is True
 
     ok_tg_scene, _ = check_publish_gate("telegram", str(clip), "Kod #1042", duration_sec=28.0, clip_mode="scene", ig_recommendable=False)
     assert ok_tg_scene is True
@@ -419,25 +425,29 @@ async def test_vision_prompt_and_parser_extract_ig_recommendable_flag():
 
 
 @pytest.mark.asyncio
-async def test_dispatcher_blocks_raw_scene_on_instagram_but_allows_rubric(tmp_path):
+async def test_dispatcher_allows_scene_on_instagram_and_blocks_scene_on_youtube(tmp_path):
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"mp4-bytes")
 
     ig_pub = MagicMock()
     ig_pub.publish = AsyncMock(return_value=PublishResult("instagram", True, post_id="ig1"))
+    yt_pub = MagicMock()
+    yt_pub.publish = AsyncMock(return_value=PublishResult("youtube", True, post_id="yt1"))
     tg_pub = MagicMock()
     tg_pub.publish = AsyncMock(return_value=PublishResult("telegram", True, post_id="tg1"))
 
-    disp = MultiPlatformDispatcher(publishers={"instagram": ig_pub, "telegram": tg_pub})
-    res_scene = await disp.publish_all(str(clip), caption="Kod: #1042", movie_code="1042", platforms=["instagram", "telegram"], clip_mode="scene")
-    assert res_scene["instagram"].success is False
-    assert "Instagram tavsiya qoidasi" in (res_scene["instagram"].error or "")
-    ig_pub.publish.assert_not_awaited()
+    disp = MultiPlatformDispatcher(publishers={"instagram": ig_pub, "youtube": yt_pub, "telegram": tg_pub})
+    res_scene = await disp.publish_all(str(clip), caption="Kod: #1042", movie_code="1042", platforms=["instagram", "youtube", "telegram"], clip_mode="scene")
+    assert res_scene["instagram"].success is True
+    ig_pub.publish.assert_awaited_once()
+    assert res_scene["youtube"].success is False
+    assert "YouTube Shorts qoidasi" in (res_scene["youtube"].error or "")
+    yt_pub.publish.assert_not_awaited()
     assert res_scene["telegram"].success is True
 
-    res_rubric = await disp.publish_all(str(clip), caption="Kod: #1042", movie_code="1042", platforms=["instagram"], clip_mode="bilasizmi")
-    assert res_rubric["instagram"].success is True
-    ig_pub.publish.assert_awaited_once()
+    res_rubric = await disp.publish_all(str(clip), caption="Kod: #1042", movie_code="1042", platforms=["youtube"], clip_mode="bilasizmi")
+    assert res_rubric["youtube"].success is True
+    yt_pub.publish.assert_awaited_once()
 
 
 def test_best_practices_meta_90s_tiktok_5s_watermark_and_hashtag_cap(tmp_path):
@@ -460,8 +470,8 @@ def test_best_practices_meta_90s_tiktok_5s_watermark_and_hashtag_cap(tmp_path):
     assert ok_tt_short is False
     ok_tt_wm, err_wm = check_publish_gate("tiktok", str(clip), "Kod #1042", duration_sec=28.0, has_watermark=True)
     assert ok_tt_wm is False and err_wm and "watermark" in err_wm.lower()
-    ok_yt_raw, err_cs = check_publish_gate("youtube", str(clip), "Kod #1042", duration_sec=28.0, clip_mode="scene", copyright_shield_applied=False)
-    assert ok_yt_raw is False and err_cs and "copyright" in err_cs.lower()
+    ok_tt_raw, err_cs = check_publish_gate("tiktok", str(clip), "Kod #1042", duration_sec=28.0, clip_mode="scene", copyright_shield_applied=False)
+    assert ok_tt_raw is False and err_cs and "copyright" in err_cs.lower()
 
     # Caption Best Practices: strip follow/like bait & cap hashtags to <= 5 on IG/TikTok/YT
     noisy = "Zo'r film! #1042\nLike bosing va obuna bo'ling!\n#kino #triller #ekshn #fantastika #uzbek #top #rek"
