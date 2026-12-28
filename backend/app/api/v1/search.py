@@ -137,7 +137,82 @@ async def popular_searches(
         key=lambda x: (x.search_count, x.view_count, float(x.imdb_rating or 0.0), x.id),
         reverse=True,
     )
-    trimmed = combined[:limit]
+
+    # Smart merge pinned popular_search slots (0 -> pure auto, partial -> hybrid, full -> manual)
+    from app.infrastructure.db.models.featured_slot import FeaturedSlotModel
+
+    pinned_slots = (
+        await db.execute(
+            select(FeaturedSlotModel)
+            .where(
+                FeaturedSlotModel.section == "popular_search",
+                FeaturedSlotModel.category == "all",
+            )
+            .order_by(FeaturedSlotModel.position)
+        )
+    ).scalars().all()
+
+    if pinned_slots:
+        pm_ids = [s.media_id for s in pinned_slots if s.media_type == "movie"]
+        ps_ids = [s.media_id for s in pinned_slots if s.media_type == "series"]
+        pinned_lookup: dict[tuple[str, int], LiveSearchResultItem] = {}
+        if pm_ids:
+            pm_stmt = published_only(select(MovieModel).where(MovieModel.id.in_(pm_ids)), MovieModel)
+            if not include_adult:
+                pm_stmt = exclude_adult_media(pm_stmt, MovieModel)
+            for m in (await db.execute(pm_stmt)).scalars().all():
+                pinned_lookup[("movie", m.id)] = LiveSearchResultItem(
+                    id=m.id,
+                    title=m.title,
+                    original_title=m.original_title,
+                    code=m.code,
+                    short_code=m.short_code,
+                    year=m.release_year,
+                    poster_url=m.poster_url,
+                    imdb_rating=m.imdb_rating,
+                    type="movie",
+                    search_count=int(getattr(m, "search_count", 0) or 0),
+                    view_count=int(getattr(m, "view_count", 0) or 0),
+                )
+        if ps_ids:
+            ps_stmt = published_only(select(SeriesModel).where(SeriesModel.id.in_(ps_ids)), SeriesModel)
+            if not include_adult:
+                ps_stmt = exclude_adult_media(ps_stmt, SeriesModel)
+            for s in (await db.execute(ps_stmt)).scalars().all():
+                pinned_lookup[("series", s.id)] = LiveSearchResultItem(
+                    id=s.id,
+                    title=s.title,
+                    original_title=s.original_title,
+                    code=f"s_{s.id}",
+                    year=s.release_year,
+                    poster_url=s.poster_url,
+                    imdb_rating=s.imdb_rating,
+                    type="series",
+                    search_count=int(getattr(s, "search_count", 0) or 0),
+                    view_count=int(getattr(s, "view_count", 0) or 0),
+                )
+
+        pinned_by_pos: dict[int, LiveSearchResultItem] = {}
+        used_keys: set[tuple[str, int]] = set()
+        for slot in pinned_slots:
+            if 1 <= slot.position <= limit:
+                found = pinned_lookup.get((slot.media_type, slot.media_id))
+                if found and (found.type, found.id) not in used_keys:
+                    pinned_by_pos[slot.position] = found
+                    used_keys.add((found.type, found.id))
+
+        auto_iter = iter([x for x in combined if (x.type, x.id) not in used_keys])
+        trimmed = []
+        for pos in range(1, limit + 1):
+            if pos in pinned_by_pos:
+                trimmed.append(pinned_by_pos[pos])
+            else:
+                nxt = next(auto_iter, None)
+                if nxt is not None:
+                    trimmed.append(nxt)
+    else:
+        trimmed = combined[:limit]
+
     resp = LiveSearchResponse(query="", total=len(trimmed), results=trimmed)
     await set_cache(cache_key, resp.model_dump(mode="json"), 120)
     return resp

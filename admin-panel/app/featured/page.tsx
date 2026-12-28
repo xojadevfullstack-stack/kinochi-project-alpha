@@ -28,6 +28,8 @@ import type {
   SectionCategoryMap,
 } from "@/components/featured/types";
 
+const ALL_SECTIONS: FeaturedSection[] = ["hero", "top10", "premieres", "popular_search"];
+
 function makeEmptySectionMap<T>(factory: () => T): Record<FeaturedSection, SectionCategoryMap<T>> {
   const build = (): SectionCategoryMap<T> => ({
     all: factory(),
@@ -37,7 +39,7 @@ function makeEmptySectionMap<T>(factory: () => T): Record<FeaturedSection, Secti
     dorama: factory(),
     cartoon: factory(),
   });
-  return { hero: build(), top10: build() };
+  return { hero: build(), top10: build(), premieres: build(), popular_search: build() };
 }
 
 export default function FeaturedConstructorPage() {
@@ -75,7 +77,7 @@ export default function FeaturedConstructorPage() {
     src: Record<FeaturedSection, SectionCategoryMap<PinnedMap>>
   ): Record<FeaturedSection, SectionCategoryMap<PinnedMap>> => {
     const out = makeEmptySectionMap<PinnedMap>(() => ({}));
-    for (const sec of ["hero", "top10"] as FeaturedSection[]) {
+    for (const sec of ALL_SECTIONS) {
       for (const { key } of CATEGORIES) {
         const cat = key as FeaturedCategory;
         out[sec][cat] = { ...src[sec][cat] };
@@ -107,7 +109,7 @@ export default function FeaturedConstructorPage() {
       const nextDraft = makeEmptySectionMap<PinnedMap>(() => ({}));
       const nextPools = makeEmptySectionMap<FeaturedMediaItem[]>(() => []);
 
-      for (const sec of ["hero", "top10"] as FeaturedSection[]) {
+      for (const sec of ALL_SECTIONS) {
         for (const { key } of CATEGORIES) {
           const cat = key as FeaturedCategory;
           const items: FeaturedMediaItem[] = Array.isArray(data?.[sec]?.[cat]) ? data[sec][cat] : [];
@@ -133,7 +135,7 @@ export default function FeaturedConstructorPage() {
 
   const dirtyList = useMemo(() => {
     const out: { section: FeaturedSection; category: FeaturedCategory }[] = [];
-    for (const sec of ["hero", "top10"] as FeaturedSection[]) {
+    for (const sec of ALL_SECTIONS) {
       for (const { key } of CATEGORIES) {
         const cat = key as FeaturedCategory;
         if (isTabDirty(draftPinned[sec][cat], savedPinned[sec][cat])) {
@@ -178,15 +180,32 @@ export default function FeaturedConstructorPage() {
     [draftPinned.top10, autoPools.top10, top10Cat]
   );
 
+  const premieresItems: FeaturedMediaItem[] = useMemo(
+    () => mergePreviewSlots(draftPinned.premieres.all, autoPools.premieres.all, MAX_SLOTS),
+    [draftPinned.premieres, autoPools.premieres]
+  );
+
+  const popularSearchItems: FeaturedMediaItem[] = useMemo(
+    () => mergePreviewSlots(draftPinned.popular_search.all, autoPools.popular_search.all, MAX_SLOTS),
+    [draftPinned.popular_search, autoPools.popular_search]
+  );
+
   const activePickerPositions = useMemo(() => {
     if (!pickerTarget) return {};
-    const list = pickerTarget.section === "hero" ? heroSlides : top10Items;
+    const list =
+      pickerTarget.section === "hero"
+        ? heroSlides
+        : pickerTarget.section === "premieres"
+        ? premieresItems
+        : pickerTarget.section === "popular_search"
+        ? popularSearchItems
+        : top10Items;
     const map: Record<string, number> = {};
     for (const item of list) {
       if (item.slot_position) map[mediaKey(item)] = item.slot_position;
     }
     return map;
-  }, [pickerTarget, heroSlides, top10Items]);
+  }, [pickerTarget, heroSlides, top10Items, premieresItems, popularSearchItems]);
 
   const applyPlace = useCallback(
     (section: FeaturedSection, category: FeaturedCategory, pos: number, item: FeaturedMediaItem) => {
@@ -206,10 +225,11 @@ export default function FeaturedConstructorPage() {
 
   const applyReorder = useCallback(
     (section: FeaturedSection, category: FeaturedCategory, fromPos: number, toPos: number) => {
-      const currentResolved =
-        section === "hero"
-          ? mergePreviewSlots(draftPinned.hero[category], autoPools.hero[category], MAX_SLOTS)
-          : mergePreviewSlots(draftPinned.top10[category], autoPools.top10[category], MAX_SLOTS);
+      const currentResolved = mergePreviewSlots(
+        draftPinned[section][category],
+        autoPools[section][category],
+        MAX_SLOTS
+      );
       setDraftPinned((prev) => {
         pushUndoSnapshot(prev);
         return {
@@ -284,9 +304,24 @@ export default function FeaturedConstructorPage() {
     if (!hasUnsaved) return;
     setSaving(true);
     try {
-      const nextSaved = { hero: { ...savedPinned.hero }, top10: { ...savedPinned.top10 } };
-      const nextDraft = { hero: { ...draftPinned.hero }, top10: { ...draftPinned.top10 } };
-      const nextPools = { hero: { ...autoPools.hero }, top10: { ...autoPools.top10 } };
+      const nextSaved = {
+        hero: { ...savedPinned.hero },
+        top10: { ...savedPinned.top10 },
+        premieres: { ...savedPinned.premieres },
+        popular_search: { ...savedPinned.popular_search },
+      };
+      const nextDraft = {
+        hero: { ...draftPinned.hero },
+        top10: { ...draftPinned.top10 },
+        premieres: { ...draftPinned.premieres },
+        popular_search: { ...draftPinned.popular_search },
+      };
+      const nextPools = {
+        hero: { ...autoPools.hero },
+        top10: { ...autoPools.top10 },
+        premieres: { ...autoPools.premieres },
+        popular_search: { ...autoPools.popular_search },
+      };
 
       for (const { section, category } of dirtyList) {
         const itemsPayload = serializePinnedItems(draftPinned[section][category]);
@@ -331,7 +366,7 @@ export default function FeaturedConstructorPage() {
 
   const handleRevertDraft = () => {
     const reverted = makeEmptySectionMap<PinnedMap>(() => ({}));
-    for (const sec of ["hero", "top10"] as FeaturedSection[]) {
+    for (const sec of ALL_SECTIONS) {
       for (const { key } of CATEGORIES) {
         const cat = key as FeaturedCategory;
         reverted[sec][cat] = { ...savedPinned[sec][cat] };
@@ -457,6 +492,91 @@ export default function FeaturedConstructorPage() {
             {toast.type === "ok" ? "check_circle" : "error"}
           </span>
           <span>{toast.text}</span>
+          <div className="border-t border-white/10" />
+
+          {/* 3. Live Premyeralar Constructor */}
+          <div className="space-y-2">
+            <LiveTop10Constructor
+              section="premieres"
+              title="PREMYERALAR"
+              subtitle="Hero ostidagi 'Premyeralar va yangiliklar' qatori. Qolganini tizim avto to'ldiradi."
+              hideTabs={true}
+              category="all"
+              onCategoryChange={() => {}}
+              dirtyCategories={{}}
+              items={premieresItems}
+              editMode={editMode}
+              selectedPosition={
+                pickerTarget?.section === "premieres" ? pickerTarget.position : null
+              }
+              activeDrag={activeDrag}
+              onSelectSlotToPick={(position) =>
+                setPickerTarget({ section: "premieres", category: "all", position })
+              }
+              onDragStartSlot={(fromPos, item) =>
+                setActiveDrag({ origin: "slot", section: "premieres", category: "all", fromPos, item })
+              }
+              onDragEnd={() => setActiveDrag(null)}
+              onDropOnSlot={(pos, payload) => handleDropOnSlot("premieres", "all", pos, payload)}
+              onMoveSlot={(fromPos, toPos) => applyReorder("premieres", "all", fromPos, toPos)}
+              onUnpinSlot={(pos) => applyUnpin("premieres", "all", pos)}
+            />
+            {editMode && Object.keys(draftPinned.premieres.all || {}).length > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => handleClearCurrentToAuto("premieres", "all")}
+                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
+                >
+                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
+                  Premyeralarni avtoga qaytarish
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-white/10" />
+
+          {/* 4. Live Ommabop Qidiruv Constructor */}
+          <div className="space-y-2">
+            <LiveTop10Constructor
+              section="popular_search"
+              title="OMMABOP QIDIRUV"
+              subtitle="Foydalanuvchi qidiruv oynasiga bosganda chiqadigan media ro'yxati."
+              hideTabs={true}
+              category="all"
+              onCategoryChange={() => {}}
+              dirtyCategories={{}}
+              items={popularSearchItems}
+              editMode={editMode}
+              selectedPosition={
+                pickerTarget?.section === "popular_search" ? pickerTarget.position : null
+              }
+              activeDrag={activeDrag}
+              onSelectSlotToPick={(position) =>
+                setPickerTarget({ section: "popular_search", category: "all", position })
+              }
+              onDragStartSlot={(fromPos, item) =>
+                setActiveDrag({ origin: "slot", section: "popular_search", category: "all", fromPos, item })
+              }
+              onDragEnd={() => setActiveDrag(null)}
+              onDropOnSlot={(pos, payload) => handleDropOnSlot("popular_search", "all", pos, payload)}
+              onMoveSlot={(fromPos, toPos) => applyReorder("popular_search", "all", fromPos, toPos)}
+              onUnpinSlot={(pos) => applyUnpin("popular_search", "all", pos)}
+            />
+            {editMode && Object.keys(draftPinned.popular_search.all || {}).length > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => handleClearCurrentToAuto("popular_search", "all")}
+                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
+                >
+                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
+                  Ommabop qidiruvni avtoga qaytarish
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -610,6 +730,91 @@ export default function FeaturedConstructorPage() {
                     TOP 10 ({CATEGORIES.find((c) => c.key === top10Cat)?.label}) ni avtoga qaytarish
                   </button>
                 )}
+              </div>
+            )}
+          </div>
+          <div className="border-t border-white/10" />
+
+          {/* 3. Live Premyeralar Constructor */}
+          <div className="space-y-2">
+            <LiveTop10Constructor
+              section="premieres"
+              title="PREMYERALAR"
+              subtitle="Hero ostidagi 'Premyeralar va yangiliklar' qatori. Qolganini tizim avto to'ldiradi."
+              hideTabs={true}
+              category="all"
+              onCategoryChange={() => {}}
+              dirtyCategories={{}}
+              items={premieresItems}
+              editMode={editMode}
+              selectedPosition={
+                pickerTarget?.section === "premieres" ? pickerTarget.position : null
+              }
+              activeDrag={activeDrag}
+              onSelectSlotToPick={(position) =>
+                setPickerTarget({ section: "premieres", category: "all", position })
+              }
+              onDragStartSlot={(fromPos, item) =>
+                setActiveDrag({ origin: "slot", section: "premieres", category: "all", fromPos, item })
+              }
+              onDragEnd={() => setActiveDrag(null)}
+              onDropOnSlot={(pos, payload) => handleDropOnSlot("premieres", "all", pos, payload)}
+              onMoveSlot={(fromPos, toPos) => applyReorder("premieres", "all", fromPos, toPos)}
+              onUnpinSlot={(pos) => applyUnpin("premieres", "all", pos)}
+            />
+            {editMode && Object.keys(draftPinned.premieres.all || {}).length > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => handleClearCurrentToAuto("premieres", "all")}
+                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
+                >
+                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
+                  Premyeralarni avtoga qaytarish
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-white/10" />
+
+          {/* 4. Live Ommabop Qidiruv Constructor */}
+          <div className="space-y-2">
+            <LiveTop10Constructor
+              section="popular_search"
+              title="OMMABOP QIDIRUV"
+              subtitle="Foydalanuvchi qidiruv oynasiga bosganda chiqadigan media ro'yxati."
+              hideTabs={true}
+              category="all"
+              onCategoryChange={() => {}}
+              dirtyCategories={{}}
+              items={popularSearchItems}
+              editMode={editMode}
+              selectedPosition={
+                pickerTarget?.section === "popular_search" ? pickerTarget.position : null
+              }
+              activeDrag={activeDrag}
+              onSelectSlotToPick={(position) =>
+                setPickerTarget({ section: "popular_search", category: "all", position })
+              }
+              onDragStartSlot={(fromPos, item) =>
+                setActiveDrag({ origin: "slot", section: "popular_search", category: "all", fromPos, item })
+              }
+              onDragEnd={() => setActiveDrag(null)}
+              onDropOnSlot={(pos, payload) => handleDropOnSlot("popular_search", "all", pos, payload)}
+              onMoveSlot={(fromPos, toPos) => applyReorder("popular_search", "all", fromPos, toPos)}
+              onUnpinSlot={(pos) => applyUnpin("popular_search", "all", pos)}
+            />
+            {editMode && Object.keys(draftPinned.popular_search.all || {}).length > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => handleClearCurrentToAuto("popular_search", "all")}
+                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
+                >
+                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
+                  Ommabop qidiruvni avtoga qaytarish
+                </button>
               </div>
             )}
           </div>

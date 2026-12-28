@@ -68,7 +68,14 @@ export default function MediaPickerDrawer({
 
   if (!open) return null;
 
-  const targetSectionLabel = target?.section === "hero" ? "Hero Banner" : "TOP 10";
+  const targetSectionLabel =
+    target?.section === "hero"
+      ? "Hero Banner"
+      : target?.section === "premieres"
+      ? "Premyeralar"
+      : target?.section === "popular_search"
+      ? "Ommabop qidiruv"
+      : "TOP 10";
   const targetCatLabel = CATEGORIES.find((c) => c.key === target?.category)?.label || "Barchasi";
 
   return (

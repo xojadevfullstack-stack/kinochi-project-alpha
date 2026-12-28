@@ -163,6 +163,7 @@ export default async function Home() {
   let top10RawItems: any[] = [];
   let collectionsList: any[] = [];
   let featuredHeroSlides: any[] = [];
+  let featuredPremieres: any[] = [];
   let featuredTop10ByCategory: Record<string, any[]> | undefined = undefined;
 
   try {
@@ -227,6 +228,9 @@ export default async function Home() {
     if (Array.isArray(bundle?.featured?.hero?.all) && bundle.featured.hero.all.length > 0) {
       featuredHeroSlides = bundle.featured.hero.all;
     }
+    if (Array.isArray(bundle?.featured?.premieres?.all) && bundle.featured.premieres.all.length > 0) {
+      featuredPremieres = bundle.featured.premieres.all;
+    }
     if (bundle?.featured?.top10 && typeof bundle.featured.top10 === "object") {
       const normalizedTop10: Record<string, any[]> = {};
       for (const [cat, list] of Object.entries(bundle.featured.top10)) {
@@ -259,7 +263,13 @@ export default async function Home() {
     : sortedRecentItems.slice(0, 10);
 
   // Yagona birlashtirilgan "Eng so'nggi premyeralar va yangiliklar" ro'yxati (Hero ostidagi ixcham slayder)
-  const unifiedRecentItems = sortedRecentItems.slice(1, 25).map(toSlimCardItem);
+  const unifiedRecentItems = (
+    featuredPremieres.length > 0
+      ? dedupeCatalogItems([...featuredPremieres, ...sortedRecentItems])
+      : sortedRecentItems.slice(1)
+  )
+    .slice(0, 24)
+    .map(toSlimCardItem);
   const marqueeItems = sortedRecentItems.slice(0, 36).map(toMarqueeItem);
 
   return (

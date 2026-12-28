@@ -5,6 +5,7 @@ import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import HeroCarousel from "@/components/home/HeroCarousel";
+import Top10PodiumSection from "@/components/home/Top10PodiumSection";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -39,6 +40,7 @@ export default async function MoviesListPage({
   let total = 0;
   let categories: Category[] = [];
   let heroItems: any[] = [];
+  let top10Items: any[] = [];
   const pageSize = 36;
   
   try {
@@ -54,7 +56,7 @@ export default async function MoviesListPage({
       excludeAnime: true,
     });
 
-    const [moviesData, categoriesData, heroData] = await Promise.all([
+    const [moviesData, categoriesData, heroData, top10Data] = await Promise.all([
       fetchApi(query).catch((e) => {
         console.error("fetch movies failed:", e);
         return { items: [], total: 0 };
@@ -64,11 +66,13 @@ export default async function MoviesListPage({
         return [];
       }),
       fetchApi("/featured/hero/movie").catch(() => ({ items: [] })),
+      fetchApi("/featured/top10/movie").catch(() => ({ items: [] })),
     ]);
     movies = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
     total = moviesData?.total ?? movies.length;
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
     heroItems = Array.isArray(heroData?.items) ? heroData.items : [];
+    top10Items = Array.isArray(top10Data?.items) ? top10Data.items : [];
   } catch (error) {
     console.error("Failed to fetch movies or categories:", error);
   }
@@ -105,6 +109,17 @@ export default async function MoviesListPage({
         {heroItems.length > 0 && !searchParams.search && (
           <div className="-mx-gutter">
             <HeroCarousel items={heroItems} />
+          </div>
+        )}
+
+        {top10Items.length > 0 && !searchParams.search && !selectedGenre && !selectedYear && (
+          <div className="-mx-gutter">
+            <Top10PodiumSection
+              items={top10Items}
+              title="TOP 10 KINOLAR"
+              subtitle="Eng sara va ommabop filmlar reytingi."
+              hideTabs={true}
+            />
           </div>
         )}
 

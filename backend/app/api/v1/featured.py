@@ -41,11 +41,22 @@ class FeaturedSlotsSaveRequest(BaseModel):
     items: list[FeaturedSlotInput] = Field(default_factory=list, max_length=MAX_SLOTS)
 
 
+class QuickPinRequest(BaseModel):
+    section: str
+    category: str = "all"
+    media_type: Literal["movie", "series"]
+    media_id: int = Field(..., ge=1)
+    position: int = Field(1, ge=1, le=MAX_SLOTS)
+
+
 def _validate_section_category(section: str, category: str) -> tuple[str, str]:
     sec = section.strip().lower()
     cat = category.strip().lower()
     if sec not in VALID_SECTIONS:
-        raise HTTPException(status_code=400, detail=f"Noto'g'ri bo'lim: '{section}'. Faqat hero yoki top10.")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Noto'g'ri bo'lim: '{section}'. Ruxsat etilgan: {', '.join(VALID_SECTIONS)}.",
+        )
     if cat not in VALID_CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Noto'g'ri kategoriya: '{category}'.")
     return sec, cat
@@ -54,6 +65,7 @@ def _validate_section_category(section: str, category: str) -> tuple[str, str]:
 async def _invalidate_featured_caches() -> None:
     await delete_cache_pattern("cache:featured:*")
     await delete_cache_pattern("cache:pages:*")
+    await delete_cache_pattern("cache:search:popular:*")
 
 
 @router.get("/resolved")
@@ -162,6 +174,70 @@ async def search_media_for_featured(
 
     trimmed = combined[:limit]
     return {"items": trimmed, "total": len(trimmed)}
+
+
+@router.post("/quick-pin")
+async def quick_pin_featured_item(
+    payload: QuickPinRequest,
+    session: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """1-click pin or move a single published media item straight into a slot."""
+    sec, cat = _validate_section_category(payload.section, payload.category)
+
+    if payload.media_type == "movie":
+        exists = await session.scalar(
+            select(MovieModel.id).where(
+                MovieModel.id == payload.media_id,
+                MovieModel.publish_status == "published",
+            )
+        )
+    else:
+        exists = await session.scalar(
+            select(SeriesModel.id).where(
+                SeriesModel.id == payload.media_id,
+                SeriesModel.publish_status == "published",
+            )
+        )
+    if not exists:
+        raise HTTPException(status_code=400, detail="Media topilmadi yoki hali nashr etilmagan.")
+
+    # Clear either any old slot holding this media OR anything sitting at target position
+    await session.execute(
+        delete(FeaturedSlotModel).where(
+            FeaturedSlotModel.section == sec,
+            FeaturedSlotModel.category == cat,
+            or_(
+                FeaturedSlotModel.position == payload.position,
+                (
+                    (FeaturedSlotModel.media_type == payload.media_type)
+                    & (FeaturedSlotModel.media_id == payload.media_id)
+                ),
+            ),
+        )
+    )
+    await session.flush()
+
+    session.add(
+        FeaturedSlotModel(
+            section=sec,
+            category=cat,
+            position=payload.position,
+            media_type=payload.media_type,
+            media_id=payload.media_id,
+        )
+    )
+    await session.commit()
+    await _invalidate_featured_caches()
+
+    bundle = await resolve_featured_bundle(session, include_adult=True, publish_status="published")
+    return {
+        "success": True,
+        "section": sec,
+        "category": cat,
+        "position": payload.position,
+        "items": bundle[sec][cat],
+    }
 
 
 @router.put("/{section}/{category}")

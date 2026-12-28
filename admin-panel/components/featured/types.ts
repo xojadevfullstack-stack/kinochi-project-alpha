@@ -1,4 +1,4 @@
-export type FeaturedSection = "hero" | "top10";
+export type FeaturedSection = "hero" | "top10" | "premieres" | "popular_search";
 export type FeaturedCategory = "all" | "movie" | "series" | "anime" | "dorama" | "cartoon";
 
 export interface FeaturedMediaItem {

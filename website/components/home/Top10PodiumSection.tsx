@@ -36,9 +36,15 @@ interface Top10PodiumItem {
 export default function Top10PodiumSection({
   items,
   itemsByCategory,
+  title = "TOP 10",
+  subtitle = "Eng sara va ommabop media asarlar reytingi.",
+  hideTabs = false,
 }: {
   items: Top10PodiumItem[];
   itemsByCategory?: Partial<Record<Top10FilterType, Top10PodiumItem[]>>;
+  title?: string;
+  subtitle?: string;
+  hideTabs?: boolean;
 }) {
   const [filterType, setFilterType] = useState<Top10FilterType>("all");
   const sliderRef = useRef<HTMLDivElement>(null);
@@ -71,13 +77,14 @@ export default function Top10PodiumSection({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
         <div>
           <h2 className="font-heading text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight leading-none mb-0.5 flex items-center gap-2">
-            <span>TOP 10</span>
+            <span>{title}</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-gray-400">
-            Eng sara va ommabop media asarlar reytingi.
+            {subtitle}
           </p>
         </div>
 
+        {!hideTabs && (
         <div className="flex items-center gap-1 bg-slate-200/80 dark:bg-[#121317] p-0.5 rounded-full border border-slate-300/70 dark:border-white/10 self-start sm:self-auto max-w-full overflow-x-auto hide-scrollbar whitespace-nowrap">
           {TOP10_TABS.map((tab) => {
             const active = filterType === tab.key;
@@ -97,6 +104,7 @@ export default function Top10PodiumSection({
             );
           })}
         </div>
+        )}
       </div>
 
       {rankedItems.length === 0 ? (

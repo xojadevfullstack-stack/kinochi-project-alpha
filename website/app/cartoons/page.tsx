@@ -6,6 +6,7 @@ import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import BackButton from "@/components/BackButton";
 import HeroCarousel from "@/components/home/HeroCarousel";
+import Top10PodiumSection from "@/components/home/Top10PodiumSection";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -36,6 +37,7 @@ export default async function CartoonsListPage({
   let total = 0;
   let categories: any[] = [];
   let heroItems: any[] = [];
+  let top10Items: any[] = [];
   const pageSize = 36;
 
   try {
@@ -48,7 +50,7 @@ export default async function CartoonsListPage({
       sort: searchParams.sort,
     };
 
-    const [moviesData, seriesData, categoriesData, heroData] = await Promise.all([
+    const [moviesData, seriesData, categoriesData, heroData, top10Data] = await Promise.all([
       fetchApi(buildCatalogListQuery("/movies", common)).catch((e) => {
         console.error("fetch cartoons failed:", e);
         return { items: [], total: 0 };
@@ -56,6 +58,7 @@ export default async function CartoonsListPage({
       fetchApi(buildCatalogListQuery("/series", common)).catch(() => ({ items: [], total: 0 })),
       fetchApi("/categories").catch(() => []),
       fetchApi("/featured/hero/cartoon").catch(() => ({ items: [] })),
+      fetchApi("/featured/top10/cartoon").catch(() => ({ items: [] })),
     ]);
 
     const mItems = (moviesData?.items || []).map((m: any) => ({ ...m, is_series: false }));
@@ -65,6 +68,7 @@ export default async function CartoonsListPage({
     total = (moviesData?.total || 0) + (seriesData?.total || 0);
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
     heroItems = Array.isArray(heroData?.items) ? heroData.items : [];
+    top10Items = Array.isArray(top10Data?.items) ? top10Data.items : [];
   } catch (err) {
     console.error("Failed to load cartoons:", err);
   }
@@ -100,6 +104,17 @@ export default async function CartoonsListPage({
         {heroItems.length > 0 && !searchParams.search && (
           <div className="-mx-gutter">
             <HeroCarousel items={heroItems} />
+          </div>
+        )}
+
+        {top10Items.length > 0 && !searchParams.search && !selectedGenre && !selectedYear && (
+          <div className="-mx-gutter">
+            <Top10PodiumSection
+              items={top10Items}
+              title="TOP 10 MULTFILMLAR"
+              subtitle="Eng sara va ommabop multfilmlar reytingi."
+              hideTabs={true}
+            />
           </div>
         )}
 

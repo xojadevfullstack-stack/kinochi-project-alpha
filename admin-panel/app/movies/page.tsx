@@ -89,6 +89,7 @@ function MoviesPageContent() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [openingTopicId, setOpeningTopicId] = useState<number | null>(null);
   const [autoFixingId, setAutoFixingId] = useState<number | null>(null);
+  const [quickPinBusyKey, setQuickPinBusyKey] = useState<string | null>(null);
 
   // Filters & Pagination
   const [totalMovies, setTotalMovies] = useState(0);
@@ -320,6 +321,51 @@ function MoviesPageContent() {
     loadMovies(true);
   };
 
+  const handleQuickPin = async (movie: Movie, section: "hero" | "top10") => {
+    const busyKey = `${section}-${movie.id}`;
+    setQuickPinBusyKey(busyKey);
+    setErrorMsg(null);
+    try {
+      await fetchApi("/featured/quick-pin", {
+        method: "POST",
+        body: JSON.stringify({
+          section,
+          category: "all",
+          media_type: "movie",
+          media_id: movie.id,
+          position: 1,
+        }),
+      });
+      setSuccessMsg(
+        `"${movie.title}" ${section === "hero" ? "Hero Banner" : "TOP 10"} #1 o'ringa qadaldi!`
+      );
+    } catch (e: any) {
+      setErrorMsg(`Qadashda xato: ${e.message}`);
+    } finally {
+      setQuickPinBusyKey(null);
+    }
+  };
+
+  const handleBulkStatus = async (status: "published" | "draft" | "pending") => {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetchApi("/movies/bulk-status", {
+        method: "POST",
+        body: JSON.stringify({ movie_ids: selectedIds, publish_status: status }),
+      });
+      const label = status === "published" ? "nashr qilindi" : status === "draft" ? "qoralamaga o'tkazildi" : "kutilmoqda holatiga o'tkazildi";
+      setSuccessMsg(`${res?.updated_count ?? selectedIds.length} ta kino ${label}.`);
+      setSelectedIds([]);
+      loadMovies(true);
+    } catch (e: any) {
+      setErrorMsg("Holatni yangilashda xato: " + e.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const handleBulkTopics = async () => {
     const needTopic = selectedMovies.filter((m) => !m.source_topic_id);
     if (needTopic.length === 0) {
@@ -475,6 +521,22 @@ function MoviesPageContent() {
               {selectedIds.length} ta kino tanlandi
             </span>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => handleBulkStatus("published")}
+                className="px-3 py-1.5 rounded-xl bg-[#E50914] hover:bg-[#B80710] text-white text-xs font-bold disabled:opacity-50"
+              >
+                Nashr qilish
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => handleBulkStatus("draft")}
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Qoralama
+              </button>
               <button
                 type="button"
                 disabled={bulkBusy}
@@ -800,6 +862,24 @@ function MoviesPageContent() {
                   </td>
                   <td className="px-4 py-3.5 whitespace-nowrap text-right">
                     <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleQuickPin(m, "hero")}
+                        disabled={quickPinBusyKey === `hero-${m.id}`}
+                        className="text-xs bg-white/5 border border-white/10 hover:border-[#E50914] hover:bg-[#E50914]/15 text-text-secondary hover:text-white px-2 py-1.5 rounded-lg transition-colors"
+                        title="Hero Banner #1 o'ringa qadash"
+                      >
+                        {quickPinBusyKey === `hero-${m.id}` ? "..." : "Hero"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickPin(m, "top10")}
+                        disabled={quickPinBusyKey === `top10-${m.id}`}
+                        className="text-xs bg-white/5 border border-white/10 hover:border-[#E50914] hover:bg-[#E50914]/15 text-text-secondary hover:text-white px-2 py-1.5 rounded-lg transition-colors"
+                        title="TOP 10 #1 o'ringa qadash"
+                      >
+                        {quickPinBusyKey === `top10-${m.id}` ? "..." : "TOP"}
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleAutoInfo(m)}

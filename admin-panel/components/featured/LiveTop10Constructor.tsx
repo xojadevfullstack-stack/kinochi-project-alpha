@@ -5,6 +5,10 @@ import { CATEGORIES, MAX_SLOTS } from "@/lib/featuredHelpers.mjs";
 import type { DragPayload, FeaturedCategory, FeaturedMediaItem } from "./types";
 
 interface LiveTop10ConstructorProps {
+  section?: "top10" | "premieres" | "popular_search";
+  title?: string;
+  subtitle?: string;
+  hideTabs?: boolean;
   category: FeaturedCategory;
   onCategoryChange: (cat: FeaturedCategory) => void;
   dirtyCategories: Partial<Record<FeaturedCategory, boolean>>;
@@ -21,6 +25,10 @@ interface LiveTop10ConstructorProps {
 }
 
 export default function LiveTop10Constructor({
+  section = "top10",
+  title = "TOP 10",
+  subtitle = "Eng sara va ommabop media asarlar reytingi.",
+  hideTabs = false,
   category,
   onCategoryChange,
   dirtyCategories,
@@ -55,7 +63,7 @@ export default function LiveTop10Constructor({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
           <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight leading-none mb-1 flex items-center gap-2.5">
-            <span>TOP 10</span>
+            <span>{title}</span>
             {editMode && (
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-zinc-300 tracking-normal">
                 {manualCount}/{MAX_SLOTS} qo&apos;lda
@@ -63,10 +71,11 @@ export default function LiveTop10Constructor({
             )}
           </h2>
           <p className="text-xs text-zinc-400">
-            Eng sara va ommabop media asarlar reytingi.
+            {subtitle}
           </p>
         </div>
 
+        {!hideTabs && (
         <div className="flex items-center gap-1 bg-[#121317] p-0.5 rounded-full border border-white/10 self-start sm:self-auto max-w-full overflow-x-auto custom-scrollbar whitespace-nowrap">
           {CATEGORIES.map((tab) => {
             const active = category === tab.key;
@@ -93,6 +102,7 @@ export default function LiveTop10Constructor({
             );
           })}
         </div>
+        )}
       </div>
 
       {/* Live Drag & Drop TOP 10 Cards Grid */}
@@ -114,7 +124,7 @@ export default function LiveTop10Constructor({
                 e.dataTransfer.effectAllowed = "move";
                 e.dataTransfer.setData(
                   "text/plain",
-                  JSON.stringify({ origin: "slot", section: "top10", category, fromPos: pos, item })
+                  JSON.stringify({ origin: "slot", section, category, fromPos: pos, item })
                 );
                 onDragStartSlot(pos, item);
               }}

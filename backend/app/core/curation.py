@@ -20,7 +20,7 @@ from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import SeriesModel
 from app.infrastructure.db.query_filters import exclude_adult_media, published_only
 
-VALID_SECTIONS: tuple[str, ...] = ("hero", "top10")
+VALID_SECTIONS: tuple[str, ...] = ("hero", "top10", "premieres", "popular_search")
 VALID_CATEGORIES: tuple[str, ...] = ("all", "movie", "series", "anime", "dorama", "cartoon")
 MAX_SLOTS = 10
 
@@ -192,6 +192,7 @@ def serialize_media_for_slot(model: MovieModel | SeriesModel, *, is_series: bool
         "tmdb_rating": getattr(model, "tmdb_rating", None),
         "release_year": getattr(model, "release_year", None),
         "views_count": int(getattr(model, "view_count", 0) or 0),
+        "search_count": int(getattr(model, "search_count", 0) or 0),
         "genres": getattr(model, "genres", None),
         "is_18_plus": bool(getattr(model, "is_18_plus", False)),
         "categories": categories,
@@ -212,6 +213,15 @@ def _top10_sort_key(item: dict[str, Any]) -> tuple[float, int]:
     views = int(item.get("views_count") or 0)
     score = (rating * 10.0) + (5.0 if views > 0 else 0.0)
     return (score, int(item.get("id") or 0))
+
+
+def _popular_search_sort_key(item: dict[str, Any]) -> tuple[int, int, float, int]:
+    return (
+        int(item.get("search_count") or 0),
+        int(item.get("views_count") or 0),
+        float(item.get("imdb_rating") or item.get("tmdb_rating") or 0.0),
+        int(item.get("id") or 0),
+    )
 
 
 def _dedupe_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -374,8 +384,21 @@ async def resolve_featured_bundle(
             continue
         grouped.setdefault((slot.section, slot.category), {})[slot.position] = item
 
-    out: dict[str, dict[str, list[dict[str, Any]]]] = {"hero": {}, "top10": {}}
-    for section, pool in (("hero", hero_pool), ("top10", top10_pool)):
+    premieres_pool = hero_pool
+    popular_pool = sorted(_dedupe_items(hero_pool + top10_pool), key=_popular_search_sort_key, reverse=True)
+
+    out: dict[str, dict[str, list[dict[str, Any]]]] = {
+        "hero": {},
+        "top10": {},
+        "premieres": {},
+        "popular_search": {},
+    }
+    for section, pool in (
+        ("hero", hero_pool),
+        ("top10", top10_pool),
+        ("premieres", premieres_pool),
+        ("popular_search", popular_pool),
+    ):
         for category in VALID_CATEGORIES:
             cat_auto = [item for item in pool if item_matches_category(item, category)]
             cat_pinned = grouped.get((section, category), {})

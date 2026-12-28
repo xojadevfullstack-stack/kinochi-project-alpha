@@ -5,6 +5,7 @@ import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import HeroCarousel from "@/components/home/HeroCarousel";
+import Top10PodiumSection from "@/components/home/Top10PodiumSection";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -39,6 +40,7 @@ export default async function SeriesListPage({
   let total = 0;
   let categories: Category[] = [];
   let heroItems: any[] = [];
+  let top10Items: any[] = [];
   const pageSize = 36;
   
   try {
@@ -54,7 +56,7 @@ export default async function SeriesListPage({
       excludeAnime: true,
     });
 
-    const [seriesData, categoriesData, heroData] = await Promise.all([
+    const [seriesData, categoriesData, heroData, top10Data] = await Promise.all([
       fetchApi(query).catch((e) => {
         console.error("fetch series failed:", e);
         return { items: [], total: 0 };
@@ -64,11 +66,13 @@ export default async function SeriesListPage({
         return [];
       }),
       fetchApi("/featured/hero/series").catch(() => ({ items: [] })),
+      fetchApi("/featured/top10/series").catch(() => ({ items: [] })),
     ]);
     seriesList = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
     total = seriesData?.total ?? seriesList.length;
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
     heroItems = Array.isArray(heroData?.items) ? heroData.items : [];
+    top10Items = Array.isArray(top10Data?.items) ? top10Data.items : [];
   } catch (error) {
     console.error("Failed to fetch series or categories:", error);
   }
@@ -105,6 +109,17 @@ export default async function SeriesListPage({
         {heroItems.length > 0 && !searchParams.search && (
           <div className="-mx-gutter">
             <HeroCarousel items={heroItems} />
+          </div>
+        )}
+
+        {top10Items.length > 0 && !searchParams.search && !selectedGenre && !selectedYear && (
+          <div className="-mx-gutter">
+            <Top10PodiumSection
+              items={top10Items}
+              title="TOP 10 SERIALLAR"
+              subtitle="Eng sara va ommabop seriallar reytingi."
+              hideTabs={true}
+            />
           </div>
         )}
 

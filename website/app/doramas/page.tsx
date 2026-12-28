@@ -6,6 +6,7 @@ import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import BackButton from "@/components/BackButton";
 import HeroCarousel from "@/components/home/HeroCarousel";
+import Top10PodiumSection from "@/components/home/Top10PodiumSection";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -36,6 +37,7 @@ export default async function DoramasListPage({
   let total = 0;
   let categories: any[] = [];
   let heroItems: any[] = [];
+  let top10Items: any[] = [];
   const pageSize = 36;
 
   try {
@@ -48,7 +50,7 @@ export default async function DoramasListPage({
       sort: searchParams.sort,
     };
 
-    const [seriesData, moviesData, categoriesData, heroData] = await Promise.all([
+    const [seriesData, moviesData, categoriesData, heroData, top10Data] = await Promise.all([
       fetchApi(buildCatalogListQuery("/series", common)).catch((e) => {
         console.error("fetch doramas series failed:", e);
         return { items: [], total: 0 };
@@ -59,6 +61,7 @@ export default async function DoramasListPage({
       }),
       fetchApi("/categories").catch(() => []),
       fetchApi("/featured/hero/dorama").catch(() => ({ items: [] })),
+      fetchApi("/featured/top10/dorama").catch(() => ({ items: [] })),
     ]);
 
     const sItems = (seriesData?.items || []).map((s: any) => ({ ...s, is_series: true }));
@@ -68,6 +71,7 @@ export default async function DoramasListPage({
     total = (seriesData?.total || 0) + (moviesData?.total || 0);
     categories = Array.isArray(categoriesData) ? categoriesData : (categoriesData?.items || []);
     heroItems = Array.isArray(heroData?.items) ? heroData.items : [];
+    top10Items = Array.isArray(top10Data?.items) ? top10Data.items : [];
   } catch (err) {
     console.error("Failed to load doramas:", err);
   }
@@ -103,6 +107,17 @@ export default async function DoramasListPage({
         {heroItems.length > 0 && !searchParams.search && (
           <div className="-mx-gutter">
             <HeroCarousel items={heroItems} />
+          </div>
+        )}
+
+        {top10Items.length > 0 && !searchParams.search && !selectedGenre && !selectedYear && (
+          <div className="-mx-gutter">
+            <Top10PodiumSection
+              items={top10Items}
+              title="TOP 10 DORAMALAR"
+              subtitle="Eng sara va ommabop doramalar reytingi."
+              hideTabs={true}
+            />
           </div>
         )}
 
