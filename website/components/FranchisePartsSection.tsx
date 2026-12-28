@@ -48,7 +48,7 @@ export default function FranchisePartsSection({
   context: FranchiseContext | null;
   currentMovieCode: string;
 }) {
-  if (!context || !context.timeline_items || context.timeline_items.length <= 1) {
+  if (!context || !context.is_franchise || !context.timeline_items || context.timeline_items.length <= 1) {
     return null;
   }
 
@@ -87,7 +87,7 @@ export default function FranchisePartsSection({
         return (
           <div
             key={item.id}
-            className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start"
+            className="w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] shrink-0 snap-start"
           >
             <MovieCard item={catalogItem} />
           </div>

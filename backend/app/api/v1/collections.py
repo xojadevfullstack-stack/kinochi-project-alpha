@@ -490,7 +490,7 @@ async def get_movie_franchise_context(
     """
     Returns franchise timeline navigation for a movie page (Previous / Next Part, Timeline).
     """
-    cache_key = f"cache:collections:movie_context:{movie_code}"
+    cache_key = f"cache:collections:movie_context:v2:{movie_code}"
     cached = await get_cache(cache_key)
     if cached is not None:
         if cached.get("_not_found"):
@@ -519,18 +519,22 @@ async def get_movie_franchise_context(
         await set_cache(cache_key, {"_not_found": True, "detail": "Ushbu film hech qanday to'plamga kiritilmagan"}, 180)
         raise HTTPException(status_code=404, detail="Ushbu film hech qanday to'plamga kiritilmagan")
 
-    # Prefer franchise > chronology > director/actor/other, then deterministic collection id
+    # Strictly keep real franchise / chronology collections (never actor/director/composer/writer/studio/theme)
+    franchise_pairs = [
+        p for p in pairs
+        if (p[1].category_type or "").strip().lower() in ("franchise", "chronology")
+    ]
+    if not franchise_pairs:
+        await set_cache(cache_key, {"_not_found": True, "detail": "Ushbu film hech qanday franshizaga kiritilmagan"}, 180)
+        raise HTTPException(status_code=404, detail="Ushbu film hech qanday franshizaga kiritilmagan")
+
+    # Prefer franchise > chronology, then deterministic collection id
     def _col_priority(pair: tuple[CollectionItemModel, CollectionModel]) -> tuple[int, int]:
         ctype = (pair[1].category_type or "").strip().lower()
-        if ctype == "franchise":
-            rank = 0
-        elif ctype == "chronology":
-            rank = 1
-        else:
-            rank = 2
+        rank = 0 if ctype == "franchise" else 1
         return (rank, pair[1].id)
 
-    current_item, col = min(pairs, key=_col_priority)
+    current_item, col = min(franchise_pairs, key=_col_priority)
 
     # Fetch all items in chronological order
     all_items_res = await db.execute(

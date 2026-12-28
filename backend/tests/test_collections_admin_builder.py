@@ -329,3 +329,36 @@ async def test_movie_franchise_context_handles_multiple_collections_and_prefers_
             assert ctx.next_item is not None and ctx.next_item.movie.code == "SPD2"
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_movie_franchise_context_excludes_actor_director_theme_collections():
+    from app.api.v1.collections import get_movie_franchise_context
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as session:
+            m1 = MovieModel(title="Interstellar", code="INTS1", short_code="8201", release_year=2014, publish_status="published")
+            c_act = CollectionModel(name="Enn Xeteuey", slug="enn-xeteuey", category_type="actor", is_franchise=False, is_active=True)
+            c_dir = CollectionModel(name="Kristofer Nolan", slug="nolan", category_type="director", is_franchise=False, is_active=True)
+            c_th = CollectionModel(name="Kosmos", slug="kosmos", category_type="theme", is_franchise=False, is_active=True)
+            session.add_all([m1, c_act, c_dir, c_th])
+            await session.flush()
+            session.add_all([
+                CollectionItemModel(collection_id=c_act.id, movie_id=m1.id, chronological_order=1, release_order=1),
+                CollectionItemModel(collection_id=c_dir.id, movie_id=m1.id, chronological_order=1, release_order=1),
+                CollectionItemModel(collection_id=c_th.id, movie_id=m1.id, chronological_order=1, release_order=1),
+            ])
+            await session.commit()
+
+            req = Request({"type": "http", "method": "GET", "path": "/api/v1/collections/movie-context/INTS1", "headers": []})
+            with pytest.raises(HTTPException) as exc:
+                await get_movie_franchise_context(request=req, movie_code="INTS1", db=session)
+            assert exc.value.status_code == 404
+    finally:
+        await engine.dispose()
