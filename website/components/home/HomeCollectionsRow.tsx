@@ -73,7 +73,7 @@ export default function HomeCollectionsRow({
 
       <div
         ref={rowRef}
-        className="flex items-stretch gap-3 sm:gap-4 overflow-x-auto hide-scrollbar snap-x pb-3 pt-1"
+        className="flex items-stretch gap-2.5 sm:gap-4 overflow-x-auto hide-scrollbar snap-x pb-3 pt-1"
       >
         {visible.map((col) => {
           const fallbackImg = col.poster_url || col.banner_url || "/logo-mediaplus-icon.png";
@@ -86,28 +86,17 @@ export default function HomeCollectionsRow({
             <Link
               key={col.id}
               href={`/collections/${col.slug}`}
-              className="shrink-0 snap-start w-56 sm:w-64 bg-white hover:bg-slate-50 dark:bg-[#0E1117] dark:hover:bg-[#141824] border border-slate-200 dark:border-white/10 hover:border-[#E50914] rounded-2xl p-4 transition duration-300 group cursor-pointer flex flex-col justify-between shadow-sm dark:shadow-xl"
+              className="shrink-0 snap-start w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] bg-white hover:bg-slate-50 dark:bg-[#0E1117] dark:hover:bg-[#141824] border border-slate-200 dark:border-white/10 hover:border-[#E50914] rounded-xl sm:rounded-2xl p-2 sm:p-3 transition duration-300 group cursor-pointer flex flex-col justify-between shadow-sm dark:shadow-lg overflow-hidden"
             >
-              <div className="fan-stack">
-                <div className="fan-left bg-surface-container">
-                  <Image
-                    src={pLeft}
-                    alt=""
-                    fill
-                    unoptimized
-                    className="object-cover"
-                  />
+              {/* Responsive 3-Poster Fan Stack contained strictly inside card */}
+              <div className="relative w-full h-28 sm:h-36 md:h-40 flex items-center justify-center overflow-hidden select-none">
+                <div className="absolute w-[50%] aspect-[2/3] -rotate-12 -translate-x-[38%] rounded-lg overflow-hidden shadow-md border border-white/10 opacity-75 bg-surface-container">
+                  <Image src={pLeft} alt="" fill unoptimized className="object-cover" />
                 </div>
-                <div className="fan-right bg-surface-container">
-                  <Image
-                    src={pRight}
-                    alt=""
-                    fill
-                    unoptimized
-                    className="object-cover"
-                  />
+                <div className="absolute w-[50%] aspect-[2/3] rotate-12 translate-x-[38%] rounded-lg overflow-hidden shadow-md border border-white/10 opacity-75 bg-surface-container">
+                  <Image src={pRight} alt="" fill unoptimized className="object-cover" />
                 </div>
-                <div className="fan-center bg-surface-container-high">
+                <div className="relative z-10 w-[60%] aspect-[2/3] rounded-lg overflow-hidden shadow-xl border border-white/25 bg-surface-container-high">
                   <Image
                     src={pCenter}
                     alt={col.name}
@@ -118,12 +107,12 @@ export default function HomeCollectionsRow({
                 </div>
               </div>
 
-              <div className="mt-3 min-w-0">
-                <h3 className="font-bold text-sm text-slate-900 dark:text-white group-hover:text-[#D20A13] dark:group-hover:text-[#E50914] transition truncate">
+              <div className="mt-2 min-w-0 flex flex-col gap-0.5">
+                <h3 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white group-hover:text-[#D20A13] dark:group-hover:text-white transition line-clamp-2 leading-tight">
                   {col.name}
                 </h3>
                 {typeof col.items_count === "number" && (
-                  <p className="text-xs text-slate-500 dark:text-gray-400 font-medium mt-0.5">
+                  <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400 font-medium whitespace-nowrap">
                     {col.items_count} ta qism
                   </p>
                 )}
@@ -134,17 +123,17 @@ export default function HomeCollectionsRow({
 
         <Link
           href="/collections"
-          className="shrink-0 snap-start w-44 sm:w-60 bg-white dark:bg-[#0E1117]/70 hover:bg-slate-50 dark:hover:bg-[#141824] border-2 border-dashed border-slate-300 dark:border-[#E50914]/40 hover:border-[#E50914] rounded-2xl p-3 sm:p-4 flex flex-col items-center justify-center text-center transition duration-300 group cursor-pointer shadow-sm"
+          className="shrink-0 snap-start w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] bg-white dark:bg-[#0E1117]/70 hover:bg-slate-50 dark:hover:bg-[#141824] border-2 border-dashed border-slate-300 dark:border-[#E50914]/40 hover:border-[#E50914] rounded-xl sm:rounded-2xl p-2.5 sm:p-4 flex flex-col items-center justify-center text-center transition duration-300 group cursor-pointer shadow-sm"
         >
-          <span className="font-black text-3xl sm:text-5xl text-[#D20A13] dark:text-[#E50914] group-hover:scale-110 transition duration-300">
+          <span className="font-black text-2xl sm:text-4xl text-[#D20A13] dark:text-[#E50914] group-hover:scale-110 transition duration-300">
             {activeCollections.length}
           </span>
-          <span className="text-[11px] sm:text-xs text-slate-500 dark:text-gray-400 font-medium mt-1 mb-2">
+          <span className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400 font-medium mt-0.5 mb-1.5">
             kolleksiya
           </span>
-          <div className="flex items-center gap-1 text-[11px] sm:text-xs font-bold text-[#D20A13] dark:text-[#E50914] group-hover:underline">
-            <span>Barchasini ko&apos;rish</span>
-            <span className="material-symbols-outlined text-[14px]">chevron_right</span>
+          <div className="flex items-center gap-0.5 text-[10px] sm:text-xs font-bold text-[#D20A13] dark:text-[#E50914] group-hover:underline">
+            <span>Barchasi</span>
+            <span className="material-symbols-outlined text-[13px]">chevron_right</span>
           </div>
         </Link>
       </div>

@@ -46,3 +46,10 @@ test("CollectionTimelineView limits toggles to chronology and renders 2-col orde
   assert.match(arrowSrc, /#E50914/);
   assert.doesNotMatch(arrowSrc, /amber-|yellow-/);
 });
+
+test("HomeCollectionsRow matches 2.5-card mobile layout without fixed 160px fan-stack overflow", () => {
+  const src = fs.readFileSync(path.join(ROOT, "components/home/HomeCollectionsRow.tsx"), "utf8");
+  assert.match(src, /w-\[calc\(\(100%-12px\)\/2\.5\)\]/);
+  assert.doesNotMatch(src, /className="fan-stack"/);
+  assert.doesNotMatch(src, /amber-|yellow-/);
+});
