@@ -27,7 +27,7 @@ interface LiveTop10ConstructorProps {
 export default function LiveTop10Constructor({
   section = "top10",
   title = "TOP 10",
-  subtitle = "Eng sara va ommabop media asarlar reytingi.",
+  subtitle = "Eng sara va ommabop asarlar reytingi.",
   hideTabs = false,
   category,
   onCategoryChange,

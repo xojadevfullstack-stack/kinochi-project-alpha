@@ -37,7 +37,7 @@ export default function Top10PodiumSection({
   items,
   itemsByCategory,
   title = "TOP 10",
-  subtitle = "Eng sara va ommabop media asarlar reytingi.",
+  subtitle = "Eng sara va ommabop asarlar reytingi.",
   hideTabs = false,
 }: {
   items: Top10PodiumItem[];
