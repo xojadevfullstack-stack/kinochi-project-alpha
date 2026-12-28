@@ -47,6 +47,8 @@ async def test_auto_enrich_backfill_populates_movies_and_series_and_skips_attemp
              patch("app.core.tmdb_auto_enrich.tmdb_client.get_certification_and_releases", new=AsyncMock(side_effect=_fake_cert)), \
              patch("app.core.tmdb_auto_enrich.tmdb_client.get_alternative_titles", new=AsyncMock(side_effect=_fake_alts)), \
              patch("app.core.tmdb_auto_enrich.tmdb_client.get_external_ids", new=AsyncMock(side_effect=_fake_ext)), \
+             patch("app.core.tmdb_auto_enrich.tmdb_client.get_details", new=AsyncMock(return_value=None)), \
+             patch("app.core.tmdb_auto_enrich.search_youtube_trailer", new=AsyncMock(return_value=None)), \
              patch("app.core.tmdb_auto_enrich.delete_cache_pattern", new=AsyncMock()):
             res1 = await run_auto_enrich_backfill_tick(session_maker, batch_per_type=10)
             assert res1["movies_updated"] == 1
@@ -65,6 +67,80 @@ async def test_auto_enrich_backfill_populates_movies_and_series_and_skips_attemp
             ds = (await session.execute(select(SeriesModel).where(SeriesModel.tmdb_id == 30984))).scalar_one()
             assert ds.logo_url == "https://img/30984.png"
             assert ds.imdb_id == "tt30984"
+    finally:
+        clear_attempted_cache()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_auto_enrich_backfill_fills_missing_trailer_genres_and_categories():
+    from app.core.tmdb_auto_enrich import clear_attempted_cache, run_auto_enrich_backfill_tick
+    from app.infrastructure.db.models.category import CategoryModel
+    from sqlalchemy.orm import selectinload
+
+    clear_attempted_cache()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with session_maker() as session:
+            c_act = CategoryModel(name="Jangari", slug="jangari")
+            c_dra = CategoryModel(name="Drama", slug="drama")
+            session.add_all([c_act, c_dra])
+            await session.flush()
+            m = MovieModel(
+                title="O'rgimchak odam",
+                code="SP1",
+                short_code="3201",
+                tmdb_id=557,
+                release_year=2002,
+                logo_url="https://img/already.png",
+                age_rating="12+",
+                imdb_id="tt0145487",
+                publish_status="published",
+            )
+            s = SeriesModel(
+                title="Test Serial",
+                tmdb_id=12345,
+                release_year=2023,
+                logo_url="https://img/s.png",
+                age_rating="16+",
+                imdb_id="tt12345",
+                publish_status="published",
+            )
+            session.add_all([m, s])
+            await session.commit()
+
+        async def _fake_details(tid: int, kind: str = "movie", content_type: str | None = None):
+            return {
+                "title_en": "Spider-Man" if tid == 557 else "Test Series",
+                "original_title": "Spider-Man" if tid == 557 else "Test Series",
+                "genres_raw": ["Action", "Drama"],
+                "trailer_url": "https://www.youtube.com/watch?v=abc12345678" if tid == 557 else None,
+            }
+
+        with (
+            patch("app.core.tmdb_auto_enrich.tmdb_client.get_images_meta", new=AsyncMock(return_value={})),
+            patch("app.core.tmdb_auto_enrich.tmdb_client.get_certification_and_releases", new=AsyncMock(return_value={})),
+            patch("app.core.tmdb_auto_enrich.tmdb_client.get_alternative_titles", new=AsyncMock(return_value=[])),
+            patch("app.core.tmdb_auto_enrich.tmdb_client.get_external_ids", new=AsyncMock(return_value={})),
+            patch("app.core.tmdb_auto_enrich.tmdb_client.get_details", new=AsyncMock(side_effect=_fake_details)),
+            patch("app.core.tmdb_auto_enrich.search_youtube_trailer", new=AsyncMock(return_value="https://www.youtube.com/watch?v=ser99999999")),
+            patch("app.core.tmdb_auto_enrich.delete_cache_pattern", new=AsyncMock()),
+        ):
+            res = await run_auto_enrich_backfill_tick(session_maker, batch_per_type=10)
+            assert res["movies_updated"] == 1
+            assert res["series_updated"] == 1
+
+        async with session_maker() as session:
+            dm = (await session.execute(select(MovieModel).options(selectinload(MovieModel.categories)).where(MovieModel.tmdb_id == 557))).scalar_one()
+            assert dm.trailer_url == "https://www.youtube.com/watch?v=abc12345678"
+            assert dm.genres == "Jangari, Drama"
+            assert sorted(c.name for c in dm.categories) == ["Drama", "Jangari"]
+            ds = (await session.execute(select(SeriesModel).options(selectinload(SeriesModel.categories)).where(SeriesModel.tmdb_id == 12345))).scalar_one()
+            assert ds.trailer_url == "https://www.youtube.com/watch?v=ser99999999"
+            assert sorted(c.name for c in ds.categories) == ["Drama", "Jangari"]
     finally:
         clear_attempted_cache()
         await engine.dispose()
