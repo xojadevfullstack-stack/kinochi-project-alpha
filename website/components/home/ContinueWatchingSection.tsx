@@ -295,14 +295,14 @@ export default function ContinueWatchingSection() {
 
   return (
     <HomeCarouselRow
-      title="Ko'rishni davom ettirish"
+      title="Davom ettirish"
       rightHref={items.length > 0 ? "/profile?tab=history" : undefined}
       rightLabel="Barchasi (Tarix)"
       rightIcon="arrow_forward"
       showArrows={!loading && items.length > 0}
       sectionClassName="max-w-container-max mx-auto px-gutter mb-12 sm:mb-16 mt-6 relative z-20"
       headerClassName="flex items-center justify-between mb-4 gap-2"
-      titleClassName="font-headline-md text-lg sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold"
+      titleClassName="font-headline-md text-lg sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold whitespace-nowrap"
       trackClassName="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1"
       emptyState={emptyOrLoadingNode}
     >

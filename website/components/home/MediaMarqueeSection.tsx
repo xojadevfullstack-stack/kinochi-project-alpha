@@ -94,8 +94,8 @@ export default function MediaMarqueeSection({ items }: MediaMarqueeSectionProps)
           </div>
         ) : null}
 
-        <div className="absolute bottom-0 left-0 right-0 p-1.5 sm:p-2 z-10 pointer-events-none bg-gradient-to-t from-black/90 via-black/70 to-transparent backdrop-blur-md">
-          <h4 className="text-white text-xs sm:text-[13px] font-medium truncate leading-tight group-hover:text-primary transition-colors">
+        <div className="preserve-white absolute bottom-0 left-0 right-0 p-1.5 sm:p-2 z-10 pointer-events-none bg-gradient-to-t from-black/90 via-black/70 to-transparent backdrop-blur-md">
+          <h4 className="preserve-white text-white text-xs sm:text-[13px] font-medium truncate leading-tight group-hover:text-primary transition-colors">
             {item.title}
           </h4>
         </div>
