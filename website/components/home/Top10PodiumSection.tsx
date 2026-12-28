@@ -152,7 +152,7 @@ export default function Top10PodiumSection({
               <Link
                 key={`top-${isSeries ? "s" : "m"}-${item.id}`}
                 href={href}
-                className="shrink-0 snap-start w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] flex flex-col group cursor-pointer select-none"
+                className="shrink-0 snap-start w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] flex flex-col group cursor-pointer select-none"
               >
                 <div className="aspect-[2/3] w-full rounded-xl sm:rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 group-hover:border-[#E50914] transition duration-300 shadow-lg relative bg-surface-container-high">
                   {item.poster_url ? (

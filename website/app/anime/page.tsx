@@ -7,6 +7,7 @@ import { CatalogItem } from "@/lib/api/catalog";
 import BackButton from "@/components/BackButton";
 import HeroCarousel from "@/components/home/HeroCarousel";
 import Top10PodiumSection from "@/components/home/Top10PodiumSection";
+import SectionCarouselRow from "@/components/catalog/SectionCarouselRow";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -128,6 +129,19 @@ export default async function AnimeListPage({
               title="TOP 10 ANIMELAR"
               subtitle="Eng sara va ommabop animelar reytingi."
               hideTabs={true}
+            />
+          </div>
+        )}
+
+        {!searchParams.search && !selectedGenre && !selectedYear && animes.length > 0 && (
+          <div className="space-y-8">
+            <SectionCarouselRow
+              title="So'nggi qo'shilganlar"
+              items={[...animes].sort((a: any, b: any) => (b.release_year || 0) - (a.release_year || 0)).slice(0, 12)}
+            />
+            <SectionCarouselRow
+              title="Yuqori reyting"
+              items={[...animes].sort((a: any, b: any) => Number(b.imdb_rating || b.tmdb_rating || 0) - Number(a.imdb_rating || a.tmdb_rating || 0)).slice(0, 12)}
             />
           </div>
         )}

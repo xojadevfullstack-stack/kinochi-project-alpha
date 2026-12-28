@@ -169,7 +169,7 @@ export default function PremieresClientView({
 
         {/* Vertical Responsive Premieres Grid */}
         {loading ? (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
             {Array.from({ length: 12 }).map((_, idx) => (
               <div key={idx} className="aspect-[2/3] rounded-xl sm:rounded-2xl bg-white/5 animate-pulse" />
             ))}
@@ -181,7 +181,7 @@ export default function PremieresClientView({
               : "Hozircha kelasi premyeralar mavjud emas."}
           </div>
         ) : (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
             {items.map((item) => {
               const mtype = item.media_type === "series" ? "series" : "movie";
               const key = `${mtype}:${item.tmdb_id}`;

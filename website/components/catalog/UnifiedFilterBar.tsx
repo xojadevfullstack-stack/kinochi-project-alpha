@@ -258,11 +258,42 @@ export default function UnifiedFilterBar({
     selectedYear ||
     (selectedSort && selectedSort !== "all")
   );
+  const activeFilterCount =
+    (selectedGenre ? 1 : 0) +
+    (selectedType ? 1 : 0) +
+    (selectedYear ? 1 : 0) +
+    (selectedSort && selectedSort !== "all" ? 1 : 0);
+  const [mobileExpanded, setMobileExpanded] = useState(hasAnyActiveFilter);
 
   return (
-    <div className="w-full space-y-3 relative z-20">
-      {/* ── ROW 1: 4-DROPDOWN HORIZONTAL BAR (Janr, Turi, Yil, Saralash) ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
+    <div className="w-full space-y-2.5 relative z-20">
+      {/* ── MOBILE COMPACT TRIGGER (auto-expands if filter active) ── */}
+      <div className="flex sm:hidden items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setMobileExpanded((v) => !v)}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition ${
+            mobileExpanded || hasAnyActiveFilter
+              ? "bg-[#E50914]/15 border-[#E50914] text-[#E50914] dark:text-white"
+              : "bg-white dark:bg-[#13151b] border-slate-200 dark:border-white/10 text-slate-700 dark:text-white"
+          }`}
+        >
+          <span className="material-symbols-outlined text-[16px]">tune</span>
+          <span>Filtrlar{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}</span>
+          <span className={`material-symbols-outlined text-[16px] transition-transform ${mobileExpanded ? "rotate-180" : ""}`}>
+            expand_more
+          </span>
+        </button>
+
+        {typeof totalItems === "number" && (
+          <div className="text-xs text-slate-600 dark:text-zinc-400 font-medium">
+            Topilgan: <span className="font-bold text-slate-900 dark:text-white">{totalItems} ta</span>
+          </div>
+        )}
+      </div>
+
+      {/* ── ROW 1: 4-DROPDOWN HORIZONTAL BAR (always visible on desktop, collapsible on mobile) ── */}
+      <div className={`${mobileExpanded ? "grid" : "hidden"} sm:grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5`}>
         {/* 1. Janr */}
         <FilterDropdown
           label="Janr"
@@ -326,7 +357,7 @@ export default function UnifiedFilterBar({
       </div>
 
       {/* ── ROW 2: ACTIONS (Clear filters & Results counter) ── */}
-      <div className="flex items-center justify-between gap-3 pt-0.5 min-h-[28px]">
+      <div className={`${hasAnyActiveFilter ? "flex" : "hidden sm:flex"} items-center justify-between gap-3 pt-0.5 min-h-[28px]`}>
         {hasAnyActiveFilter ? (
           <button
             type="button"
@@ -340,9 +371,9 @@ export default function UnifiedFilterBar({
           <div />
         )}
 
-        {/* Topilgan kinolar soni */}
+        {/* Topilgan kinolar soni (desktop) */}
         {typeof totalItems === "number" && (
-          <div className="text-xs text-zinc-400 font-medium">
+          <div className="hidden sm:block text-xs text-zinc-400 font-medium">
             Topilgan: <span className="font-bold text-white">{totalItems} ta</span>
           </div>
         )}

@@ -128,7 +128,7 @@ const MovieRow = ({
         return (
           <div
             key={itemIsSeries ? `s-${item.id}` : `m-${item.code || item.id}`}
-            className={`${idx >= 6 ? "hidden sm:block " : ""}w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start`}
+            className={`${idx >= 6 ? "hidden sm:block " : ""}w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] shrink-0 snap-start`}
           >
             <MovieCard item={normalizedItem} />
           </div>
@@ -136,7 +136,7 @@ const MovieRow = ({
       })}
       <Link
         href={viewAllHref}
-        className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] aspect-[2/3] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-primary/35 hover:border-primary bg-white/95 dark:bg-[#0E1117]/75 hover:bg-slate-50 dark:hover:bg-[#141824] p-2.5 sm:p-4 flex flex-col items-center justify-center text-center transition-all duration-300 group shadow-sm hover:shadow-lg"
+        className="w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] aspect-[2/3] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-primary/35 hover:border-primary bg-white/95 dark:bg-[#0E1117]/75 hover:bg-slate-50 dark:hover:bg-[#141824] p-2.5 sm:p-4 flex flex-col items-center justify-center text-center transition-all duration-300 group shadow-sm hover:shadow-lg"
       >
         <span className="material-symbols-outlined text-primary text-3xl sm:text-4xl mb-1.5 group-hover:scale-110 transition-transform">
           grid_view
@@ -311,14 +311,14 @@ export default async function Home() {
           {unifiedRecentItems.map((item, idx) => (
             <div
               key={item.is_series ? `rec-s-${item.id}` : `rec-m-${item.code || item.id}`}
-              className={`${idx >= 6 ? "hidden sm:block " : ""}w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start`}
+              className={`${idx >= 6 ? "hidden sm:block " : ""}w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] shrink-0 snap-start`}
             >
               <MovieCard item={item} />
             </div>
           ))}
           <Link
             href="/catalog"
-            className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] aspect-[2/3] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-primary/35 hover:border-primary bg-white/95 dark:bg-[#0E1117]/75 hover:bg-slate-50 dark:hover:bg-[#141824] p-2.5 sm:p-4 flex flex-col items-center justify-center text-center transition-all duration-300 group shadow-sm hover:shadow-lg"
+            className="w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] aspect-[2/3] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-primary/35 hover:border-primary bg-white/95 dark:bg-[#0E1117]/75 hover:bg-slate-50 dark:hover:bg-[#141824] p-2.5 sm:p-4 flex flex-col items-center justify-center text-center transition-all duration-300 group shadow-sm hover:shadow-lg"
           >
             <span className="material-symbols-outlined text-primary text-3xl sm:text-4xl mb-1.5 group-hover:scale-110 transition-transform">
               movie_filter

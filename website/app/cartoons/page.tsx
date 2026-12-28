@@ -7,6 +7,7 @@ import { CatalogItem } from "@/lib/api/catalog";
 import BackButton from "@/components/BackButton";
 import HeroCarousel from "@/components/home/HeroCarousel";
 import Top10PodiumSection from "@/components/home/Top10PodiumSection";
+import SectionCarouselRow from "@/components/catalog/SectionCarouselRow";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -131,6 +132,19 @@ export default async function CartoonsListPage({
               title="TOP 10 MULTFILMLAR"
               subtitle="Eng sara va ommabop multfilmlar reytingi."
               hideTabs={true}
+            />
+          </div>
+        )}
+
+        {!searchParams.search && !selectedGenre && !selectedYear && cartoons.length > 0 && (
+          <div className="space-y-8">
+            <SectionCarouselRow
+              title="So'nggi qo'shilganlar"
+              items={[...cartoons].sort((a: any, b: any) => (b.release_year || 0) - (a.release_year || 0)).slice(0, 12)}
+            />
+            <SectionCarouselRow
+              title="Yuqori reyting"
+              items={[...cartoons].sort((a: any, b: any) => Number(b.imdb_rating || b.tmdb_rating || 0) - Number(a.imdb_rating || a.tmdb_rating || 0)).slice(0, 12)}
             />
           </div>
         )}

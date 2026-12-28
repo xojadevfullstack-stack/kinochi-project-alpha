@@ -6,6 +6,7 @@ import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import HeroCarousel from "@/components/home/HeroCarousel";
 import Top10PodiumSection from "@/components/home/Top10PodiumSection";
+import SectionCarouselRow from "@/components/catalog/SectionCarouselRow";
 import LiveSearch from "@/components/LiveSearch";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
@@ -136,6 +137,19 @@ export default async function SeriesListPage({
               title="TOP 10 SERIALLAR"
               subtitle="Eng sara va ommabop seriallar reytingi."
               hideTabs={true}
+            />
+          </div>
+        )}
+
+        {!searchParams.search && !selectedGenre && !selectedYear && seriesList.length > 0 && (
+          <div className="space-y-8">
+            <SectionCarouselRow
+              title="So'nggi qo'shilganlar"
+              items={[...seriesList].sort((a: any, b: any) => (b.release_year || 0) - (a.release_year || 0)).slice(0, 12)}
+            />
+            <SectionCarouselRow
+              title="Yuqori reyting"
+              items={[...seriesList].sort((a: any, b: any) => Number(b.imdb_rating || b.tmdb_rating || 0) - Number(a.imdb_rating || a.tmdb_rating || 0)).slice(0, 12)}
             />
           </div>
         )}

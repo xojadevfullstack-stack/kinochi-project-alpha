@@ -490,7 +490,8 @@ export default function LiveSearch({
                 </span>
                 {popularResults.length > 0 && (
                   <span className="text-[10px] text-[#D20A13] dark:text-[#E50914] font-bold">
-                    TOP {popularResults.length}
+                    <span className="sm:hidden">TOP {Math.min(3, popularResults.length)}</span>
+                    <span className="hidden sm:inline">TOP {popularResults.length}</span>
                   </span>
                 )}
               </div>
@@ -514,7 +515,7 @@ export default function LiveSearch({
                         setIsKeyboardNavigating(false);
                         setSelectedIndex(idx);
                       }}
-                      className={`w-full text-left flex items-center gap-3 p-2 rounded-xl transition-all cursor-pointer ${
+                      className={`w-full text-left ${idx >= 3 ? "hidden sm:flex" : "flex"} items-center gap-3 p-2 rounded-xl transition-all cursor-pointer ${
                         isSelected
                           ? "bg-red-50 dark:bg-white/15 text-slate-900 dark:text-white"
                           : "hover:bg-slate-100 dark:hover:bg-white/10 text-slate-900 dark:text-text-primary"
@@ -599,7 +600,7 @@ export default function LiveSearch({
                           setIsKeyboardNavigating(false);
                           setSelectedIndex(idx);
                         }}
-                        className={`w-full text-left flex items-center gap-3 p-2 rounded-xl transition-all cursor-pointer ${
+                        className={`w-full text-left ${idx >= 3 ? "hidden sm:flex" : "flex"} items-center gap-3 p-2 rounded-xl transition-all cursor-pointer ${
                           isSelected
                             ? "bg-red-50 dark:bg-white/15 text-slate-900 dark:text-white"
                             : "hover:bg-slate-100 dark:hover:bg-white/10 text-slate-900 dark:text-text-primary"

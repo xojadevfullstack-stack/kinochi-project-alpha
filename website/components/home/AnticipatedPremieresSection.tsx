@@ -123,7 +123,7 @@ export default function AnticipatedPremieresSection({
           return (
             <div
               key={key}
-              className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start flex flex-col group"
+              className="w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] shrink-0 snap-start flex flex-col group"
             >
               <div className="aspect-[2/3] w-full rounded-xl sm:rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 group-hover:border-[#E50914] transition relative bg-surface-container-high shadow-lg">
                 {item.poster_url ? (
