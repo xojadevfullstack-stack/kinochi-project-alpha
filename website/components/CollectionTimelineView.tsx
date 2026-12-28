@@ -7,6 +7,7 @@ import { useAuth } from "../lib/auth/AuthProvider";
 import { fetchApi } from "../lib/api";
 import { openTelegramUrl } from "@/lib/telegram";
 import OnboardingSpotlight, { TourStep } from "./OnboardingSpotlight";
+import OrderedFlowArrows from "./catalog/OrderedFlowArrows";
 
 const TIMELINE_TOUR_STEPS: TourStep[] = [
   {
@@ -90,6 +91,7 @@ export default function CollectionTimelineView({
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0 });
   const mapContainerRef = useRef<HTMLDivElement>(null);
+  const flowGridRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (user?.telegram_id && collectionId) {
@@ -528,9 +530,23 @@ export default function CollectionTimelineView({
         </div>
       )}
 
-      {/* VIEW 2: COMPACT 2-COL MOBILE GRID WITH ORDER NUMBERS & ARROWS */}
+      {/* VIEW 2: COMPACT 2-COL MOBILE GRID WITH LONG CURVED SEQUENCE ARROWS */}
       {(!isChronology || viewMode === "list") && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-4">
+        <div
+          ref={flowGridRef}
+          className={`relative grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 ${
+            isOrdered
+              ? "gap-x-6 gap-y-8 sm:gap-x-8 sm:gap-y-10"
+              : "gap-2.5 sm:gap-4"
+          }`}
+        >
+          {isOrdered && (
+            <OrderedFlowArrows
+              containerRef={flowGridRef}
+              itemCount={sortedItems.length}
+              revisionKey={`${sortMode}-${viewMode}-${sortedItems.map((i) => i.id).join(",")}`}
+            />
+          )}
           {sortedItems.map((item, idx) => {
             const activeOrder = idx + 1;
             const movie = item.movie;
@@ -538,10 +554,13 @@ export default function CollectionTimelineView({
             const content = movie || series;
             const targetUrl = movie ? `/movie/${movie.code}` : series ? `/series/${series.id}` : "#";
             const rating = movie?.imdb_rating ?? series?.imdb_rating;
-            const showArrow = isOrdered && idx < sortedItems.length - 1;
 
             return (
-              <div key={item.id} className="relative group flex flex-col">
+              <div
+                key={item.id}
+                data-flow-card={isOrdered ? "true" : undefined}
+                className="relative z-10 group flex flex-col"
+              >
                 <Link
                   href={targetUrl}
                   className="flex flex-col flex-1 bg-white dark:bg-[#121317] border border-slate-200 dark:border-white/10 hover:border-[#E50914] rounded-xl overflow-hidden transition-all duration-200 hover:-translate-y-0.5 shadow-sm hover:shadow-lg"
@@ -598,26 +617,6 @@ export default function CollectionTimelineView({
                     )}
                   </div>
                 </Link>
-
-                {/* Directional Sequence Arrow Connector */}
-                {showArrow && (
-                  <span
-                    aria-hidden="true"
-                    className="preserve-white pointer-events-none hidden sm:flex absolute top-[35%] -right-3 z-20 w-5 h-5 rounded-full bg-[#E50914] text-white items-center justify-center shadow-md border border-white/25"
-                  >
-                    <span className="material-symbols-outlined text-[13px] leading-none">arrow_forward</span>
-                  </span>
-                )}
-                {showArrow && (
-                  <span
-                    aria-hidden="true"
-                    className="preserve-white pointer-events-none flex sm:hidden absolute top-[35%] -right-2 z-20 w-4 h-4 rounded-full bg-[#E50914] text-white items-center justify-center shadow-md"
-                  >
-                    <span className="material-symbols-outlined text-[11px] leading-none">
-                      {idx % 2 === 0 ? "arrow_forward" : "arrow_downward"}
-                    </span>
-                  </span>
-                )}
               </div>
             );
           })}

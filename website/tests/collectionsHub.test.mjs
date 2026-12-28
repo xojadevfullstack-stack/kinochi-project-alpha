@@ -32,10 +32,17 @@ test("collection detail page compacts hero and removes duplicate SubscribeButton
   assert.match(src, /flex-row items-center/);
 });
 
-test("CollectionTimelineView limits toggles to chronology and renders 2-col ordered grid", () => {
+test("CollectionTimelineView limits toggles to chronology and renders 2-col ordered grid with curved SVG arrows", () => {
   const src = fs.readFileSync(path.join(ROOT, "components/CollectionTimelineView.tsx"), "utf8");
   assert.match(src, /\{isChronology && \(/);
   assert.match(src, /grid grid-cols-2/);
-  assert.match(src, /arrow_forward/);
+  assert.match(src, /OrderedFlowArrows/);
+  assert.doesNotMatch(src, /arrow_downward/);
   assert.doesNotMatch(src, /amber-|yellow-/);
+
+  const arrowSrc = fs.readFileSync(path.join(ROOT, "components/catalog/OrderedFlowArrows.tsx"), "utf8");
+  assert.match(arrowSrc, /<svg/);
+  assert.match(arrowSrc, /seq-flow-arrow/);
+  assert.match(arrowSrc, /#E50914/);
+  assert.doesNotMatch(arrowSrc, /amber-|yellow-/);
 });
