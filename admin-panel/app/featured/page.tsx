@@ -525,101 +525,16 @@ export default function FeaturedConstructorPage() {
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl border shadow-2xl text-xs font-bold flex items-center gap-2 ${
+          className={`fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl border shadow-2xl text-xs font-bold flex items-center gap-2 ${
             toast.type === "ok"
               ? "bg-[#121317] border-[#E50914]/60 text-white"
-              : "bg-red-950/90 border-red-500 text-red-100"
+              : "bg-red-950/95 border-red-500 text-red-100"
           }`}
         >
-          <span className="material-symbols-outlined text-base text-[#E50914]">
+          <span className="material-symbols-outlined text-base text-[#E50914] shrink-0">
             {toast.type === "ok" ? "check_circle" : "error"}
           </span>
           <span>{toast.text}</span>
-          <div className="border-t border-white/10" />
-
-          {/* 3. Live Premyeralar Constructor */}
-          <div className="space-y-2">
-            <LiveTop10Constructor
-              section="premieres"
-              title="PREMYERALAR"
-              subtitle="Hero ostidagi 'Premyeralar va yangiliklar' qatori. Qolganini tizim avto to'ldiradi."
-              hideTabs={true}
-              category="all"
-              onCategoryChange={() => {}}
-              dirtyCategories={{}}
-              items={premieresItems}
-              editMode={editMode}
-              selectedPosition={
-                pickerTarget?.section === "premieres" ? pickerTarget.position : null
-              }
-              activeDrag={activeDrag}
-              onSelectSlotToPick={(position) =>
-                setPickerTarget({ section: "premieres", category: "all", position })
-              }
-              onDragStartSlot={(fromPos, item) =>
-                setActiveDrag({ origin: "slot", section: "premieres", category: "all", fromPos, item })
-              }
-              onDragEnd={() => setActiveDrag(null)}
-              onDropOnSlot={(pos, payload) => handleDropOnSlot("premieres", "all", pos, payload)}
-              onMoveSlot={(fromPos, toPos) => applyReorder("premieres", "all", fromPos, toPos)}
-              onUnpinSlot={(pos) => applyUnpin("premieres", "all", pos)}
-            />
-            {editMode && Object.keys(draftPinned.premieres.all || {}).length > 0 && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => handleClearCurrentToAuto("premieres", "all")}
-                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
-                >
-                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
-                  Premyeralarni avtoga qaytarish
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-white/10" />
-
-          {/* 4. Live Ommabop Qidiruv Constructor */}
-          <div className="space-y-2">
-            <LiveTop10Constructor
-              section="popular_search"
-              title="OMMABOP QIDIRUV"
-              subtitle="Foydalanuvchi qidiruv oynasiga bosganda chiqadigan media ro'yxati."
-              hideTabs={true}
-              category="all"
-              onCategoryChange={() => {}}
-              dirtyCategories={{}}
-              items={popularSearchItems}
-              editMode={editMode}
-              selectedPosition={
-                pickerTarget?.section === "popular_search" ? pickerTarget.position : null
-              }
-              activeDrag={activeDrag}
-              onSelectSlotToPick={(position) =>
-                setPickerTarget({ section: "popular_search", category: "all", position })
-              }
-              onDragStartSlot={(fromPos, item) =>
-                setActiveDrag({ origin: "slot", section: "popular_search", category: "all", fromPos, item })
-              }
-              onDragEnd={() => setActiveDrag(null)}
-              onDropOnSlot={(pos, payload) => handleDropOnSlot("popular_search", "all", pos, payload)}
-              onMoveSlot={(fromPos, toPos) => applyReorder("popular_search", "all", fromPos, toPos)}
-              onUnpinSlot={(pos) => applyUnpin("popular_search", "all", pos)}
-            />
-            {editMode && Object.keys(draftPinned.popular_search.all || {}).length > 0 && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => handleClearCurrentToAuto("popular_search", "all")}
-                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
-                >
-                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
-                  Ommabop qidiruvni avtoga qaytarish
-                </button>
-              </div>
-            )}
-          </div>
         </div>
       )}
 

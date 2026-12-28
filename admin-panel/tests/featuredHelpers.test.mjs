@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   CATEGORIES,
   mediaKey,
@@ -120,4 +122,19 @@ test("buildPresetPinnedMap sorts by imdb, views, and latest without duplicates",
   assert.equal(buildPresetPinnedMap(pool, "views", 3)[1].id, 2);
   assert.equal(buildPresetPinnedMap(pool, "latest", 3)[1].id, 3);
   assert.equal(Object.keys(buildPresetPinnedMap(pool, "imdb", 10)).length, 3);
+});
+
+test("featured page renders constructors outside toast without duplicates", () => {
+  const src = fs.readFileSync(path.resolve("admin-panel/app/featured/page.tsx"), "utf8");
+  const toastStart = src.indexOf("{toast && (");
+  const toastEnd = src.indexOf("      )}", toastStart);
+  assert.ok(toastStart !== -1 && toastEnd !== -1, "toast block must exist");
+  const toastBlock = src.slice(toastStart, toastEnd);
+  assert.ok(!toastBlock.includes("<LiveTop10Constructor"), "toast must not contain LiveTop10Constructor");
+  assert.ok(!toastBlock.includes("<LiveHeroConstructor"), "toast must not contain LiveHeroConstructor");
+
+  const heroMatches = src.match(/<LiveHeroConstructor\b/g) || [];
+  const top10Matches = src.match(/<LiveTop10Constructor\b/g) || [];
+  assert.equal(heroMatches.length, 1, "expected exactly 1 LiveHeroConstructor");
+  assert.equal(top10Matches.length, 3, "expected exactly 3 LiveTop10Constructor blocks (top10, premieres, popular_search)");
 });
