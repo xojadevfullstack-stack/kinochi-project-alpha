@@ -198,6 +198,11 @@ async def tmdb_auto_enrich_loop(
     while True:
         try:
             res = await run_auto_enrich_backfill_tick(session_factory, batch_per_type=batch_per_type)
+            try:
+                from app.core.collection_portraits import run_collection_portraits_backfill_tick
+                await run_collection_portraits_backfill_tick(session_factory, batch=10)
+            except Exception as p_exc:
+                logger.warning("Collection portraits backfill tick error: %s", p_exc)
             total_checked = res["movies_checked"] + res["series_checked"]
             if total_checked > 0:
                 logger.info(
