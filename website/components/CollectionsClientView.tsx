@@ -102,13 +102,6 @@ export default function CollectionsClientView({
       <div className="space-y-4 sm:space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 p-3 sm:p-4 rounded-2xl shadow-sm">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Link
-              href="/collections"
-              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-100 dark:bg-white/10 hover:bg-[#E50914] hover:text-white text-slate-700 dark:text-white transition-colors shrink-0"
-              aria-label="Barcha bo'limlarga qaytish"
-            >
-              <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-            </Link>
             <span className="material-symbols-outlined text-[20px] text-[#E50914] shrink-0">
               {selectedMeta.icon}
             </span>
