@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     "Marvel, DC, Garri Potter, O'rta Yer, Forsaj va boshqa kino to'plamlarini rasmiy voqealar xronologiyasi bo'yicha tartib bilan tomosha qiling.",
 };
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 interface Collection {
   id: number;
@@ -22,9 +22,14 @@ interface Collection {
   is_active: boolean;
   sort_order: number;
   items_count: number;
+  posters?: string[];
 }
 
-export default async function CollectionsPage() {
+export default async function CollectionsPage({
+  searchParams,
+}: {
+  searchParams?: { type?: string };
+}) {
   let collections: Collection[] = [];
   try {
     const raw = await fetchApi("/collections");
@@ -36,6 +41,8 @@ export default async function CollectionsPage() {
   } catch (err) {
     collections = [];
   }
+
+  const initialCategory = searchParams?.type || null;
 
   return (
     <div className="min-h-screen bg-transparent text-slate-900 dark:text-text-primary pt-20 sm:pt-24 md:pt-28 pb-16">
@@ -60,9 +67,12 @@ export default async function CollectionsPage() {
         </div>
       </div>
 
-      {/* Filterable Collections View */}
+      {/* Category Hub or Drill-Down View */}
       <div className="max-w-container-max mx-auto px-gutter">
-        <CollectionsClientView initialCollections={collections} />
+        <CollectionsClientView
+          initialCollections={collections}
+          initialCategory={initialCategory}
+        />
       </div>
     </div>
   );

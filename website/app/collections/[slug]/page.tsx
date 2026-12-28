@@ -41,6 +41,15 @@ export default async function CollectionDetailPage({ params }: Props) {
     notFound();
   }
 
+  const personRoleMap: Record<string, string> = {
+    actor: "Aktyor",
+    director: "Rejissyor",
+    composer: "Bastakor",
+    writer: "Ssenarist",
+  };
+  const roleLabel = personRoleMap[(collection.category_type || "").toLowerCase()] || null;
+  const isPerson = Boolean(roleLabel);
+
   return (
     <div className="min-h-screen bg-transparent text-slate-900 dark:text-text-primary pt-3 sm:pt-4 pb-20">
       <BreadcrumbTitle path={`/collections/${params.slug}`} title={collection.name} />
@@ -64,9 +73,15 @@ export default async function CollectionDetailPage({ params }: Props) {
           </div>
 
           <div className="relative z-10 px-5 py-6 sm:px-10 sm:py-9 md:px-12 md:py-10 flex flex-col md:flex-row items-center md:items-end gap-6 sm:gap-8">
-            {/* Poster Card */}
+            {/* Poster or Person Portrait Card */}
             {collection.poster_url && (
-              <div className="w-36 sm:w-44 md:w-52 aspect-[2/3] rounded-2xl bg-surface-container-high overflow-hidden shadow-2xl border border-white/15 relative shrink-0">
+              <div
+                className={`${
+                  isPerson
+                    ? "w-32 h-32 sm:w-40 sm:h-40 md:w-44 md:h-44 rounded-full border-2 border-white/25"
+                    : "w-36 sm:w-44 md:w-52 aspect-[2/3] rounded-2xl border border-white/15"
+                } bg-surface-container-high overflow-hidden shadow-2xl relative shrink-0`}
+              >
                 <Image
                   src={collection.poster_url}
                   alt={collection.name}
@@ -74,7 +89,7 @@ export default async function CollectionDetailPage({ params }: Props) {
                   priority
                   sizes="(max-width: 768px) 176px, 208px"
                   unoptimized
-                  className="object-cover"
+                  className={isPerson ? "object-cover object-top" : "object-cover"}
                 />
               </div>
             )}
@@ -82,9 +97,14 @@ export default async function CollectionDetailPage({ params }: Props) {
             {/* Info Details */}
             <div className="flex-1 text-center md:text-left min-w-0">
               <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 mb-3">
+                {roleLabel && (
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-white bg-white/15 px-3 py-1.5 rounded-xl border border-white/20">
+                    {roleLabel}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-[#E50914]/25 px-3 py-1.5 rounded-xl border border-[#E50914]/45">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#E50914]" />
-                  <span>{collection.items?.length || 0} ta qism</span>
+                  <span>{collection.items?.length || 0} {isPerson ? "ta media" : "ta qism"}</span>
                 </span>
 
                 <SubscribeButton
