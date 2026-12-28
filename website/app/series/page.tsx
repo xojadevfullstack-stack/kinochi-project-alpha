@@ -106,23 +106,6 @@ export default async function SeriesListPage({
           </div>
         </div>
 
-        {heroItems.length > 0 && !searchParams.search && (
-          <div className="-mx-gutter">
-            <HeroCarousel items={heroItems} />
-          </div>
-        )}
-
-        {top10Items.length > 0 && !searchParams.search && !selectedGenre && !selectedYear && (
-          <div className="-mx-gutter">
-            <Top10PodiumSection
-              items={top10Items}
-              title="TOP 10 SERIALLAR"
-              subtitle="Eng sara va ommabop seriallar reytingi."
-              hideTabs={true}
-            />
-          </div>
-        )}
-
         {/* Unified Compact Filtrlar Bar (Bo'limlar, Turi, Janrlar, Yillar) */}
         <section className="relative z-20 space-y-3">
           <Suspense fallback={<div className="h-14 w-full bg-white/5 animate-pulse rounded-2xl" />}>
@@ -139,6 +122,23 @@ export default async function SeriesListPage({
             />
           </Suspense>
         </section>
+
+        {heroItems.length > 0 && !searchParams.search && (
+          <div className="-mx-4 md:-mx-8">
+            <HeroCarousel items={heroItems} />
+          </div>
+        )}
+
+        {top10Items.length > 0 && !searchParams.search && !selectedGenre && !selectedYear && (
+          <div className="-mx-4 md:-mx-8">
+            <Top10PodiumSection
+              items={top10Items}
+              title="TOP 10 SERIALLAR"
+              subtitle="Eng sara va ommabop seriallar reytingi."
+              hideTabs={true}
+            />
+          </div>
+        )}
 
         {/* Results Header & Grid */}
         <div className="relative z-10 pt-2">
