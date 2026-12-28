@@ -209,8 +209,8 @@ export default function MovieCard({
           />
         )}
 
-        {/* Top Left Badges: Status (Completed / In Progress) */}
-        <div className="absolute top-2.5 left-2.5 z-10 flex flex-col gap-1 items-start pointer-events-none">
+        {/* Top Left Badges: Status + Real Language/Quality */}
+        <div className="absolute top-2 left-2 z-10 flex flex-col gap-1 items-start pointer-events-none">
           {statusBadge === "completed" && (
             <div className="px-2 py-0.5 bg-emerald-500/90 backdrop-blur-md rounded-md text-white text-[10px] font-bold uppercase tracking-wider border border-emerald-400/30 flex items-center gap-1 shadow-sm">
               <span className="material-symbols-outlined text-[11px]">check_circle</span>
@@ -223,48 +223,46 @@ export default function MovieCard({
               Davom etmoqda
             </div>
           )}
+          {(langInfo.codes.length > 0 || langInfo.isLeakQuality) && (
+            <div className="flex items-center gap-1">
+              {langInfo.codes.length > 0 && (
+                <div className="px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-bold tracking-wide border bg-black/75 text-white border-white/15">
+                  {langInfo.codes.join(" · ")}
+                </div>
+              )}
+              {langInfo.isLeakQuality && langInfo.bestQuality && (
+                <div className="px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-bold tracking-wide border bg-red-600/90 text-white border-red-500/40">
+                  {langInfo.bestQuality}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Bottom Left: Real Language/Quality badge when translations metadata is present */}
-        {(langInfo.codes.length > 0 || langInfo.isLeakQuality) && (
-          <div className="absolute bottom-2.5 left-2.5 z-10 pointer-events-none flex items-center gap-1">
-            {langInfo.codes.length > 0 && (
-              <div className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-wide border backdrop-blur-md bg-black/75 text-white border-white/15">
-                {langInfo.codes.join(" · ")}
-              </div>
-            )}
-            {langInfo.isLeakQuality && langInfo.bestQuality && (
-              <div className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-wide border backdrop-blur-md bg-red-600/90 text-white border-red-500/40">
-                {langInfo.bestQuality}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Bottom Right: ONLY real 18+ badge when applicable */}
+        {/* Top Right: ONLY real 18+ badge when applicable */}
         {is18Plus && (
-          <div className="absolute bottom-2.5 right-2.5 z-10 pointer-events-none">
-            <div className="px-2 py-0.5 rounded-md text-[10px] font-extrabold border shadow-sm backdrop-blur-md bg-red-600/90 text-white border-red-500/40">
+          <div className="absolute top-2 right-2 z-10 pointer-events-none">
+            <div className="px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-extrabold border shadow-sm bg-red-600/90 text-white border-red-500/40">
               18+
             </div>
           </div>
         )}
 
-        {/* Hover / Expanded State: Real Meta & Real Ratings */}
-        <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black via-black/95 to-black/30 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-all duration-300 transform translate-y-2 group-hover:translate-y-0 z-20 flex flex-col justify-end pointer-events-none">
+        {/* Always-visible on mobile/touch, hover-reveal on desktop with soft gradient fade (no sharp blur line) */}
+        <div className="absolute inset-x-0 bottom-0 pt-12 px-2.5 pb-2.5 sm:px-3 sm:pb-3 bg-gradient-to-t from-black/95 via-black/65 to-transparent opacity-100 translate-y-0 lg:opacity-0 lg:translate-y-1.5 lg:group-hover:opacity-100 lg:group-hover:translate-y-0 [@media(hover:none)]:opacity-100 [@media(hover:none)]:translate-y-0 transition-all duration-300 z-20 flex flex-col justify-end pointer-events-none">
           {/* Metadata line: Real Year and Genre only */}
-          <div className="text-[11px] font-medium text-white/90 truncate mb-1">
+          <div className="text-[10px] sm:text-[11px] font-medium text-white/90 truncate mb-0.5 sm:mb-1 drop-shadow">
             {item.release_year ? `${item.release_year} • ` : ""}{primaryGenre}
           </div>
 
           {/* Ratings row: Unified IMDb score */}
           {displayRating ? (
-            <div className="flex items-center gap-2 text-xs font-black tracking-tight">
+            <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-black tracking-tight">
               <span className="flex items-center gap-1">
-                <span className="px-1.5 py-0.5 bg-[#f5c518] text-black font-extrabold rounded text-[9px] leading-none tracking-wider">
+                <span className="px-1 py-0.5 bg-[#f5c518] text-black font-extrabold rounded text-[8px] sm:text-[9px] leading-none tracking-wider">
                   IMDb
                 </span>
-                <span className="text-white font-bold">
+                <span className="text-white font-bold drop-shadow">
                   {displayRating}
                 </span>
               </span>

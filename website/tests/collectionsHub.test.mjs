@@ -32,19 +32,29 @@ test("collection detail page compacts hero and removes duplicate SubscribeButton
   assert.match(src, /flex-row items-center/);
 });
 
-test("CollectionTimelineView limits toggles to chronology and renders 2-col ordered grid with curved SVG arrows", () => {
+test("CollectionTimelineView limits toggles to chronology and renders 2-col ordered grid without SVG arrows", () => {
   const src = fs.readFileSync(path.join(ROOT, "components/CollectionTimelineView.tsx"), "utf8");
   assert.match(src, /\{isChronology && \(/);
   assert.match(src, /grid grid-cols-2/);
-  assert.match(src, /OrderedFlowArrows/);
+  assert.doesNotMatch(src, /OrderedFlowArrows/);
   assert.doesNotMatch(src, /arrow_downward/);
   assert.doesNotMatch(src, /amber-|yellow-/);
+});
 
-  const arrowSrc = fs.readFileSync(path.join(ROOT, "components/catalog/OrderedFlowArrows.tsx"), "utf8");
-  assert.match(arrowSrc, /<svg/);
-  assert.match(arrowSrc, /seq-flow-arrow/);
-  assert.match(arrowSrc, /#E50914/);
-  assert.doesNotMatch(arrowSrc, /amber-|yellow-/);
+test("MovieCard uses soft fade without sharp backdrop blur and keeps metadata visible on mobile/touch", () => {
+  const src = fs.readFileSync(path.join(ROOT, "components/catalog/MovieCard.tsx"), "utf8");
+  assert.match(src, /opacity-100 translate-y-0 lg:opacity-0/);
+  assert.match(src, /\[@media\(hover:none\)\]:opacity-100/);
+  assert.doesNotMatch(src, /from-black via-black\/95 to-black\/30 backdrop-blur-sm/);
+});
+
+test("MediaLoader skeletons match 2-col mobile grid and compact collectionDetail layout", () => {
+  const src = fs.readFileSync(path.join(ROOT, "components/ui/MediaLoader.tsx"), "utf8");
+  assert.match(src, /variant === "collectionDetail"/);
+  assert.doesNotMatch(src, /grid grid-cols-3/);
+  const colLoad = fs.readFileSync(path.join(ROOT, "app/collections/[slug]/loading.tsx"), "utf8");
+  assert.match(colLoad, /To'plam yuklanmoqda/);
+  assert.match(colLoad, /collectionDetail/);
 });
 
 test("HomeCollectionsRow matches 2.5-card mobile layout without fixed 160px fan-stack overflow", () => {
