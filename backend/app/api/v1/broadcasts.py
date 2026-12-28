@@ -13,7 +13,11 @@ from app.api.deps import get_admin_or_bot, get_broadcast_service, get_current_ad
 from app.api.v1.posters import build_telegram_poster_url, is_allowed_poster_upload
 from app.application.broadcasts.sender import build_reply_markup, send_broadcast_to_chat
 from app.application.broadcasts.service import BroadcastService
-from app.core.broadcast_image_ai import build_broadcast_image_prompt, generate_broadcast_image_bytes
+from app.core.broadcast_image_ai import (
+    build_broadcast_image_prompt,
+    enhance_broadcast_text,
+    generate_broadcast_image_bytes,
+)
 from app.core.config import settings
 from app.domain.broadcasts.entities import BroadcastStatus
 from app.infrastructure.db.models.broadcast import BroadcastMediaModel
@@ -62,6 +66,13 @@ class BroadcastChannelPostRequest(BaseModel):
 class BroadcastGenerateImageRequest(BaseModel):
     message_text: str = Field(default="", max_length=4096)
     custom_prompt: str | None = Field(default=None, max_length=512)
+
+
+class BroadcastEnhanceTextRequest(BaseModel):
+    message_text: str = Field(..., min_length=1, max_length=4096)
+    mode: str = Field(default="enhance")
+    style: str = Field(default="formal")
+    max_length: int = Field(default=1024, ge=200, le=4096)
 
 
 class BroadcastTopicMediaRegisterRequest(BaseModel):
@@ -223,6 +234,24 @@ async def upload_broadcast_media(
         source="upload",
         label=label or file.filename,
     )
+
+
+@router.post("/enhance-text")
+async def enhance_broadcast_caption(
+    data: BroadcastEnhanceTextRequest,
+    admin: dict = Depends(get_current_admin),
+):
+    """AI enhance, emojify, fix grammar, or restyle broadcast message text (Admin only)."""
+    enhanced, err = await enhance_broadcast_text(
+        message_text=data.message_text,
+        mode=data.mode,
+        style=data.style,
+        max_length=data.max_length,
+    )
+    if not enhanced:
+        status_code = 503 if err and "GEMINI_API_KEY" in err else 502
+        raise HTTPException(status_code=status_code, detail=err or "Matnni yaxshilab bo'lmadi")
+    return {"enhanced_text": enhanced, "mode": data.mode, "style": data.style}
 
 
 @router.post("/generate-image")

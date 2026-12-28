@@ -60,6 +60,9 @@ export default function BroadcastsPage() {
   const [topicMedia, setTopicMedia] = useState<TopicMediaItem[]>([]);
   const [topicIdLabel, setTopicIdLabel] = useState<number>(10002);
   const [aiHint, setAiHint] = useState("");
+  const [aiStyle, setAiStyle] = useState<"formal" | "friendly" | "short" | "promo">("formal");
+  const [textBusy, setTextBusy] = useState(false);
+  const [prevText, setPrevText] = useState<string | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState("");
   const [form, setForm] = useState<{
@@ -312,6 +315,34 @@ export default function BroadcastsPage() {
     }
   };
 
+  const handleEnhanceText = async (mode: "enhance" | "emojify" | "fix_grammar" | "style") => {
+    if (!form.message_text.trim()) {
+      alert("Avval xabar matnini kiriting!");
+      return;
+    }
+    setTextBusy(true);
+    try {
+      const limit = form.media_type === "text" ? 4096 : 1024;
+      const res = await fetchApi("/broadcasts/enhance-text", {
+        method: "POST",
+        body: JSON.stringify({
+          message_text: form.message_text,
+          mode,
+          style: aiStyle,
+          max_length: limit,
+        }),
+      });
+      if (res?.enhanced_text) {
+        setPrevText(form.message_text);
+        setForm((f) => ({ ...f, message_text: res.enhanced_text }));
+      }
+    } catch (e: any) {
+      alert("AI matn yaxshilashda xato: " + e.message);
+    } finally {
+      setTextBusy(false);
+    }
+  };
+
   const handleDeleteBroadcast = async (id: number) => {
     if (!confirm("Ushbu xabarnomani o'chirishni xohlaysizmi?")) return;
     try {
@@ -549,14 +580,71 @@ export default function BroadcastsPage() {
             )}
 
             {/* Message Text / Caption */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
                 <label className="text-xs sm:text-sm font-medium text-text-secondary">
                   {form.media_type === "text" ? "Xabar matni" : "Tavsif matni (Caption)"}
                 </label>
                 <span className="text-[11px] text-text-secondary">
                   {form.message_text.length} / {form.media_type === "text" ? "4096" : "1024"}
                 </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  aria-label="Matn stili"
+                  value={aiStyle}
+                  onChange={(e) => setAiStyle(e.target.value as "formal" | "friendly" | "short" | "promo")}
+                  className="bg-surface-container-lowest border border-white/15 rounded-lg px-2 py-1.5 text-[11px] text-text-primary"
+                >
+                  <option value="formal">Stil: Formal</option>
+                  <option value="friendly">Stil: Samimiy</option>
+                  <option value="short">Stil: Qisqa</option>
+                  <option value="promo">Stil: Promo</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={textBusy}
+                  onClick={() => handleEnhanceText("enhance")}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#E50914] hover:bg-[#c80812] disabled:opacity-50 text-white text-[11px] font-semibold transition-colors"
+                >
+                  {textBusy ? "..." : "AI Yaxshilash"}
+                </button>
+                <button
+                  type="button"
+                  disabled={textBusy}
+                  onClick={() => handleEnhanceText("emojify")}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/15 hover:border-[#E50914] disabled:opacity-50 text-white text-[11px] font-medium transition-colors"
+                >
+                  Emojify
+                </button>
+                <button
+                  type="button"
+                  disabled={textBusy}
+                  onClick={() => handleEnhanceText("fix_grammar")}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/15 hover:border-[#E50914] disabled:opacity-50 text-white text-[11px] font-medium transition-colors"
+                >
+                  Xatolarni tuzatish
+                </button>
+                <button
+                  type="button"
+                  disabled={textBusy}
+                  onClick={() => handleEnhanceText("style")}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/15 hover:border-[#E50914] disabled:opacity-50 text-white text-[11px] font-medium transition-colors"
+                >
+                  Stil
+                </button>
+                {prevText !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForm((f) => ({ ...f, message_text: prevText }));
+                      setPrevText(null);
+                    }}
+                    className="px-2 py-1.5 rounded-lg text-[11px] text-text-secondary hover:text-white underline"
+                  >
+                    Bekor qilish
+                  </button>
+                )}
               </div>
               <textarea 
                 required 

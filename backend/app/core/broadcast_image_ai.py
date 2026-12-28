@@ -119,3 +119,69 @@ async def generate_broadcast_image_bytes(
     except Exception as exc:
         logger.warning("Cloudflare broadcast image generation error: %s", exc)
         return None, f"AI rasm yaratishda xato: {exc}"
+
+
+_MODE_RULES = {
+    "enhance": "Improve clarity, structure, flow, and persuasiveness while adding tasteful, relevant emojis.",
+    "emojify": "Keep the meaning and facts unchanged, and add tasteful, relevant emojis for readability.",
+    "fix_grammar": "Fix ONLY Uzbek Latin spelling, apostrophes (o', g'), punctuation, and grammar. Do not add emojis.",
+    "style": "Rewrite strictly in the requested tone/style while preserving every fact, number, and link.",
+}
+_STYLE_RULES = {
+    "formal": "formal, respectful, clear, and trustworthy (official MediaPlus announcement tone)",
+    "friendly": "warm, friendly, and engaging community tone",
+    "short": "concise, punchy, and easy to scan in 3-5 short lines",
+    "promo": "energetic, motivating call-to-action tone without clickbait or false claims",
+}
+
+
+async def enhance_broadcast_text(
+    message_text: str,
+    mode: str = "enhance",
+    style: str = "formal",
+    max_length: int = 1024,
+) -> tuple[Optional[str], Optional[str]]:
+    """Enhance, emojify, proofread, or restyle Uzbek broadcast text using Gemini."""
+    clean = (message_text or "").strip()
+    if not clean:
+        return None, "Matn bo'sh bo'lishi mumkin emas"
+
+    api_key = (settings.GEMINI_API_KEY or "").strip()
+    if not api_key:
+        return None, "GEMINI_API_KEY sozlanmagan"
+
+    mode_key = mode if mode in _MODE_RULES else "enhance"
+    style_key = style if style in _STYLE_RULES else "formal"
+    limit = max(200, min(4096, int(max_length or 1024)))
+    instruction = (
+        "You are an Uzbek copy editor for the MediaPlus cinema Telegram channel and bot.\n"
+        f"Task ({mode_key}): {_MODE_RULES[mode_key]}\n"
+        f"Tone/Style ({style_key}): {_STYLE_RULES[style_key]}\n"
+        "Strict rules:\n"
+        "1. Write ONLY in Uzbek Latin alphabet (proper o', g'). Never switch to Cyrillic or Russian.\n"
+        "2. Preserve EVERY exact number, currency, percentage, @username, URL, and fact. Never invent facts.\n"
+        "3. Use only Telegram-safe HTML tags (<b>, <i>, <code>) sparingly if helpful. No Markdown ** or #.\n"
+        f"4. Keep total length strictly <= {limit} characters.\n"
+        "5. Output ONLY the final rewritten post text, nothing else."
+    )
+    payload = {
+        "contents": [{"parts": [{"text": f"{instruction}\n\nOriginal post:\n{clean}"}]}],
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 900},
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        for model in _GEMINI_TEXT_MODELS:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            try:
+                resp = await client.post(url, json=payload)
+                if resp.status_code != 200:
+                    continue
+                out = (
+                    resp.json().get("candidates", [{}])[0]
+                    .get("content", {}).get("parts", [{}])[0]
+                    .get("text", "")
+                ).strip()
+                if out:
+                    return out[:limit], None
+            except Exception as exc:
+                logger.debug("Gemini enhance text (%s) skipped: %s", model, exc)
+    return None, "Gemini AI matnni qayta ishlay olmadi, birozdan so'ng urinib ko'ring"
