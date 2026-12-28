@@ -106,25 +106,26 @@ export default function MediaLoader({
   if (variant === "detail") {
     return (
       <div
-        className={`max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6 ${className}`}
+        className={`max-w-container-max mx-auto px-gutter py-4 sm:py-6 space-y-5 sm:space-y-6 ${className}`}
         aria-busy="true"
         aria-label={label}
       >
-        {/* Compact Horizontal Media Hero Skeleton */}
-        <div className="rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0E1117]/80 p-3.5 sm:p-8 flex flex-row gap-3.5 sm:gap-8 items-start">
-          <div className="w-24 sm:w-44 md:w-56 aspect-[2/3] rounded-xl sm:rounded-2xl bg-slate-200 dark:bg-white/[0.08] animate-pulse shrink-0" />
-          <div className="flex-1 min-w-0 space-y-2.5 sm:space-y-3">
-            <div className="h-5 sm:h-9 w-3/4 rounded-lg bg-slate-200 dark:bg-white/[0.09] animate-pulse" />
-            <div className="flex flex-wrap gap-1.5">
-              <div className="h-4 sm:h-5 w-12 sm:w-14 rounded-md bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
-              <div className="h-4 sm:h-5 w-14 sm:w-16 rounded-md bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
-              <div className="h-4 sm:h-5 w-16 sm:w-20 rounded-md bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
+        {/* Real Movie/Series Hero Skeleton (centered flex-col on mobile, flex-row on md+) */}
+        <div className="rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0E1117]/80 px-4 py-5 sm:p-8 flex flex-col md:flex-row items-center gap-3.5 sm:gap-5 md:gap-8">
+          <div className="w-28 sm:w-44 md:w-[250px] aspect-[2/3] rounded-xl bg-slate-200 dark:bg-white/[0.08] animate-pulse shrink-0" />
+          <div className="flex-1 w-full min-w-0 flex flex-col items-center md:items-start space-y-2.5 sm:space-y-3">
+            <div className="h-6 sm:h-9 w-3/4 max-w-md rounded-lg bg-slate-200 dark:bg-white/[0.09] animate-pulse" />
+            <div className="flex flex-wrap justify-center md:justify-start gap-1.5 sm:gap-2">
+              <div className="h-7 w-16 rounded-lg bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
+              <div className="h-7 w-14 rounded-lg bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
+              <div className="h-7 w-14 rounded-lg bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
+              <div className="h-7 w-16 rounded-lg bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
             </div>
-            <div className="flex flex-wrap gap-2 pt-1">
-              <div className="h-9 sm:h-11 w-28 sm:w-40 rounded-xl bg-[#E50914]/25 animate-pulse" />
-              <div className="h-9 sm:h-11 w-20 sm:w-28 rounded-xl bg-slate-200 dark:bg-white/[0.07] animate-pulse" />
+            <div className="flex flex-wrap justify-center md:justify-start gap-2 pt-1">
+              <div className="h-10 sm:h-11 w-36 sm:w-44 rounded-xl bg-[#E50914]/25 animate-pulse" />
+              <div className="h-10 sm:h-11 w-24 sm:w-28 rounded-xl bg-slate-200 dark:bg-white/[0.07] animate-pulse" />
             </div>
-            <div className="hidden sm:block h-16 w-full max-w-xl rounded-xl bg-slate-200/60 dark:bg-white/[0.04] animate-pulse" />
+            <div className="hidden sm:block h-14 w-full max-w-xl rounded-xl bg-slate-200/60 dark:bg-white/[0.04] animate-pulse" />
           </div>
         </div>
 

@@ -48,9 +48,11 @@ test("MovieCard uses soft fade without sharp backdrop blur and keeps metadata vi
   assert.doesNotMatch(src, /from-black via-black\/95 to-black\/30 backdrop-blur-sm/);
 });
 
-test("MediaLoader skeletons match 2-col mobile grid and compact collectionDetail layout", () => {
+test("MediaLoader skeletons match 2-col mobile grid, compact collectionDetail, and real movie/series detail layout", () => {
   const src = fs.readFileSync(path.join(ROOT, "components/ui/MediaLoader.tsx"), "utf8");
   assert.match(src, /variant === "collectionDetail"/);
+  assert.match(src, /aspect-video w-full rounded-xl/);
+  assert.match(src, /flex flex-col md:flex-row items-center/);
   assert.doesNotMatch(src, /grid grid-cols-3/);
   const colLoad = fs.readFileSync(path.join(ROOT, "app/collections/[slug]/loading.tsx"), "utf8");
   assert.match(colLoad, /To'plam yuklanmoqda/);
