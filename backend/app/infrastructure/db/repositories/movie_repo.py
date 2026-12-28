@@ -78,6 +78,7 @@ class MovieRepositoryImpl(IMovieRepository):
         except Exception as e:
             logger.warning(f"Avtomatik TMDb kengaytma boyitishda xatolik: {e}")
 
+        await self.session.refresh(model)
         return self._to_domain(model)
 
     async def get_by_id(self, movie_id: int, publish_status: str | None = None) -> Movie | None:
@@ -374,6 +375,7 @@ class MovieRepositoryImpl(IMovieRepository):
                 await enrich_model_tmdb_extensions_safe(self.session, model, "movie")
             except Exception as e:
                 logger.warning(f"Update payti avtomatik TMDb boyitishda xatolik: {e}")
+        await self.session.refresh(model)
         return self._to_domain(model)
 
     async def delete(self, movie_id: int) -> bool:
