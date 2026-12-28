@@ -270,7 +270,7 @@ export default function CollectionsClientView({
                 {cat.description}
               </p>
               <div className="pt-1.5 flex items-center justify-between text-[11px] sm:text-xs">
-                <span className="font-bold text-[#D20A13] dark:text-[#ff4d57]">
+                <span className="font-medium text-slate-500 dark:text-zinc-400">
                   {list.length} {cat.unitLabel}
                 </span>
                 <span className="material-symbols-outlined text-[16px] text-slate-400 dark:text-zinc-500 group-hover:text-[#E50914] group-hover:translate-x-0.5 transition-all">
