@@ -85,6 +85,161 @@ async def get_resolved_featured(
     return bundle
 
 
+@router.get("/presets/popular")
+async def get_popular_preset(
+    category: str = Query("all"),
+    limit: int = Query(MAX_SLOTS, ge=1, le=MAX_SLOTS),
+    session: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Build a Popular/Trending preset by intersecting TMDb trending/popular with published DB items."""
+    from app.infrastructure.external.tmdb_client import TMDbClient
+
+    cat = category.strip().lower()
+    if cat not in VALID_CATEGORIES:
+        cat = "all"
+
+    tmdb = TMDbClient()
+    trend_scores: dict[tuple[str, int], float] = {}
+    try:
+        feed = await tmdb.get_feed("trending_week", page=1)
+        for row in feed.get("results") or []:
+            tid = row.get("id")
+            if not tid:
+                continue
+            mtype = "series" if row.get("media_type") == "tv" else "movie"
+            trend_scores[(mtype, int(tid))] = max(
+                trend_scores.get((mtype, int(tid)), 0.0),
+                float(row.get("popularity") or 0.0),
+            )
+        for kind, mtype in (("movie", "movie"), ("tv", "series")):
+            pop = await tmdb.list_popular(kind, page=1)
+            for row in pop.get("results") or []:
+                tid = row.get("id")
+                if not tid:
+                    continue
+                trend_scores[(mtype, int(tid))] = max(
+                    trend_scores.get((mtype, int(tid)), 0.0),
+                    float(row.get("popularity") or 0.0),
+                )
+    except Exception:
+        trend_scores = {}
+
+    m_stmt = published_only(
+        select(MovieModel).options(selectinload(MovieModel.categories), selectinload(MovieModel.pages)),
+        MovieModel,
+    )
+    s_stmt = published_only(
+        select(SeriesModel).options(selectinload(SeriesModel.categories), selectinload(SeriesModel.pages)),
+        SeriesModel,
+    )
+    all_items = [
+        (serialize_media_for_slot(m, is_series=False), getattr(m, "tmdb_id", None))
+        for m in (await session.execute(m_stmt)).scalars().all()
+    ] + [
+        (serialize_media_for_slot(s, is_series=True), getattr(s, "tmdb_id", None))
+        for s in (await session.execute(s_stmt)).scalars().all()
+    ]
+
+    matched: list[tuple[float, dict]] = []
+    fallback: list[tuple[tuple, dict]] = []
+    for serialized, tmdb_id in all_items:
+        if cat != "all" and not item_matches_category(serialized, cat):
+            continue
+        mtype = "series" if serialized["is_series"] else "movie"
+        t_score = trend_scores.get((mtype, int(tmdb_id)), 0.0) if tmdb_id else 0.0
+        if t_score > 0.0:
+            matched.append((t_score, serialized))
+        else:
+            fallback_key = (
+                int(serialized.get("search_count") or 0) * 3 + int(serialized.get("views_count") or 0),
+                float(serialized.get("imdb_rating") or serialized.get("tmdb_rating") or 0.0),
+                int(serialized.get("release_year") or 0),
+                int(serialized.get("id") or 0),
+            )
+            fallback.append((fallback_key, serialized))
+
+    matched.sort(key=lambda x: x[0], reverse=True)
+    fallback.sort(key=lambda x: x[0], reverse=True)
+
+    ordered = [x[1] for x in matched] + [x[1] for x in fallback]
+    trimmed = ordered[:limit]
+    return {"items": trimmed, "tmdb_matched_count": min(len(matched), limit), "category": cat}
+
+
+@router.get("/anticipated")
+async def get_anticipated_premieres(
+    limit: int = Query(12, ge=1, le=24),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Return most anticipated upcoming global premieres cross-checked with local DB and requests."""
+    from app.infrastructure.db.models.content_request import ContentRequestModel
+    from app.infrastructure.external.tmdb_client import TMDB_IMAGE_BASE, TMDbClient
+
+    cache_key = f"cache:featured:anticipated:{limit}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
+    raw = await TMDbClient().get_anticipated_movies(limit=limit)
+    tmdb_ids = [int(r["id"]) for r in raw if r.get("id")]
+
+    movie_map: dict[int, tuple[int, str | None]] = {}
+    req_map: dict[int, int] = {}
+    if tmdb_ids:
+        for r in (
+            await session.execute(
+                select(MovieModel.tmdb_id, MovieModel.id, MovieModel.short_code, MovieModel.code).where(
+                    MovieModel.tmdb_id.in_(tmdb_ids),
+                    MovieModel.publish_status == "published",
+                )
+            )
+        ).all():
+            if r.tmdb_id is not None:
+                movie_map[int(r.tmdb_id)] = (r.id, r.short_code or r.code)
+
+        for r in (
+            await session.execute(
+                select(ContentRequestModel.tmdb_id, ContentRequestModel.vote_count).where(
+                    ContentRequestModel.tmdb_id.in_(tmdb_ids),
+                    ContentRequestModel.media_type == "movie",
+                )
+            )
+        ).all():
+            if r.tmdb_id is not None:
+                req_map[int(r.tmdb_id)] = int(r.vote_count or 1)
+
+    items = []
+    for r in raw:
+        tid = int(r["id"])
+        release_date = r.get("release_date") or None
+        release_year = int(release_date[:4]) if release_date and len(release_date) >= 4 and release_date[:4].isdigit() else None
+        poster_path = r.get("poster_path")
+        lib_info = movie_map.get(tid)
+        items.append(
+            {
+                "tmdb_id": tid,
+                "title": r.get("title") or r.get("original_title") or "Noma'lum",
+                "original_title": r.get("original_title"),
+                "release_date": release_date,
+                "release_year": release_year,
+                "poster_url": f"{TMDB_IMAGE_BASE}{poster_path}" if poster_path else None,
+                "overview": r.get("overview") or "",
+                "popularity": round(float(r.get("popularity") or 0.0), 1),
+                "vote_average": round(float(r.get("vote_average") or 0.0), 1),
+                "in_library": lib_info is not None,
+                "library_id": lib_info[0] if lib_info else None,
+                "library_code": lib_info[1] if lib_info else None,
+                "is_requested": tid in req_map,
+                "request_count": req_map.get(tid, 0),
+            }
+        )
+
+    payload = {"items": items, "total": len(items)}
+    await set_cache(cache_key, payload, ttl_seconds=3600)
+    return payload
+
+
 @router.get("/{section}/{category}")
 async def get_single_featured_section(
     section: str,

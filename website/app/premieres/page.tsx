@@ -4,6 +4,7 @@ import { Metadata } from "next";
 import CatalogGrid from "@/components/catalog/CatalogGrid";
 import { CatalogItem } from "@/lib/api/catalog";
 import LiveSearch from "@/components/LiveSearch";
+import AnticipatedPremieresSection from "@/components/home/AnticipatedPremieresSection";
 import UnifiedFilterBar from "@/components/catalog/UnifiedFilterBar";
 import { DEFAULT_GENRES, DEFAULT_YEARS, DEFAULT_MEDIA_TYPES } from "@/lib/filterConstants";
 import {
@@ -39,6 +40,7 @@ export default async function PremieresPage({
   let items: CatalogItem[] = [];
   let total = 0;
   let categories: Category[] = [];
+  let anticipatedItems: any[] = [];
   const pageSize = 36;
 
   const selectedType = searchParams.type;
@@ -90,7 +92,7 @@ export default async function PremieresPage({
         excludeAnime: isMovieType || isSeriesType,
       });
 
-      const [contentData, categoriesData] = await Promise.all([
+      const [contentData, categoriesData, anticipatedRes] = await Promise.all([
         fetchApi(query).catch((e) => {
           console.error("fetch premieres failed:", e);
           return { items: [], total: 0 };
@@ -99,7 +101,9 @@ export default async function PremieresPage({
           console.error("fetch categories failed:", e);
           return [];
         }),
+        fetchApi("/featured/anticipated?limit=12").catch(() => ({ items: [] })),
       ]);
+      anticipatedItems = Array.isArray(anticipatedRes?.items) ? anticipatedRes.items : [];
 
       const rawItems = contentData?.items || [];
       items = rawItems.map((m: any) => ({
@@ -159,6 +163,12 @@ export default async function PremieresPage({
             />
           </Suspense>
         </section>
+
+        {anticipatedItems.length > 0 && !searchParams.search && (
+          <div className="-mx-4 md:-mx-8">
+            <AnticipatedPremieresSection items={anticipatedItems} />
+          </div>
+        )}
 
         {/* Premieres Results Section */}
         <div className="relative z-10 pt-4 border-t border-white/10">

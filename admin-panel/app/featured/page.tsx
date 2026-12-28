@@ -260,6 +260,49 @@ export default function FeaturedConstructorPage() {
     [pushUndoSnapshot]
   );
 
+  const [popularBusyKey, setPopularBusyKey] = useState<string | null>(null);
+
+  const applyPopularPreset = useCallback(
+    async (section: FeaturedSection, category: FeaturedCategory) => {
+      const busyKey = `${section}:${category}`;
+      setPopularBusyKey(busyKey);
+      try {
+        const res = await fetchApi(`/featured/presets/popular?category=${category}&limit=${MAX_SLOTS}`);
+        const items: FeaturedMediaItem[] = Array.isArray(res?.items) ? res.items : [];
+        if (items.length === 0) {
+          showToast("err", "Bu kategoriyada mos media topilmadi.");
+          return;
+        }
+        const presetMap: PinnedMap = {};
+        items.slice(0, MAX_SLOTS).forEach((item, idx) => {
+          presetMap[idx + 1] = { ...item, slot_position: idx + 1, slot_source: "manual" };
+        });
+        setDraftPinned((prev) => {
+          pushUndoSnapshot(prev);
+          return {
+            ...prev,
+            [section]: {
+              ...prev[section],
+              [category]: presetMap,
+            },
+          };
+        });
+        const matched = Number(res?.tmdb_matched_count || 0);
+        showToast(
+          "ok",
+          matched > 0
+            ? `Popular (Trend) qo'llandi — ${matched} ta TMDb trend mos keldi (Saqlash ni bosing).`
+            : "Popular (mahalliy mashhurlik) qo'llandi (Saqlash ni bosing)."
+        );
+      } catch (err: any) {
+        showToast("err", err?.message || "Popular shablonini yuklashda xatolik.");
+      } finally {
+        setPopularBusyKey(null);
+      }
+    },
+    [pushUndoSnapshot, showToast]
+  );
+
   const applyPreset = useCallback(
     (section: FeaturedSection, category: FeaturedCategory, preset: "imdb" | "views" | "latest") => {
       const pool = autoPools[section][category] || [];
@@ -652,6 +695,14 @@ export default function FeaturedConstructorPage() {
                   >
                     Eng yangi
                   </button>
+                  <button
+                    type="button"
+                    disabled={popularBusyKey === `hero:${heroCat}`}
+                    onClick={() => applyPopularPreset("hero", heroCat)}
+                    className="px-2.5 py-1 rounded-lg bg-[#E50914]/15 hover:bg-[#E50914] border border-[#E50914]/40 hover:border-[#E50914] text-[10px] font-bold text-white transition disabled:opacity-50"
+                  >
+                    {popularBusyKey === `hero:${heroCat}` ? "..." : "Popular"}
+                  </button>
                 </div>
                 {Object.keys(draftPinned.hero[heroCat] || {}).length > 0 && (
                   <button
@@ -718,6 +769,14 @@ export default function FeaturedConstructorPage() {
                     className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E50914] border border-white/10 hover:border-[#E50914] text-[10px] font-bold text-zinc-300 hover:text-white transition"
                   >
                     Eng yangi
+                  </button>
+                  <button
+                    type="button"
+                    disabled={popularBusyKey === `top10:${top10Cat}`}
+                    onClick={() => applyPopularPreset("top10", top10Cat)}
+                    className="px-2.5 py-1 rounded-lg bg-[#E50914]/15 hover:bg-[#E50914] border border-[#E50914]/40 hover:border-[#E50914] text-[10px] font-bold text-white transition disabled:opacity-50"
+                  >
+                    {popularBusyKey === `top10:${top10Cat}` ? "..." : "Popular"}
                   </button>
                 </div>
                 {Object.keys(draftPinned.top10[top10Cat] || {}).length > 0 && (

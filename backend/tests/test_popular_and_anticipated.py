@@ -1,0 +1,113 @@
+"""Tests for TMDb Popular preset matching and Anticipated Premieres endpoint."""
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_admin, get_db_session
+from app.core.cache import clear_memory_cache
+from app.infrastructure.db.models.movie import MovieModel
+from app.main import app
+
+
+@pytest.mark.asyncio
+async def test_popular_preset_and_anticipated_endpoints(db_session: AsyncSession):
+    m_low = MovieModel(
+        title="Regular Old Film",
+        code="POP001",
+        tmdb_id=101,
+        release_year=2021,
+        imdb_rating=6.0,
+        view_count=5,
+        search_count=1,
+        publish_status="published",
+    )
+    m_trend = MovieModel(
+        title="Trending Hit Film",
+        code="POP002",
+        tmdb_id=202,
+        release_year=2025,
+        imdb_rating=7.8,
+        view_count=10,
+        search_count=2,
+        publish_status="published",
+    )
+    m_draft = MovieModel(
+        title="Unreleased Draft",
+        code="POP003",
+        tmdb_id=303,
+        release_year=2026,
+        publish_status="draft",
+    )
+    db_session.add_all([m_low, m_trend, m_draft])
+    await db_session.commit()
+
+    fake_trending = {
+        "results": [
+            {"id": 202, "media_type": "movie", "popularity": 950.5, "title": "Trending Hit Film"},
+            {"id": 303, "media_type": "movie", "popularity": 999.0, "title": "Unreleased Draft"},
+            {"id": 777, "media_type": "movie", "popularity": 800.0, "title": "Not In Library"},
+        ]
+    }
+    fake_anticipated = [
+        {
+            "id": 1003596,
+            "title": "Мстители: Судный день",
+            "original_title": "Avengers: Doomsday",
+            "release_date": "2026-12-18",
+            "poster_path": "/avengers.jpg",
+            "overview": "Epic crossover event",
+            "popularity": 1200.4,
+            "vote_average": 0.0,
+        },
+        {
+            "id": 202,
+            "title": "Trending Hit Film",
+            "original_title": "Trending Hit Film",
+            "release_date": "2027-01-10",
+            "poster_path": "/hit.jpg",
+            "overview": "Already in DB",
+            "popularity": 900.0,
+            "vote_average": 7.8,
+        },
+    ]
+
+    async def _override_db():
+        yield db_session
+
+    async def _override_admin():
+        return {"id": 1, "sub": "admin", "role": "admin"}
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_admin] = _override_admin
+    clear_memory_cache()
+    try:
+        with (
+            patch("app.infrastructure.external.tmdb_client.TMDbClient.get_feed", new=AsyncMock(return_value=fake_trending)),
+            patch("app.infrastructure.external.tmdb_client.TMDbClient.list_popular", new=AsyncMock(return_value={"results": []})),
+            patch("app.infrastructure.external.tmdb_client.TMDbClient.get_anticipated_movies", new=AsyncMock(return_value=fake_anticipated)),
+        ):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                # 1. Popular preset matches TMDb tmdb_id=202 first, skips draft 303, fills rest locally
+                p_resp = await client.get("/api/v1/featured/presets/popular?category=all")
+                assert p_resp.status_code == 200, p_resp.text
+                p_data = p_resp.json()
+                assert p_data["tmdb_matched_count"] == 1
+                assert p_data["items"][0]["id"] == m_trend.id
+                assert not any(x["id"] == m_draft.id for x in p_data["items"])
+
+                # 2. Anticipated endpoint returns upcoming blockbusters + marks DB matches
+                a_resp = await client.get("/api/v1/featured/anticipated?limit=12")
+                assert a_resp.status_code == 200, a_resp.text
+                a_items = a_resp.json()["items"]
+                assert len(a_items) == 2
+                assert a_items[0]["original_title"] == "Avengers: Doomsday"
+                assert a_items[0]["in_library"] is False
+                assert a_items[0]["release_date"] == "2026-12-18"
+                assert a_items[1]["tmdb_id"] == 202
+                assert a_items[1]["in_library"] is True
+                assert a_items[1]["library_code"] == "POP002"
+    finally:
+        app.dependency_overrides.clear()

@@ -279,6 +279,42 @@ class TMDbClient:
         await set_cache(cache_key, data, ttl_seconds=ttl)
         return data
 
+    async def get_anticipated_movies(self, limit: int = 12) -> list[dict[str, Any]]:
+        """Fetch most anticipated upcoming blockbusters sorted by TMDb popularity."""
+        from datetime import date, timedelta
+
+        today = date.today()
+        today_str = today.isoformat()
+        max_date_str = (today + timedelta(days=450)).isoformat()
+        cache_key = f"cache:tmdb:anticipated:{today_str}:{limit}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+
+        data = await self._request_with_retry(
+            "discover/movie",
+            params={
+                "language": "ru-RU",
+                "sort_by": "popularity.desc",
+                "include_adult": "false",
+                "primary_release_date.gte": today_str,
+                "primary_release_date.lte": max_date_str,
+                "page": 1,
+            },
+        )
+        results = list((data or {}).get("results") or [])
+        if not results:
+            fallback = await self.get_feed("upcoming", page=1)
+            results = [
+                r for r in (fallback.get("results") or [])
+                if str(r.get("release_date") or "") >= today_str
+            ]
+            results.sort(key=lambda r: float(r.get("popularity") or 0.0), reverse=True)
+
+        trimmed = [r for r in results if r.get("id") and r.get("poster_path")][:limit]
+        await set_cache(cache_key, trimmed, ttl_seconds=21600)
+        return trimmed
+
     async def search(self, query: str, content_type: str = "movie") -> list[dict[str, Any]]:
         """
         Search for movies or TV shows on TMDb.

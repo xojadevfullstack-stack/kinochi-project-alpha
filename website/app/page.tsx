@@ -9,6 +9,7 @@ import MovieCard from "@/components/catalog/MovieCard";
 import { isAdultContent } from "@/lib/adult";
 import OnboardingSpotlight from "@/components/OnboardingSpotlight";
 import HeroCarousel from "@/components/home/HeroCarousel";
+import AnticipatedPremieresSection from "@/components/home/AnticipatedPremieresSection";
 import NewYearShowcase from "@/components/NewYearShowcase";
 import HomeCarouselRow from "@/components/home/HomeCarouselRow";
 import { dedupeCatalogItems, resolveDynamicPageHref, sortCombinedCatalogItems } from "@/lib/catalogIsolationHelpers.mjs";
@@ -164,10 +165,15 @@ export default async function Home() {
   let collectionsList: any[] = [];
   let featuredHeroSlides: any[] = [];
   let featuredPremieres: any[] = [];
+  let anticipatedItems: any[] = [];
   let featuredTop10ByCategory: Record<string, any[]> | undefined = undefined;
 
   try {
-    const bundle = await fetchApi("/pages/home-bundle");
+    const [bundle, anticipatedRes] = await Promise.all([
+      fetchApi("/pages/home-bundle"),
+      fetchApi("/featured/anticipated?limit=12").catch(() => ({ items: [] })),
+    ]);
+    anticipatedItems = Array.isArray(anticipatedRes?.items) ? anticipatedRes.items : [];
     latestMovies = bundle?.movies || [];
     latestSeries = bundle?.series || [];
     globalMovies = bundle?.global_movies || [];
@@ -282,6 +288,9 @@ export default async function Home() {
 
       {/* 1.5 TOP 10 EDITORIAL PODIUM */}
       <Top10PodiumSection items={top10Items} itemsByCategory={featuredTop10ByCategory} />
+
+      {/* 1.75 ENG KUTILGAN PREMYERALAR (TMDb upcoming blockbusters) */}
+      <AnticipatedPremieresSection items={anticipatedItems} />
 
       {/* ========================================================
           2. YAGONA BIRLASHTIRILGAN PREMYERALAR VA YANGILIKLAR SLIDERI
