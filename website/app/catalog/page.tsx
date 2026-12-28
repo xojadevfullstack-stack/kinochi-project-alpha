@@ -57,7 +57,7 @@ const CATALOG_CATEGORIES = [
   },
   {
     id: "anime",
-    name: "Anime",
+    name: "Animelar",
     subtitle: "Yapon animatsiyasi va seriallari",
     href: "/anime",
     icon: "auto_awesome",
@@ -214,7 +214,7 @@ export default async function FullCatalogPage({
       : isDorama
       ? "Doramalar"
       : isAnime
-      ? "Anime"
+      ? "Animelar"
       : isCartoon
       ? "Multfilmlar"
       : isMovie

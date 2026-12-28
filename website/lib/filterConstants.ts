@@ -36,7 +36,7 @@ export const DEFAULT_MEDIA_TYPES: MediaTypeItem[] = [
   { id: "movie", name: "Kinolar", icon: "movie" },
   { id: "series", name: "Seriallar", icon: "live_tv" },
   { id: "dorama", name: "Doramalar", icon: "theater_comedy" },
-  { id: "anime", name: "Anime", icon: "auto_awesome" },
+  { id: "anime", name: "Animelar", icon: "auto_awesome" },
   { id: "animation", name: "Multfilmlar", icon: "animation" },
 ];
 

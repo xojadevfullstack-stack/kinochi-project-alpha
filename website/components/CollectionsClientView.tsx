@@ -191,7 +191,7 @@ export default function CollectionsClientView({
     return (
       <EmptyState
         icon="folder_off"
-        title="Hozircha kolleksiyalar yo'q"
+        title="Hozircha to'plamlar yo'q"
         description="Tez kunda yangi franshizalar va to'plamlar qo'shiladi."
         compact
       />

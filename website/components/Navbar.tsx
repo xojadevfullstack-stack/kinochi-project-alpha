@@ -375,7 +375,7 @@ export default function Navbar({ pages = [], socialLinks }: { pages: any[]; soci
               { label: "Multfilmlar", href: "/cartoons", icon: "child_care" },
               { label: "Jonli TV", href: "/tv", icon: "live_tv" },
               { label: "Premyeralar", href: "/premieres", icon: "theaters" },
-              { label: "To'plamlar & Xronologiyalar", href: "/collections", icon: "auto_awesome_motion" },
+              { label: "To'plamlar", href: "/collections", icon: "auto_awesome_motion" },
               { label: "Aktyorlar", href: "/actors", icon: "groups" },
               { label: "TOP 100", href: "/top100", icon: "emoji_events" },
               { label: "Obunalar (Sevimlilar)", href: "/subscriptions", icon: "bookmark" },

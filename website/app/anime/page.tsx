@@ -20,7 +20,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Anime - MediaPlus",
+  title: "Animelar - MediaPlus",
   description: "Eng sara yapon animatsiyasi, anime seriallari va filmlari katalogi.",
 };
 
@@ -86,7 +86,7 @@ export default async function AnimeListPage({
             <div>
               <h1 className="text-2xl sm:text-3xl font-black text-text-primary font-headline-md tracking-tight flex items-center gap-2">
                 <span className="material-symbols-outlined text-violet-400 text-3xl">auto_awesome</span>
-                <span>Anime</span>
+                <span>Animelar</span>
               </h1>
               <p className="text-xs text-text-secondary mt-0.5">
                 Mashhur yapon anime seriallari va to&apos;liq metrajli animatsion filmlari.
@@ -95,7 +95,7 @@ export default async function AnimeListPage({
           </div>
 
           <div className="w-full md:w-80">
-            <LiveSearch placeholder="Animedan qidirish..." className="w-full" />
+            <LiveSearch placeholder="Animelardan qidirish..." className="w-full" />
           </div>
         </div>
 

@@ -98,6 +98,18 @@ type Series = {
   page_slug?: string;
 };
 
+const SECTION_TITLE_MAP: Record<string, string> = {
+  anime: "Animelar",
+  multfilm: "Multfilmlar",
+  dorama: "Doramalar",
+  cartoon: "Multfilmlar",
+};
+
+function normalizeSectionTitle(raw: string): string {
+  const key = (raw || "").trim().toLowerCase();
+  return SECTION_TITLE_MAP[key] || raw;
+}
+
 const MovieRow = ({
   title,
   items,
@@ -113,12 +125,13 @@ const MovieRow = ({
 }) => {
   if (!items || items.length === 0) return null;
 
+  const displayTitle = normalizeSectionTitle(title);
   const viewAllHref = isDynamicPage
     ? resolveDynamicPageHref(pageSlug, title)
     : (isSeries ? "/series" : "/movies");
 
   return (
-    <HomeCarouselRow title={title} rightHref={viewAllHref}>
+    <HomeCarouselRow title={displayTitle} rightHref={viewAllHref}>
       {items.map((item, idx) => {
         const itemIsSeries = isDynamicPage ? !!item.is_series : isSeries;
         const normalizedItem = toSlimCardItem({
@@ -142,7 +155,7 @@ const MovieRow = ({
           grid_view
         </span>
         <span className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-gray-300 line-clamp-1 mb-2">
-          {title}
+          {displayTitle}
         </span>
         <span className="inline-flex items-center gap-0.5 text-[11px] sm:text-xs font-bold text-primary group-hover:underline">
           <span className="sm:hidden">Barchasi</span>

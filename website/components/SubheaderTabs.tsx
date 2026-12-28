@@ -13,7 +13,7 @@ const QUICK_TABS = [
   { label: "Multfilmlar", href: "/cartoons", icon: "child_care" },
   { label: "Bo'limlar", href: "/catalog", icon: "category" },
   { label: "Buyurtma berish", href: "/requests", icon: "add_box" },
-  { label: "Xronologiyalar", href: "/collections", icon: "timeline" },
+  { label: "To'plamlar", href: "/collections", icon: "auto_awesome_motion" },
   { label: "Jonli TV", href: "/tv", icon: "live_tv" },
 ];
 

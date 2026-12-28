@@ -7,7 +7,7 @@ export const SEGMENT_LABELS = {
   cartoons: "Multfilmlar",
   catalog: "Katalog & Bo'limlar",
   category: "Bo'lim",
-  collections: "Xronologiyalar",
+  collections: "To'plamlar",
   requests: "Buyurtma berish",
   tv: "Jonli TV",
   premieres: "Premyeralar",

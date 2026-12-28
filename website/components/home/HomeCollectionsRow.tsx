@@ -129,7 +129,7 @@ export default function HomeCollectionsRow({
             {activeCollections.length}
           </span>
           <span className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400 font-medium mt-0.5 mb-1.5">
-            kolleksiya
+            to&apos;plam
           </span>
           <div className="flex items-center gap-0.5 text-[10px] sm:text-xs font-bold text-[#D20A13] dark:text-[#E50914] group-hover:underline">
             <span>Barchasi</span>

@@ -3,7 +3,7 @@ import { Metadata } from "next";
 import CollectionsClientView from "@/components/CollectionsClientView";
 
 export const metadata: Metadata = {
-  title: "Kolleksiyalar & Film Olamlari - MediaPlus",
+  title: "To'plamlar & Film Olamlari - MediaPlus",
   description:
     "Marvel, DC, Garri Potter, O'rta Yer, Forsaj va boshqa kino to'plamlarini rasmiy voqealar xronologiyasi bo'yicha tartib bilan tomosha qiling.",
 };
@@ -54,10 +54,10 @@ export default async function CollectionsPage({
           <div className="relative z-10 max-w-2xl">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-50 dark:bg-[#E50914]/15 border border-red-200 dark:border-[#E50914]/35 text-[#D20A13] dark:text-[#ff4d57] font-extrabold text-[10px] sm:text-[11px] uppercase tracking-wider mb-1.5 whitespace-nowrap">
               <span className="material-symbols-outlined text-[13px] sm:text-[14px]">auto_awesome_motion</span>
-              <span>Kolleksiyalar & Franshizalar</span>
+              <span>To&apos;plamlar &amp; Franshizalar</span>
             </div>
             <h1 className="font-display-hero text-xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-white mb-1 leading-tight">
-              Film Olamlari & Kolleksiyalar
+              Film Olamlari &amp; To&apos;plamlar
             </h1>
             <p className="text-slate-600 dark:text-slate-300 text-xs sm:text-sm leading-snug sm:leading-relaxed line-clamp-2 sm:line-clamp-none">
               Dunyoning eng mashhur koinotlari (Marvel, DC, Garri Potter, Forsaj) hamda maxsus

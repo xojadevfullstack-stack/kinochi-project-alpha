@@ -52,4 +52,24 @@ test("HomeCollectionsRow matches 2.5-card mobile layout without fixed 160px fan-
   assert.match(src, /w-\[calc\(\(100%-12px\)\/2\.5\)\]/);
   assert.doesNotMatch(src, /className="fan-stack"/);
   assert.doesNotMatch(src, /amber-|yellow-/);
+  assert.doesNotMatch(src, /kolleksiya/i);
+});
+
+test("navigation, breadcrumbs, collections and home rows use unified plural Uzbek labels", () => {
+  const subtabs = fs.readFileSync(path.join(ROOT, "components/SubheaderTabs.tsx"), "utf8");
+  assert.match(subtabs, /label: "To'plamlar"/);
+  assert.doesNotMatch(subtabs, /Xronologiyalar/);
+
+  const crumbs = fs.readFileSync(path.join(ROOT, "lib/breadcrumbHelpers.mjs"), "utf8");
+  assert.match(crumbs, /collections: "To'plamlar"/);
+
+  const colPage = fs.readFileSync(path.join(ROOT, "app/collections/page.tsx"), "utf8");
+  assert.doesNotMatch(colPage, /Kolleksiyalar/i);
+
+  const homePage = fs.readFileSync(path.join(ROOT, "app/page.tsx"), "utf8");
+  assert.match(homePage, /anime: "Animelar"/);
+  assert.match(homePage, /multfilm: "Multfilmlar"/);
+
+  const animePage = fs.readFileSync(path.join(ROOT, "app/anime/page.tsx"), "utf8");
+  assert.match(animePage, /<span>Animelar<\/span>/);
 });
