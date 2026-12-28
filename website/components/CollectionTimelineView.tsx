@@ -70,9 +70,12 @@ export default function CollectionTimelineView({
   collectionSlug,
   categoryType,
 }: CollectionTimelineViewProps) {
+  const normalizedCategory = (categoryType || "").toLowerCase();
+  const isChronology = normalizedCategory === "chronology";
+  const isOrdered = isChronology || normalizedCategory === "franchise";
   const [viewMode, setViewMode] = useState<"list" | "map">("list");
   const [sortMode, setSortMode] = useState<"chronological" | "release">(
-    categoryType === "chronology" ? "chronological" : "release"
+    isChronology ? "chronological" : "release"
   );
   const { user, botUsername } = useAuth();
   const [isSubscribed, setIsSubscribed] = useState(false);
@@ -211,112 +214,88 @@ export default function CollectionTimelineView({
 
   return (
     <div className="w-full">
-      {/* Top Controls & Mode Switcher Bar */}
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 bg-white dark:bg-[#0E1117]/90 backdrop-blur-xl border border-slate-200 dark:border-white/10 rounded-2xl p-4 sm:p-5 mb-8 shadow-sm dark:shadow-xl">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-[#E50914]/15 border border-red-200 dark:border-[#E50914]/35 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[#D20A13] dark:text-[#E50914] text-2xl">
-              {viewMode === "map" ? "explore" : "view_timeline"}
-            </span>
-          </div>
-          <div>
-            <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white flex items-center gap-2">
-              <span>{collectionName || "Koinot Xronologiyasi"}</span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/10">
-                {sortedItems.length} ta film
-              </span>
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-text-secondary">
-              {viewMode === "map"
-                ? "Interaktiv Voqealar Xaritasi: Koinot yo'nalishini siljiting va kattalashtiring"
-                : sortMode === "chronological"
-                ? "Voqealar xronologiyasi — film ichidagi koinot voqealari vaqti bo'yicha"
-                : "Kinoteatrlarga chiqqan yili — premyera sanalari bo'yicha"}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Subscription Button */}
+      {/* Compact Controls Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-[#0E1117]/90 backdrop-blur-xl border border-slate-200 dark:border-white/10 rounded-xl p-2.5 sm:p-3 mb-4 shadow-sm">
+        <div className="flex items-center gap-2">
           {collectionId && (
             <button
               data-tour="timeline-sub-btn"
               onClick={handleToggleSub}
               disabled={subLoading}
-              className={`preserve-white flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md cursor-pointer ${
+              className={`preserve-white inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs transition-all shadow-sm cursor-pointer ${
                 isSubscribed
                   ? "bg-emerald-600 dark:bg-emerald-500/20 text-white dark:text-emerald-400 border border-emerald-500/40 hover:bg-emerald-700"
-                  : "bg-[#D20A13] dark:bg-[#E50914] text-white hover:bg-[#B80710] shadow-primary/20"
+                  : "bg-[#D20A13] dark:bg-[#E50914] text-white hover:bg-[#B80710]"
               }`}
               title={isSubscribed ? "Obunani bekor qilish" : "Yangi film chiqsa Telegram orqali xabar olish"}
             >
-              <span className="material-symbols-outlined text-[17px]">
+              <span className="material-symbols-outlined text-[15px]">
                 {isSubscribed ? "notifications_active" : "notification_add"}
               </span>
               <span>{isSubscribed ? "Obuna faol" : "Obuna bo'lish"}</span>
             </button>
           )}
-
-          {/* View Mode Toggle: List vs Map */}
-          <div data-tour="timeline-view-toggle" className="flex items-center bg-slate-100 dark:bg-black/60 p-1 rounded-xl border border-slate-200 dark:border-white/10">
-            <button
-              onClick={() => setViewMode("list")}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                viewMode === "list"
-                  ? "active-red-pill bg-[#D20A13] dark:bg-[#E50914] text-white shadow-sm"
-                  : "text-slate-700 dark:text-text-secondary hover:text-slate-900 dark:hover:text-white hover:bg-white/75 dark:hover:bg-white/10"
-              }`}
-              title="Klassik ro'yxat ko'rinishi (Low-end va Telegram TMA uchun)"
-            >
-              <span className="material-symbols-outlined text-[16px]">view_list</span>
-              <span>Ro'yxat</span>
-            </button>
-
-            <button
-              onClick={() => setViewMode("map")}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                viewMode === "map"
-                  ? "active-red-pill bg-[#D20A13] dark:bg-[#E50914] text-white shadow-sm"
-                  : "text-slate-700 dark:text-text-secondary hover:text-slate-900 dark:hover:text-white hover:bg-white/75 dark:hover:bg-white/10"
-              }`}
-              title="Dinamik Voqealar Xaritasi (Canvas/Universe Explorer)"
-            >
-              <span className="material-symbols-outlined text-[16px]">map</span>
-              <span>Xarita 3D</span>
-            </button>
-          </div>
-
-          {/* Sort Mode Toggle: Chronological vs Release */}
-          <div data-tour="timeline-sort-toggle" className="flex items-center bg-slate-100 dark:bg-black/60 p-1 rounded-xl border border-slate-200 dark:border-white/10">
-            <button
-              onClick={() => setSortMode("chronological")}
-              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                sortMode === "chronological"
-                  ? "bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-sm"
-                  : "text-slate-600 dark:text-text-secondary hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/10"
-              }`}
-              title="Voqealar xronologiyasi bo'yicha"
-            >
-              📅 Voqealar
-            </button>
-
-            <button
-              onClick={() => setSortMode("release")}
-              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                sortMode === "release"
-                  ? "bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-sm"
-                  : "text-slate-600 dark:text-text-secondary hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/10"
-              }`}
-              title="Premyera yili bo'yicha"
-            >
-              🎞️ Premyera
-            </button>
-          </div>
+          <span className="text-[11px] font-semibold px-2 py-1 rounded-lg bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/10">
+            {sortedItems.length} ta {isOrdered ? "qism" : "media"}
+          </span>
         </div>
+
+        {/* Toggles strictly for chronology collections */}
+        {isChronology && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div data-tour="timeline-view-toggle" className="flex items-center bg-slate-100 dark:bg-black/60 p-0.5 rounded-lg border border-slate-200 dark:border-white/10">
+              <button
+                onClick={() => setViewMode("list")}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                  viewMode === "list"
+                    ? "active-red-pill bg-[#D20A13] dark:bg-[#E50914] text-white shadow-sm"
+                    : "text-slate-700 dark:text-text-secondary hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">view_list</span>
+                <span>Ro'yxat</span>
+              </button>
+              <button
+                onClick={() => setViewMode("map")}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                  viewMode === "map"
+                    ? "active-red-pill bg-[#D20A13] dark:bg-[#E50914] text-white shadow-sm"
+                    : "text-slate-700 dark:text-text-secondary hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">map</span>
+                <span>Xarita 3D</span>
+              </button>
+            </div>
+
+            <div data-tour="timeline-sort-toggle" className="flex items-center bg-slate-100 dark:bg-black/60 p-0.5 rounded-lg border border-slate-200 dark:border-white/10">
+              <button
+                onClick={() => setSortMode("chronological")}
+                className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                  sortMode === "chronological"
+                    ? "bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-sm"
+                    : "text-slate-600 dark:text-text-secondary hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                Voqealar
+              </button>
+              <button
+                onClick={() => setSortMode("release")}
+                className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                  sortMode === "release"
+                    ? "bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-sm"
+                    : "text-slate-600 dark:text-text-secondary hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                Premyera
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* VIEW 1: DYNAMIC INTERACTIVE UNIVERSE MAP */}
-      {viewMode === "map" && (
+      {/* VIEW 1: DYNAMIC INTERACTIVE UNIVERSE MAP (chronology only) */}
+      {isChronology && viewMode === "map" && (
         <div className="preserve-white relative w-full h-[620px] rounded-3xl overflow-hidden border border-slate-300/60 dark:border-white/10 bg-[#070b14] shadow-2xl select-none text-white">
           {/* Map Controls Floating Overlay */}
           <div className="absolute top-4 right-4 z-20 flex flex-col gap-2 bg-black/75 backdrop-blur-md p-1.5 rounded-2xl border border-white/15 shadow-xl">
@@ -549,136 +528,107 @@ export default function CollectionTimelineView({
         </div>
       )}
 
-      {/* VIEW 2: CLASSIC TIMELINE LIST (LIGHTWEIGHT & RESPONSIVE) */}
-      {viewMode === "list" && (
-        <div className="space-y-4">
+      {/* VIEW 2: COMPACT 2-COL MOBILE GRID WITH ORDER NUMBERS & ARROWS */}
+      {(!isChronology || viewMode === "list") && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-4">
           {sortedItems.map((item, idx) => {
             const activeOrder = idx + 1;
             const movie = item.movie;
             const series = item.series;
             const content = movie || series;
             const targetUrl = movie ? `/movie/${movie.code}` : series ? `/series/${series.id}` : "#";
+            const rating = movie?.imdb_rating ?? series?.imdb_rating;
+            const showArrow = isOrdered && idx < sortedItems.length - 1;
 
             return (
-              <div
-                key={item.id}
-                className="group flex flex-col md:flex-row items-stretch bg-white dark:bg-surface-container-lowest/80 hover:bg-slate-50 dark:hover:bg-surface-container-low border border-slate-200 dark:border-white/10 hover:border-[#E50914]/50 rounded-2xl overflow-hidden transition-all duration-300 shadow-sm dark:shadow-none hover:shadow-xl hover:shadow-primary-container/5 relative"
-              >
-                {/* Order Number Badge Column */}
-                <div className="md:w-20 bg-slate-50 dark:bg-white/[0.02] md:border-r border-b md:border-b-0 border-slate-200 dark:border-white/5 flex items-center justify-between md:justify-center px-4 py-3 md:p-0 shrink-0">
-                  <div className="flex md:flex-col items-center gap-1.5 md:gap-0.5">
-                    <span className="text-[10px] font-bold text-slate-500 dark:text-text-secondary uppercase tracking-widest md:hidden">
-                      Tartib:
-                    </span>
-                    <span className="font-display-hero text-2xl md:text-3xl font-black text-[#D20A13] dark:text-[#E50914] group-hover:scale-110 transition-transform">
-                      {activeOrder}
-                    </span>
-                    <span className="text-[9px] text-slate-500 dark:text-text-secondary uppercase tracking-wider hidden md:block">
-                      Qism
-                    </span>
-                  </div>
-
-                  {content?.release_year && (
-                    <span className="text-xs text-slate-600 dark:text-text-secondary font-semibold md:hidden">
-                      {content.release_year}-yil
-                    </span>
-                  )}
-                </div>
-
-                {/* Poster Thumbnail */}
-                <div className="relative w-full md:w-36 h-48 md:h-auto shrink-0 bg-slate-200 dark:bg-surface-container overflow-hidden">
-                  {content?.poster_url ? (
-                    <Image
-                      src={content.poster_url}
-                      alt={content?.title || "Poster"}
-                      fill
-                      sizes="(max-width: 768px) 100vw, 150px"
-                      unoptimized
-                      className="object-cover group-hover:scale-105 transition-transform duration-500"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-slate-400 dark:text-white/20">
-                      <span className="material-symbols-outlined text-4xl">movie</span>
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t md:bg-gradient-to-r from-black/70 via-transparent to-transparent opacity-50"></div>
-                </div>
-
-                {/* Body Content */}
-                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between">
-                  <div>
-                    {sortMode === "chronological" && item.timeline_event_desc && (
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-red-50 dark:bg-[#E50914]/15 border border-red-200 dark:border-[#E50914]/30 text-[#D20A13] dark:text-white font-semibold text-xs mb-2.5">
-                        <span className="material-symbols-outlined text-[14px]">history</span>
-                        <span>{item.timeline_event_desc}</span>
+              <div key={item.id} className="relative group flex flex-col">
+                <Link
+                  href={targetUrl}
+                  className="flex flex-col flex-1 bg-white dark:bg-[#121317] border border-slate-200 dark:border-white/10 hover:border-[#E50914] rounded-xl overflow-hidden transition-all duration-200 hover:-translate-y-0.5 shadow-sm hover:shadow-lg"
+                >
+                  {/* Poster */}
+                  <div className="relative aspect-[2/3] w-full bg-slate-200 dark:bg-[#1b1d25] overflow-hidden">
+                    {content?.poster_url ? (
+                      <Image
+                        src={content.poster_url}
+                        alt={content?.title || "Poster"}
+                        fill
+                        sizes="(max-width: 640px) 48vw, (max-width: 1024px) 25vw, 20vw"
+                        unoptimized
+                        className="object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-slate-400 dark:text-white/20">
+                        <span className="material-symbols-outlined text-3xl">movie</span>
                       </div>
                     )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent pointer-events-none" />
 
-                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                      <h4 className="font-bold text-base sm:text-xl text-slate-900 dark:text-white group-hover:text-[#D20A13] dark:group-hover:text-[#E50914] transition-colors">
-                        {content?.title || "Noma'lum film"}
-                      </h4>
-                      {movie?.original_title && (
-                        <span className="text-xs text-slate-500 dark:text-text-secondary italic">
-                          ({movie.original_title})
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-600 dark:text-text-secondary my-2">
-                      {content?.release_year && (
-                        <span className="hidden md:inline-flex items-center gap-1 bg-slate-100 dark:bg-white/5 px-2 py-0.5 rounded border border-slate-200 dark:border-white/10">
-                          <span className="material-symbols-outlined text-[13px]">calendar_today</span>
-                          <span>{content.release_year}</span>
-                        </span>
-                      )}
-
-                      {movie?.imdb_rating && (
-                        <span className="preserve-white inline-flex items-center gap-1 bg-slate-900 dark:bg-black/60 text-rating-gold px-2 py-0.5 rounded border border-slate-800 dark:border-white/10 font-bold">
-                          <span
-                            className="material-symbols-outlined text-[13px]"
-                            style={{ fontVariationSettings: "'FILL' 1" }}
-                          >
-                            star
-                          </span>
-                          <span>{Number(movie.imdb_rating).toFixed(1)} IMDb</span>
-                        </span>
-                      )}
-
-                      {movie?.code && (
-                        <span className="font-mono text-[11px] bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 px-2 py-0.5 rounded text-slate-700 dark:text-white/60">
-                          #{movie.code}
-                        </span>
-                      )}
-
-                      <span className="text-[11px] text-slate-500 dark:text-text-secondary/70">
-                        {sortMode === "chronological"
-                          ? `(Chiqarilgan tartibi: #${item.release_order})`
-                          : `(Voqealar tartibi: #${item.chronological_order})`}
+                    {/* Sequence Order Number (franchise & chronology) */}
+                    {isOrdered && (
+                      <span className="preserve-white absolute top-1.5 left-1.5 inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#E50914] text-white text-[11px] font-black shadow-md">
+                        #{activeOrder}
                       </span>
-                    </div>
+                    )}
+
+                    {/* Rating Badge */}
+                    {rating ? (
+                      <span className="preserve-white absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/75 backdrop-blur-sm text-rating-gold text-[10px] font-bold">
+                        ★ {Number(rating).toFixed(1)}
+                      </span>
+                    ) : null}
+
+                    {/* Year */}
+                    {content?.release_year && (
+                      <span className="preserve-white absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-white">
+                        {content.release_year}
+                      </span>
+                    )}
                   </div>
 
-                  {/* Bottom Action Button */}
-                  <div className="pt-3 border-t border-slate-200 dark:border-white/5 flex items-center justify-end">
-                    <Link
-                      href={targetUrl}
-                      className="preserve-white inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#D20A13] dark:bg-[#E50914] hover:bg-[#B80710] text-white font-bold text-xs uppercase tracking-wider transition-all duration-200 hover:scale-105 active:scale-95 shadow-md shadow-primary/20 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-base">play_circle</span>
-                      <span>Tomosha qilish</span>
-                    </Link>
+                  {/* Compact Info */}
+                  <div className="p-2 sm:p-2.5 flex flex-col gap-0.5">
+                    <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white group-hover:text-[#D20A13] dark:group-hover:text-white line-clamp-2 leading-tight">
+                      {content?.title || "Noma'lum film"}
+                    </h4>
+                    {isChronology && sortMode === "chronological" && item.timeline_event_desc && (
+                      <p className="text-[10px] text-slate-500 dark:text-zinc-400 line-clamp-1 leading-tight">
+                        {item.timeline_event_desc}
+                      </p>
+                    )}
                   </div>
-                </div>
+                </Link>
+
+                {/* Directional Sequence Arrow Connector */}
+                {showArrow && (
+                  <span
+                    aria-hidden="true"
+                    className="preserve-white pointer-events-none hidden sm:flex absolute top-[35%] -right-3 z-20 w-5 h-5 rounded-full bg-[#E50914] text-white items-center justify-center shadow-md border border-white/25"
+                  >
+                    <span className="material-symbols-outlined text-[13px] leading-none">arrow_forward</span>
+                  </span>
+                )}
+                {showArrow && (
+                  <span
+                    aria-hidden="true"
+                    className="preserve-white pointer-events-none flex sm:hidden absolute top-[35%] -right-2 z-20 w-4 h-4 rounded-full bg-[#E50914] text-white items-center justify-center shadow-md"
+                  >
+                    <span className="material-symbols-outlined text-[11px] leading-none">
+                      {idx % 2 === 0 ? "arrow_forward" : "arrow_downward"}
+                    </span>
+                  </span>
+                )}
               </div>
             );
           })}
         </div>
       )}
-      <OnboardingSpotlight
-        storageKey="mediaplus_tour_timeline_v1"
-        steps={TIMELINE_TOUR_STEPS}
-      />
+      {isChronology && (
+        <OnboardingSpotlight
+          storageKey="mediaplus_tour_timeline_v1"
+          steps={TIMELINE_TOUR_STEPS}
+        />
+      )}
     </div>
   );
 }

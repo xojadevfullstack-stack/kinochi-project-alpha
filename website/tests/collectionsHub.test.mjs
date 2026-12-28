@@ -25,3 +25,17 @@ test("collections page passes searchParams.type into CollectionsClientView", () 
   assert.match(src, /initialCategory=\{initialCategory\}/);
   assert.match(src, /searchParams\?: \{ type\?: string \}/);
 });
+
+test("collection detail page compacts hero and removes duplicate SubscribeButton", () => {
+  const src = fs.readFileSync(path.join(ROOT, "app/collections/[slug]/page.tsx"), "utf8");
+  assert.doesNotMatch(src, /SubscribeButton/);
+  assert.match(src, /flex-row items-center/);
+});
+
+test("CollectionTimelineView limits toggles to chronology and renders 2-col ordered grid", () => {
+  const src = fs.readFileSync(path.join(ROOT, "components/CollectionTimelineView.tsx"), "utf8");
+  assert.match(src, /\{isChronology && \(/);
+  assert.match(src, /grid grid-cols-2/);
+  assert.match(src, /arrow_forward/);
+  assert.doesNotMatch(src, /amber-|yellow-/);
+});
