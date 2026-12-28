@@ -196,3 +196,77 @@ async def test_allows_gap_fill_when_season_already_has_episodes():
 
     assert res["forwarded"] == 1
     pub_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_blocks_season_gt_1_ep1_when_season_1_is_empty():
+    from scraper.telegram_channel_parser import scan_donor_channel_with_client
+
+    donor = SimpleNamespace(
+        id=14,
+        title="Turk seriallari",
+        channel_ref="turkish_seriallars",
+        telegram_chat_id=-100111222333,
+        media_type_hint="series",
+        min_year=None,
+        forwards_allowed=True,
+        newest_message_id=7322,
+        oldest_message_id=4300,
+        total_forwarded=43,
+        last_status="ready",
+        last_error=None,
+        last_scanned_at=None,
+    )
+    msgs = [
+        SimpleNamespace(
+            id=4290,
+            text="Qog'oz uy 5-mavsum 1-qism",
+            message="Qog'oz uy 5-mavsum 1-qism",
+            media=SimpleNamespace(document=object()),
+            file=SimpleNamespace(name="lcdp_s5e1.mp4", duration=2800, size=500_000_000),
+        )
+    ]
+
+    class _FakeClient:
+        async def get_me(self):
+            return SimpleNamespace(premium=False)
+
+        async def iter_messages(self, entity, limit=15, min_id=0, max_id=0, reverse=False, reply_to=None):
+            if min_id:
+                return
+            for m in msgs:
+                yield m
+
+    pub_mock = AsyncMock(return_value=(1286, True))
+    fake_dup = SimpleNamespace(
+        refresh_cache=AsyncMock(),
+        check=AsyncMock(return_value=SimpleNamespace(is_duplicate=False, matched_id=None)),
+    )
+
+    with (
+        patch("scraper.telegram_channel_parser._resolve_telethon_entity", new=AsyncMock(return_value=SimpleNamespace(id=111222333, title="Turk seriallari", noforwards=False, forum=False))),
+        patch("scraper.telegram_channel_parser._get_existing_season_episodes", new=AsyncMock(return_value=set())),
+        patch("scraper.telegram_channel_parser.enrich_movie_smart", new=AsyncMock(return_value={"tmdb_id": 71446, "title": "Qog'oz uy", "release_year": 2017, "tmdb_content_type": "series", "season_counts": {1: 13, 5: 10}})),
+        patch("scraper.telegram_channel_parser._publish_forwarded_series_episode", new=pub_mock),
+        patch("scraper.telegram_channel_parser.report_donor_live_activity", new=AsyncMock()),
+    ):
+        res = await scan_donor_channel_with_client(_FakeClient(), donor, db=SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock()), dup_checker=fake_dup, limit=5, max_forward=2, dry_run=False)
+
+    assert res["forwarded"] == 0
+    assert res["skipped"] == 1
+    assert res["items"][0]["status"] == "waiting_for_s1e1"
+    pub_mock.assert_not_awaited()
+
+
+def test_parse_normalizes_math_bold_unicode_nfkc():
+    from scraper.telegram_channel_parser import parse_channel_video_post
+
+    parsed = parse_channel_video_post(
+        text="𝐈𝐬𝐡𝐪 𝐬𝐨𝐡𝐢𝐥𝐥𝐚𝐫𝐢 100-𝐪𝐢𝐬𝐦 𝐨'𝐳𝐛𝐞𝐤 𝐭𝐢𝐥𝐢𝐝𝐚",
+        filename="ishq.mp4",
+        duration_sec=2700,
+        media_type_hint="series",
+    )
+    assert parsed.get("skip_reason") is None
+    assert parsed.get("episode_number") == 100
+    assert "Ishq sohillari" in (parsed.get("title") or "")

@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -138,8 +139,8 @@ def parse_channel_video_post(
     file_size_bytes: int = 0,
 ) -> dict[str, Any]:
     """Parse caption + filename metadata from a Telegram channel video post."""
-    raw_text = (text or "").strip()
-    raw_file = (filename or "").strip()
+    raw_text = unicodedata.normalize("NFKC", text or "").strip()
+    raw_file = unicodedata.normalize("NFKC", filename or "").strip()
     file_stem = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", raw_file)
     combined = f"{raw_text}\n{raw_file}".strip()
     rip_check_text = re.sub(r"@[A-Za-z0-9_]+|https?://\S+", " ", f"{raw_text}\n{file_stem}")
@@ -749,6 +750,7 @@ _SKIP_REASON_LABELS: dict[str, str] = {
     "episode_count_exceeds_tmdb": "qism raqami xato",
     "low_quality_240p": "past sifat (240p)",
     "waiting_for_ep1": "1-qism kutilmoqda",
+    "waiting_for_s1e1": "1-mavsum 1-qism kutilmoqda",
 }
 
 
@@ -1766,13 +1768,22 @@ async def scan_donor_channel_with_client(
             s_num_cur = int(parsed.get("season_number") or 1)
             meta_title_cur = str(meta.get("title") or parsed["title"]).strip()
             s_key = (meta_title_cur.lower(), s_num_cur)
-            if ep_num_cur > 1 and not dry_run and (db is not None or is_forum):
-                if s_key not in season_eps_cache:
-                    season_eps_cache[s_key] = await _get_existing_season_episodes(db, meta_title_cur, s_num_cur)
-                if not season_eps_cache[s_key]:
-                    skipped += 1
-                    items_out.append({"msg_id": mid, "title": meta_title_cur, "tmdb_id": tmdb_id, "episode": ep_num_cur, "status": "waiting_for_ep1"})
-                    continue
+            if not dry_run and (db is not None or is_forum):
+                if s_num_cur > 1:
+                    s1_key = (meta_title_cur.lower(), 1)
+                    if s1_key not in season_eps_cache:
+                        season_eps_cache[s1_key] = await _get_existing_season_episodes(db, meta_title_cur, 1)
+                    if not season_eps_cache[s1_key]:
+                        skipped += 1
+                        items_out.append({"msg_id": mid, "title": meta_title_cur, "tmdb_id": tmdb_id, "season": s_num_cur, "episode": ep_num_cur, "status": "waiting_for_s1e1"})
+                        continue
+                if ep_num_cur > 1:
+                    if s_key not in season_eps_cache:
+                        season_eps_cache[s_key] = await _get_existing_season_episodes(db, meta_title_cur, s_num_cur)
+                    if not season_eps_cache[s_key]:
+                        skipped += 1
+                        items_out.append({"msg_id": mid, "title": meta_title_cur, "tmdb_id": tmdb_id, "episode": ep_num_cur, "status": "waiting_for_ep1"})
+                        continue
             if dry_run:
                 forwarded += 1
                 items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "tmdb_id": tmdb_id, "episode": parsed["episode_number"], "status": "dry_run_ready"})
