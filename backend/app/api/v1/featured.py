@@ -92,36 +92,50 @@ async def get_popular_preset(
     session: AsyncSession = Depends(get_db_session),
     admin: dict = Depends(get_current_admin),
 ):
-    """Build a Popular/Trending preset by intersecting TMDb trending/popular with published DB items."""
+    """Build an actual Popular/Trending preset favoring current/recent releases (no old classics)."""
+    from datetime import date
     from app.infrastructure.external.tmdb_client import TMDbClient
 
     cat = category.strip().lower()
     if cat not in VALID_CATEGORIES:
         cat = "all"
 
+    current_year = date.today().year
+    min_recent_year = current_year - 1
+
     tmdb = TMDbClient()
     trend_scores: dict[tuple[str, int], float] = {}
     try:
-        feed = await tmdb.get_feed("trending_week", page=1)
-        for row in feed.get("results") or []:
-            tid = row.get("id")
-            if not tid:
-                continue
-            mtype = "series" if row.get("media_type") == "tv" else "movie"
-            trend_scores[(mtype, int(tid))] = max(
-                trend_scores.get((mtype, int(tid)), 0.0),
-                float(row.get("popularity") or 0.0),
-            )
+        for feed_name, boost in (
+            ("trending_week", 2.0),
+            ("trending_day", 1.8),
+            ("now_playing", 1.5),
+            ("tv_on_the_air", 1.5),
+        ):
+            feed = await tmdb.get_feed(feed_name, page=1)
+            for row in feed.get("results") or []:
+                tid = row.get("id")
+                if not tid:
+                    continue
+                if feed_name == "tv_on_the_air":
+                    mtype = "series"
+                elif feed_name == "now_playing":
+                    mtype = "movie"
+                else:
+                    mtype = "series" if row.get("media_type") == "tv" else "movie"
+                score = float(row.get("popularity") or 0.0) * boost
+                if score > trend_scores.get((mtype, int(tid)), 0.0):
+                    trend_scores[(mtype, int(tid))] = score
+        # Only use general popular list with lower weight so timeless classics don't outrank current hits
         for kind, mtype in (("movie", "movie"), ("tv", "series")):
             pop = await tmdb.list_popular(kind, page=1)
             for row in pop.get("results") or []:
                 tid = row.get("id")
                 if not tid:
                     continue
-                trend_scores[(mtype, int(tid))] = max(
-                    trend_scores.get((mtype, int(tid)), 0.0),
-                    float(row.get("popularity") or 0.0),
-                )
+                score = float(row.get("popularity") or 0.0) * 0.8
+                if score > trend_scores.get((mtype, int(tid)), 0.0):
+                    trend_scores[(mtype, int(tid))] = score
     except Exception:
         trend_scores = {}
 
@@ -141,30 +155,51 @@ async def get_popular_preset(
         for s in (await session.execute(s_stmt)).scalars().all()
     ]
 
-    matched: list[tuple[float, dict]] = []
-    fallback: list[tuple[tuple, dict]] = []
+    recent_matched: list[tuple[float, dict]] = []
+    recent_fallback: list[tuple[tuple, dict]] = []
+    older_matched: list[tuple[float, dict]] = []
+    older_fallback: list[tuple[tuple, dict]] = []
+
     for serialized, tmdb_id in all_items:
         if cat != "all" and not item_matches_category(serialized, cat):
             continue
         mtype = "series" if serialized["is_series"] else "movie"
+        rel_year = int(serialized.get("release_year") or 0)
+        is_recent = rel_year >= min_recent_year
         t_score = trend_scores.get((mtype, int(tmdb_id)), 0.0) if tmdb_id else 0.0
-        if t_score > 0.0:
-            matched.append((t_score, serialized))
+        if t_score > 0.0 and rel_year >= current_year:
+            t_score *= 1.35
+
+        local_key = (
+            int(serialized.get("release_year") or 0),
+            int(serialized.get("search_count") or 0) * 3 + int(serialized.get("views_count") or 0),
+            float(serialized.get("imdb_rating") or serialized.get("tmdb_rating") or 0.0),
+            int(serialized.get("id") or 0),
+        )
+        if is_recent:
+            if t_score > 0.0:
+                recent_matched.append((t_score, serialized))
+            else:
+                recent_fallback.append((local_key, serialized))
         else:
-            fallback_key = (
-                int(serialized.get("search_count") or 0) * 3 + int(serialized.get("views_count") or 0),
-                float(serialized.get("imdb_rating") or serialized.get("tmdb_rating") or 0.0),
-                int(serialized.get("release_year") or 0),
-                int(serialized.get("id") or 0),
-            )
-            fallback.append((fallback_key, serialized))
+            if t_score > 0.0:
+                older_matched.append((t_score, serialized))
+            else:
+                older_fallback.append((local_key, serialized))
 
-    matched.sort(key=lambda x: x[0], reverse=True)
-    fallback.sort(key=lambda x: x[0], reverse=True)
+    recent_matched.sort(key=lambda x: x[0], reverse=True)
+    recent_fallback.sort(key=lambda x: x[0], reverse=True)
+    older_matched.sort(key=lambda x: x[0], reverse=True)
+    older_fallback.sort(key=lambda x: x[0], reverse=True)
 
-    ordered = [x[1] for x in matched] + [x[1] for x in fallback]
+    ordered = (
+        [x[1] for x in recent_matched]
+        + [x[1] for x in recent_fallback]
+        + [x[1] for x in older_matched]
+        + [x[1] for x in older_fallback]
+    )
     trimmed = ordered[:limit]
-    return {"items": trimmed, "tmdb_matched_count": min(len(matched), limit), "category": cat}
+    return {"items": trimmed, "tmdb_matched_count": min(len(recent_matched), limit), "category": cat}
 
 
 @router.get("/anticipated")

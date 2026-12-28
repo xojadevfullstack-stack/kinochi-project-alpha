@@ -14,11 +14,21 @@ from app.main import app
 
 @pytest.mark.asyncio
 async def test_popular_preset_and_anticipated_endpoints(db_session: AsyncSession):
+    m_classic = MovieModel(
+        title="Old Classic 2001",
+        code="POP004",
+        tmdb_id=404,
+        release_year=2001,
+        imdb_rating=8.5,
+        view_count=500,
+        search_count=200,
+        publish_status="published",
+    )
     m_low = MovieModel(
-        title="Regular Old Film",
+        title="Regular Recent Film",
         code="POP001",
         tmdb_id=101,
-        release_year=2021,
+        release_year=2025,
         imdb_rating=6.0,
         view_count=5,
         search_count=1,
@@ -28,7 +38,7 @@ async def test_popular_preset_and_anticipated_endpoints(db_session: AsyncSession
         title="Trending Hit Film",
         code="POP002",
         tmdb_id=202,
-        release_year=2025,
+        release_year=2026,
         imdb_rating=7.8,
         view_count=10,
         search_count=2,
@@ -41,11 +51,12 @@ async def test_popular_preset_and_anticipated_endpoints(db_session: AsyncSession
         release_year=2026,
         publish_status="draft",
     )
-    db_session.add_all([m_low, m_trend, m_draft])
+    db_session.add_all([m_classic, m_low, m_trend, m_draft])
     await db_session.commit()
 
     fake_trending = {
         "results": [
+            {"id": 404, "media_type": "movie", "popularity": 5000.0, "title": "Old Classic 2001"},
             {"id": 202, "media_type": "movie", "popularity": 950.5, "title": "Trending Hit Film"},
             {"id": 303, "media_type": "movie", "popularity": 999.0, "title": "Unreleased Draft"},
             {"id": 777, "media_type": "movie", "popularity": 800.0, "title": "Not In Library"},
@@ -96,6 +107,8 @@ async def test_popular_preset_and_anticipated_endpoints(db_session: AsyncSession
                 p_data = p_resp.json()
                 assert p_data["tmdb_matched_count"] == 1
                 assert p_data["items"][0]["id"] == m_trend.id
+                assert p_data["items"][1]["id"] == m_low.id
+                assert p_data["items"][2]["id"] == m_classic.id
                 assert not any(x["id"] == m_draft.id for x in p_data["items"])
 
                 # 2. Anticipated endpoint returns upcoming blockbusters + marks DB matches

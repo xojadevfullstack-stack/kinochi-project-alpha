@@ -278,6 +278,9 @@ export default function FeaturedConstructorPage() {
           presetMap[idx + 1] = { ...item, slot_position: idx + 1, slot_source: "manual" };
         });
         setDraftPinned((prev) => {
+          if (!isTabDirty(presetMap, prev[section][category])) {
+            return prev;
+          }
           pushUndoSnapshot(prev);
           return {
             ...prev,
@@ -291,8 +294,8 @@ export default function FeaturedConstructorPage() {
         showToast(
           "ok",
           matched > 0
-            ? `Popular (Trend) qo'llandi — ${matched} ta TMDb trend mos keldi (Saqlash ni bosing).`
-            : "Popular (mahalliy mashhurlik) qo'llandi (Saqlash ni bosing)."
+            ? `Popular (2025-2026 trend) qo'llandi — ${matched} ta TMDb trend mos keldi (Saqlash ni bosing).`
+            : "Popular (so'nggi mashhurlik) qo'llandi (Saqlash ni bosing)."
         );
       } catch (err: any) {
         showToast("err", err?.message || "Popular shablonini yuklashda xatolik.");
@@ -309,6 +312,9 @@ export default function FeaturedConstructorPage() {
       if (pool.length === 0) return;
       const presetMap = buildPresetPinnedMap(pool, preset, MAX_SLOTS) as PinnedMap;
       setDraftPinned((prev) => {
+        if (!isTabDirty(presetMap, prev[section][category])) {
+          return prev;
+        }
         pushUndoSnapshot(prev);
         return {
           ...prev,
@@ -512,11 +518,17 @@ export default function FeaturedConstructorPage() {
               type="button"
               disabled={!hasUnsaved || saving}
               onClick={handleSaveAll}
-              title="Saqlash (Ctrl+S)"
-              className="px-4 py-2 rounded-xl bg-[#E50914] hover:bg-[#B80710] disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg transition"
+              title={hasUnsaved ? "Saqlash (Ctrl+S)" : "Barcha o'zgarishlar saqlangan"}
+              className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition ${
+                hasUnsaved || saving
+                  ? "bg-[#E50914] hover:bg-[#B80710] text-white shadow-lg cursor-pointer"
+                  : "bg-white/10 border border-white/15 text-zinc-400 cursor-default"
+              }`}
             >
-              <span className="material-symbols-outlined text-[16px]">save</span>
-              {saving ? "Saqlanmoqda..." : "Saqlash"}
+              <span className="material-symbols-outlined text-[16px]">
+                {hasUnsaved || saving ? "save" : "check_circle"}
+              </span>
+              {saving ? "Saqlanmoqda..." : hasUnsaved ? "Saqlash" : "Saqlangan"}
             </button>
           </div>
         </div>
@@ -736,16 +748,29 @@ export default function FeaturedConstructorPage() {
               onMoveSlot={(fromPos, toPos) => applyReorder("premieres", "all", fromPos, toPos)}
               onUnpinSlot={(pos) => applyUnpin("premieres", "all", pos)}
             />
-            {editMode && Object.keys(draftPinned.premieres.all || {}).length > 0 && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => handleClearCurrentToAuto("premieres", "all")}
-                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
-                >
-                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
-                  Premyeralarni avtoga qaytarish
-                </button>
+            {editMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Shablon:</span>
+                  <button
+                    type="button"
+                    disabled={popularBusyKey === "premieres:all"}
+                    onClick={() => applyPopularPreset("premieres", "all")}
+                    className="px-2.5 py-1 rounded-lg bg-[#E50914]/15 hover:bg-[#E50914] border border-[#E50914]/40 hover:border-[#E50914] text-[10px] font-bold text-white transition disabled:opacity-50"
+                  >
+                    {popularBusyKey === "premieres:all" ? "..." : "Popular"}
+                  </button>
+                </div>
+                {Object.keys(draftPinned.premieres.all || {}).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearCurrentToAuto("premieres", "all")}
+                    className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">restart_alt</span>
+                    Premyeralarni avtoga qaytarish
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -779,16 +804,29 @@ export default function FeaturedConstructorPage() {
               onMoveSlot={(fromPos, toPos) => applyReorder("popular_search", "all", fromPos, toPos)}
               onUnpinSlot={(pos) => applyUnpin("popular_search", "all", pos)}
             />
-            {editMode && Object.keys(draftPinned.popular_search.all || {}).length > 0 && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => handleClearCurrentToAuto("popular_search", "all")}
-                  className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
-                >
-                  <span className="material-symbols-outlined text-[14px]">restart_alt</span>
-                  Ommabop qidiruvni avtoga qaytarish
-                </button>
+            {editMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Shablon:</span>
+                  <button
+                    type="button"
+                    disabled={popularBusyKey === "popular_search:all"}
+                    onClick={() => applyPopularPreset("popular_search", "all")}
+                    className="px-2.5 py-1 rounded-lg bg-[#E50914]/15 hover:bg-[#E50914] border border-[#E50914]/40 hover:border-[#E50914] text-[10px] font-bold text-white transition disabled:opacity-50"
+                  >
+                    {popularBusyKey === "popular_search:all" ? "..." : "Popular"}
+                  </button>
+                </div>
+                {Object.keys(draftPinned.popular_search.all || {}).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearCurrentToAuto("popular_search", "all")}
+                    className="text-[11px] font-bold text-zinc-400 hover:text-[#E50914] flex items-center gap-1 transition"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">restart_alt</span>
+                    Ommabop qidiruvni avtoga qaytarish
+                  </button>
+                )}
               </div>
             )}
           </div>
