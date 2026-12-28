@@ -44,7 +44,7 @@ export default function TmdbSimilarSection({
       {items.map((it) => (
         <div
           key={`${it.content_type || contentType}_${it.id}`}
-          className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start"
+          className="w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] shrink-0 snap-start"
         >
           <MovieCard
             item={{

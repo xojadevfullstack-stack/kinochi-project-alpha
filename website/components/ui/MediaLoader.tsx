@@ -106,30 +106,57 @@ export default function MediaLoader({
   if (variant === "detail") {
     return (
       <div
-        className={`max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 ${className}`}
+        className={`max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6 ${className}`}
         aria-busy="true"
         aria-label={label}
       >
-        <div className="rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0E1117]/80 p-4 sm:p-8 flex flex-row gap-4 sm:gap-8 items-start">
+        {/* Compact Horizontal Media Hero Skeleton */}
+        <div className="rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0E1117]/80 p-3.5 sm:p-8 flex flex-row gap-3.5 sm:gap-8 items-start">
           <div className="w-24 sm:w-44 md:w-56 aspect-[2/3] rounded-xl sm:rounded-2xl bg-slate-200 dark:bg-white/[0.08] animate-pulse shrink-0" />
-          <div className="flex-1 min-w-0 space-y-3">
-            <div className="h-6 sm:h-9 w-3/4 rounded-lg bg-slate-200 dark:bg-white/[0.09] animate-pulse" />
+          <div className="flex-1 min-w-0 space-y-2.5 sm:space-y-3">
+            <div className="h-5 sm:h-9 w-3/4 rounded-lg bg-slate-200 dark:bg-white/[0.09] animate-pulse" />
             <div className="flex flex-wrap gap-1.5">
-              <div className="h-5 w-14 rounded-md bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
-              <div className="h-5 w-16 rounded-md bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
-              <div className="h-5 w-20 rounded-md bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
+              <div className="h-4 sm:h-5 w-12 sm:w-14 rounded-md bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
+              <div className="h-4 sm:h-5 w-14 sm:w-16 rounded-md bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
+              <div className="h-4 sm:h-5 w-16 sm:w-20 rounded-md bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
             </div>
             <div className="flex flex-wrap gap-2 pt-1">
-              <div className="h-9 sm:h-11 w-32 sm:w-40 rounded-xl bg-[#E50914]/25 animate-pulse" />
-              <div className="h-9 sm:h-11 w-24 sm:w-28 rounded-xl bg-slate-200 dark:bg-white/[0.07] animate-pulse" />
+              <div className="h-9 sm:h-11 w-28 sm:w-40 rounded-xl bg-[#E50914]/25 animate-pulse" />
+              <div className="h-9 sm:h-11 w-20 sm:w-28 rounded-xl bg-slate-200 dark:bg-white/[0.07] animate-pulse" />
             </div>
             <div className="hidden sm:block h-16 w-full max-w-xl rounded-xl bg-slate-200/60 dark:bg-white/[0.04] animate-pulse" />
           </div>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2.5 sm:gap-4">
-          {Array.from({ length: 5 }).map((_, idx) => (
-            <div key={idx} className="aspect-[2/3] rounded-2xl bg-slate-200/70 dark:bg-white/[0.05] animate-pulse" />
-          ))}
+
+        {/* 16:9 Player Frame Skeleton (matches WebPlayerComingSoonNotice) */}
+        <div className="max-w-6xl mx-auto rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0E1117]/90 p-3 sm:p-5 space-y-2.5 sm:space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="w-1 h-4 sm:h-5 rounded-full bg-[#E50914]/80" />
+              <div className="h-4 sm:h-5 w-24 rounded bg-slate-200 dark:bg-white/[0.08] animate-pulse" />
+            </div>
+            <div className="h-5 w-20 rounded-full bg-[#E50914]/15 animate-pulse" />
+          </div>
+          <div className="aspect-video w-full rounded-xl bg-slate-200/80 dark:bg-white/[0.05] animate-pulse" />
+        </div>
+
+        {/* Horizontal 2.5-Card Row Skeleton (Franchise / Similar) */}
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <span className="w-1 h-5 rounded-full bg-[#E50914]/80" />
+            <div className="h-5 w-40 rounded-lg bg-slate-200 dark:bg-white/[0.08] animate-pulse" />
+          </div>
+          <div className="flex gap-2.5 sm:gap-4 overflow-hidden">
+            {Array.from({ length: 5 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="w-[calc((100%-12px)/2.5)] sm:w-[170px] md:w-[200px] shrink-0 space-y-2"
+              >
+                <div className="aspect-[2/3] w-full rounded-2xl bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
+                <div className="h-3.5 w-3/4 rounded bg-slate-200/80 dark:bg-white/[0.06] animate-pulse" />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );

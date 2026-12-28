@@ -39,6 +39,7 @@ class CollectionItemMovieSummary(BaseModel):
     poster_url: str | None = None
     release_year: int | None = None
     imdb_rating: float | None = None
+    tmdb_rating: float | None = None
     genres: str | None = None
     duration_minutes: int | None = None
     model_config = {"from_attributes": True}
@@ -50,6 +51,7 @@ class CollectionItemSeriesSummary(BaseModel):
     poster_url: str | None = None
     release_year: int | None = None
     imdb_rating: float | None = None
+    tmdb_rating: float | None = None
     model_config = {"from_attributes": True}
 
 
@@ -490,7 +492,7 @@ async def get_movie_franchise_context(
     """
     Returns franchise timeline navigation for a movie page (Previous / Next Part, Timeline).
     """
-    cache_key = f"cache:collections:movie_context:v2:{movie_code}"
+    cache_key = f"cache:collections:movie_context:v3:{movie_code}"
     cached = await get_cache(cache_key)
     if cached is not None:
         if cached.get("_not_found"):

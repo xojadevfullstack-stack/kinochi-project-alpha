@@ -17,6 +17,7 @@ interface FranchiseItem {
     poster_url?: string | null;
     release_year?: number | null;
     imdb_rating?: number | null;
+    tmdb_rating?: number | null;
     genres?: string | null;
   } | null;
   series?: {
@@ -25,6 +26,7 @@ interface FranchiseItem {
     poster_url?: string | null;
     release_year?: number | null;
     imdb_rating?: number | null;
+    tmdb_rating?: number | null;
   } | null;
 }
 
@@ -54,9 +56,10 @@ export default function FranchisePartsSection({
 
   return (
     <HomeCarouselRow
-      title="Franshizaning boshqa qismlari"
+      title="Franshiza qismlari"
       rightHref={`/collections/${context.collection_slug}`}
-      rightLabel={context.collection_name}
+      rightLabel="Barchasi"
+      titleClassName="font-headline-md text-lg sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold whitespace-nowrap"
       sectionClassName="max-w-container-max mx-auto px-gutter my-8 sm:my-10 relative z-20"
     >
       {context.timeline_items.map((item) => {
@@ -71,6 +74,7 @@ export default function FranchisePartsSection({
               poster_url: movie.poster_url,
               release_year: movie.release_year,
               imdb_rating: movie.imdb_rating,
+              tmdb_rating: movie.tmdb_rating,
               genres: movie.genres,
               is_series: false,
             }
@@ -80,6 +84,7 @@ export default function FranchisePartsSection({
               poster_url: series!.poster_url,
               release_year: series!.release_year,
               imdb_rating: series!.imdb_rating,
+              tmdb_rating: series!.tmdb_rating,
               genres: "Serial",
               is_series: true,
             };
