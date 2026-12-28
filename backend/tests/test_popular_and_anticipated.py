@@ -99,6 +99,7 @@ async def test_popular_preset_and_anticipated_endpoints(db_session: AsyncSession
             patch("app.infrastructure.external.tmdb_client.TMDbClient.get_feed", new=AsyncMock(return_value=fake_trending)),
             patch("app.infrastructure.external.tmdb_client.TMDbClient.list_popular", new=AsyncMock(return_value={"results": []})),
             patch("app.infrastructure.external.tmdb_client.TMDbClient.get_anticipated_movies", new=AsyncMock(return_value=fake_anticipated)),
+            patch("app.infrastructure.external.tmdb_client.TMDbClient.get_anticipated_tv", new=AsyncMock(return_value=[])),
         ):
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                 # 1. Popular preset matches TMDb tmdb_id=202 first, skips draft 303, fills rest locally
@@ -122,5 +123,17 @@ async def test_popular_preset_and_anticipated_endpoints(db_session: AsyncSession
                 assert a_items[1]["tmdb_id"] == 202
                 assert a_items[1]["in_library"] is True
                 assert a_items[1]["library_code"] == "POP002"
+
+                # 3. media-search supports newest-year-first pagination (skip, total, has_more)
+                ms1 = await client.get("/api/v1/featured/media-search?skip=0&limit=2")
+                assert ms1.status_code == 200, ms1.text
+                d1 = ms1.json()
+                assert d1["total"] >= 3
+                assert d1["has_more"] is True
+                assert len(d1["items"]) == 2
+                assert d1["items"][0]["release_year"] >= d1["items"][1]["release_year"]
+                ms2 = await client.get("/api/v1/featured/media-search?skip=2&limit=2")
+                assert ms2.status_code == 200
+                assert len(ms2.json()["items"]) >= 1
     finally:
         app.dependency_overrides.clear()

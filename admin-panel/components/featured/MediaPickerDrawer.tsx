@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchApi } from "@/lib/api";
 import { CATEGORIES, mediaKey } from "@/lib/featuredHelpers.mjs";
 import type { FeaturedCategory, FeaturedMediaItem, PickerTarget } from "./types";
@@ -15,6 +15,8 @@ interface MediaPickerDrawerProps {
   onDragEndItem: () => void;
 }
 
+const PAGE_SIZE = 30;
+
 export default function MediaPickerDrawer({
   open,
   onClose,
@@ -27,8 +29,13 @@ export default function MediaPickerDrawer({
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<FeaturedCategory>("all");
   const [items, setItems] = useState<FeaturedMediaItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
     if (open && target) {
@@ -36,35 +43,58 @@ export default function MediaPickerDrawer({
     }
   }, [open, target?.section, target?.category]);
 
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      setLoading(true);
+  const fetchBatch = useCallback(
+    async (q: string, cat: FeaturedCategory, skip: number, append: boolean) => {
+      const seq = ++reqSeqRef.current;
+      if (append) setLoadingMore(true);
+      else setLoading(true);
       setError(null);
       try {
         const params = new URLSearchParams({
-          q: query.trim(),
-          category: categoryFilter,
-          limit: "30",
+          q: q.trim(),
+          category: cat,
+          skip: String(skip),
+          limit: String(PAGE_SIZE),
         });
         const data = await fetchApi(`/featured/media-search?${params.toString()}`);
-        if (!cancelled) {
-          setItems(Array.isArray(data?.items) ? data.items : []);
-        }
+        if (seq !== reqSeqRef.current) return;
+        const batch: FeaturedMediaItem[] = Array.isArray(data?.items) ? data.items : [];
+        setItems((prev) => {
+          if (!append) return batch;
+          const seen = new Set(prev.map((x) => mediaKey(x)));
+          return [...prev, ...batch.filter((x) => !seen.has(mediaKey(x)))];
+        });
+        setTotal(typeof data?.total === "number" ? data.total : batch.length);
+        setHasMore(Boolean(data?.has_more));
       } catch (err: any) {
-        if (!cancelled) {
-          setError(err?.message || "Qidiruvda xatolik");
-        }
+        if (seq !== reqSeqRef.current) return;
+        setError(err?.message || "Qidiruvda xatolik");
       } finally {
-        if (!cancelled) setLoading(false);
+        if (seq === reqSeqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
-    }, 220);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [open, query, categoryFilter]);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = setTimeout(() => {
+      if (listRef.current) listRef.current.scrollTop = 0;
+      fetchBatch(query, categoryFilter, 0, false);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [open, query, categoryFilter, fetchBatch]);
+
+  const handleScroll = () => {
+    const el = listRef.current;
+    if (!el || loading || loadingMore || !hasMore) return;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 160) {
+      fetchBatch(query, categoryFilter, items.length, true);
+    }
+  };
 
   if (!open) return null;
 
@@ -138,13 +168,24 @@ export default function MediaPickerDrawer({
           })}
         </div>
 
-        <p className="text-[10px] text-zinc-400 flex items-center gap-1">
-          <span className="material-symbols-outlined text-[13px] text-[#E50914]">drag_indicator</span>
-          Kartochkani slotga sudrab tashlang yoki 1 klik bilan qo&apos;ying.
-        </p>
+        <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
+          <span className="flex items-center gap-1 truncate">
+            <span className="material-symbols-outlined text-[13px] text-[#E50914]">drag_indicator</span>
+            Yangi yil tepada • sudrab yoki bosib qo&apos;ying
+          </span>
+          {total > 0 && (
+            <span className="font-mono text-zinc-300 shrink-0">
+              {items.length}/{total}
+            </span>
+          )}
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-2">
+      <div
+        ref={listRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-2"
+      >
         {loading ? (
           <div className="space-y-2">
             {Array.from({ length: 6 }).map((_, idx) => (
@@ -160,73 +201,90 @@ export default function MediaPickerDrawer({
             Hech narsa topilmadi. Boshqa so&apos;z yoki kategoriya tanlab ko&apos;ring.
           </div>
         ) : (
-          items.map((item) => {
-            const key = mediaKey(item);
-            const usedAt = activePositions[key];
-            const rating = item.imdb_rating || item.tmdb_rating;
-            return (
-              <div
-                key={key}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.effectAllowed = "copy";
-                  e.dataTransfer.setData("text/plain", JSON.stringify({ origin: "picker", item }));
-                  onDragStartItem(item);
-                }}
-                onDragEnd={onDragEndItem}
-                onClick={() => onSelect(item)}
-                className={`group flex items-center gap-3 p-2 rounded-xl border transition cursor-pointer select-none ${
-                  usedAt
-                    ? "bg-[#E50914]/10 border-[#E50914]/40 hover:border-[#E50914]"
-                    : "bg-white/[0.03] border-white/10 hover:border-[#E50914] hover:bg-white/[0.06]"
-                }`}
-              >
-                <span className="material-symbols-outlined text-zinc-500 group-hover:text-white text-base shrink-0 cursor-grab">
-                  drag_indicator
-                </span>
-                <div className="w-10 h-14 rounded-lg overflow-hidden bg-zinc-800 shrink-0 border border-white/10">
-                  {item.poster_url ? (
-                    <img src={item.poster_url} alt={item.title} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-zinc-600">
-                      <span className="material-symbols-outlined text-base">
-                        {item.is_series ? "live_tv" : "movie"}
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold text-white truncate group-hover:text-[#E50914] transition">
-                    {item.title}
-                  </div>
-                  <div className="flex items-center gap-1.5 mt-1 text-[10px] text-zinc-400 flex-wrap">
-                    <span className="px-1.5 py-0.5 rounded bg-white/10 text-white font-semibold uppercase">
-                      {item.is_series ? "Serial" : "Kino"}
-                    </span>
-                    {item.release_year ? <span>{item.release_year}</span> : null}
-                    {rating ? <span className="text-rating-gold font-bold">★ {rating}</span> : null}
-                    {item.code ? <span className="font-mono text-zinc-500">#{item.code}</span> : null}
-                  </div>
-                  {usedAt ? (
-                    <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#E50914]">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#E50914]" />
-                      #{usedAt} da turibdi
-                    </div>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelect(item);
+          <>
+            {items.map((item) => {
+              const key = mediaKey(item);
+              const usedAt = activePositions[key];
+              const rating = item.imdb_rating || item.tmdb_rating;
+              return (
+                <div
+                  key={key}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = "copy";
+                    e.dataTransfer.setData("text/plain", JSON.stringify({ origin: "picker", item }));
+                    onDragStartItem(item);
                   }}
-                  className="px-2 py-1.5 rounded-lg bg-[#E50914] hover:bg-[#B80710] text-white text-[10px] font-bold shrink-0 transition"
+                  onDragEnd={onDragEndItem}
+                  onClick={() => onSelect(item)}
+                  className={`group flex items-center gap-3 p-2 rounded-xl border transition cursor-pointer select-none ${
+                    usedAt
+                      ? "bg-[#E50914]/10 border-[#E50914]/40 hover:border-[#E50914]"
+                      : "bg-white/[0.03] border-white/10 hover:border-[#E50914] hover:bg-white/[0.06]"
+                  }`}
                 >
-                  {usedAt ? "Ko'chir" : "+ Qo'y"}
-                </button>
+                  <span className="material-symbols-outlined text-zinc-500 group-hover:text-white text-base shrink-0 cursor-grab">
+                    drag_indicator
+                  </span>
+                  <div className="w-10 h-14 rounded-lg overflow-hidden bg-zinc-800 shrink-0 border border-white/10">
+                    {item.poster_url ? (
+                      <img src={item.poster_url} alt={item.title} className="w-full h-full object-cover" loading="lazy" />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-zinc-600">
+                        <span className="material-symbols-outlined text-base">
+                          {item.is_series ? "live_tv" : "movie"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-white truncate group-hover:text-[#E50914] transition">
+                      {item.title}
+                    </div>
+                    <div className="flex items-center gap-1.5 mt-1 text-[10px] text-zinc-400 flex-wrap">
+                      <span className="px-1.5 py-0.5 rounded bg-white/10 text-white font-semibold uppercase">
+                        {item.is_series ? "Serial" : "Kino"}
+                      </span>
+                      {item.release_year ? <span className="text-zinc-200 font-medium">{item.release_year}</span> : null}
+                      {rating ? <span className="text-rating-gold font-bold">★ {rating}</span> : null}
+                      {item.code ? <span className="font-mono text-zinc-500">#{item.code}</span> : null}
+                    </div>
+                    {usedAt ? (
+                      <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#E50914]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#E50914]" />
+                        #{usedAt} da turibdi
+                      </div>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelect(item);
+                    }}
+                    className="px-2 py-1.5 rounded-lg bg-[#E50914] hover:bg-[#B80710] text-white text-[10px] font-bold shrink-0 transition"
+                  >
+                    {usedAt ? "Ko'chir" : "+ Qo'y"}
+                  </button>
+                </div>
+              );
+            })}
+
+            {loadingMore ? (
+              <div className="py-3 text-center text-[11px] text-zinc-400 flex items-center justify-center gap-2">
+                <span className="w-3.5 h-3.5 border-2 border-[#E50914] border-t-transparent rounded-full animate-spin" />
+                Yana yuklanmoqda...
               </div>
-            );
-          })
+            ) : hasMore ? (
+              <button
+                type="button"
+                onClick={() => fetchBatch(query, categoryFilter, items.length, true)}
+                className="w-full py-2 rounded-xl bg-white/5 hover:bg-[#E50914] border border-white/10 hover:border-[#E50914] text-xs font-bold text-white transition"
+              >
+                Yana yuklash ({total - items.length} ta qoldi)
+              </button>
+            ) : null}
+          </>
         )}
       </div>
     </aside>

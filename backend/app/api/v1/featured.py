@@ -204,28 +204,74 @@ async def get_popular_preset(
 
 @router.get("/anticipated")
 async def get_anticipated_premieres(
-    limit: int = Query(12, ge=1, le=24),
+    limit: int = Query(12, ge=1, le=60),
+    page: int = Query(1, ge=1, le=10),
+    q: str = Query(""),
+    include_tv: bool = Query(True),
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Return most anticipated upcoming global premieres cross-checked with local DB and requests."""
+    """Return most anticipated upcoming global premieres (movies + TV) cross-checked with local DB."""
     from app.infrastructure.db.models.content_request import ContentRequestModel
     from app.infrastructure.external.tmdb_client import TMDB_IMAGE_BASE, TMDbClient
 
-    cache_key = f"cache:featured:anticipated:{limit}"
+    clean_q = q.strip().lower()
+    cache_key = f"cache:featured:anticipated:{page}:{limit}:{include_tv}:{clean_q}"
     cached = await get_cache(cache_key)
     if cached is not None:
         return cached
 
-    raw = await TMDbClient().get_anticipated_movies(limit=limit)
-    tmdb_ids = [int(r["id"]) for r in raw if r.get("id")]
+    tmdb = TMDbClient()
+    fetch_pages = [page]
+    # On search or large limit, pool multiple TMDb pages so results are rich and real
+    if clean_q or limit > 20:
+        base_p = (page - 1) * 2 + 1
+        fetch_pages = [base_p, base_p + 1]
+
+    raw_pool: list[dict] = []
+    seen_keys: set[tuple[str, int]] = set()
+    for p in fetch_pages:
+        m_rows = await tmdb.get_anticipated_movies(limit=20, page=p)
+        for r in m_rows:
+            tid = r.get("id")
+            if not tid:
+                continue
+            k = ("movie", int(tid))
+            if k not in seen_keys:
+                seen_keys.add(k)
+                raw_pool.append({**r, "media_type": "movie"})
+        if include_tv:
+            t_rows = await tmdb.get_anticipated_tv(limit=12, page=p)
+            for r in t_rows:
+                tid = r.get("id")
+                if not tid:
+                    continue
+                k = ("series", int(tid))
+                if k not in seen_keys:
+                    seen_keys.add(k)
+                    raw_pool.append({**r, "media_type": "series"})
+
+    if clean_q:
+        raw_pool = [
+            r for r in raw_pool
+            if clean_q in str(r.get("title") or "").lower()
+            or clean_q in str(r.get("original_title") or "").lower()
+        ]
+
+    raw_pool.sort(key=lambda r: float(r.get("popularity") or 0.0), reverse=True)
+    raw = raw_pool[:limit]
+
+    movie_tids = [int(r["id"]) for r in raw if r.get("id") and r.get("media_type") != "series"]
+    tv_tids = [int(r["id"]) for r in raw if r.get("id") and r.get("media_type") == "series"]
 
     movie_map: dict[int, tuple[int, str | None]] = {}
-    req_map: dict[int, int] = {}
-    if tmdb_ids:
+    series_map: dict[int, int] = {}
+    req_map: dict[tuple[str, int], int] = {}
+
+    if movie_tids:
         for r in (
             await session.execute(
                 select(MovieModel.tmdb_id, MovieModel.id, MovieModel.short_code, MovieModel.code).where(
-                    MovieModel.tmdb_id.in_(tmdb_ids),
+                    MovieModel.tmdb_id.in_(movie_tids),
                     MovieModel.publish_status == "published",
                 )
             )
@@ -233,27 +279,53 @@ async def get_anticipated_premieres(
             if r.tmdb_id is not None:
                 movie_map[int(r.tmdb_id)] = (r.id, r.short_code or r.code)
 
+    if tv_tids:
         for r in (
             await session.execute(
-                select(ContentRequestModel.tmdb_id, ContentRequestModel.vote_count).where(
-                    ContentRequestModel.tmdb_id.in_(tmdb_ids),
-                    ContentRequestModel.media_type == "movie",
+                select(SeriesModel.tmdb_id, SeriesModel.id).where(
+                    SeriesModel.tmdb_id.in_(tv_tids),
+                    SeriesModel.publish_status == "published",
                 )
             )
         ).all():
             if r.tmdb_id is not None:
-                req_map[int(r.tmdb_id)] = int(r.vote_count or 1)
+                series_map[int(r.tmdb_id)] = r.id
+
+    all_tids = list({*movie_tids, *tv_tids})
+    if all_tids:
+        for r in (
+            await session.execute(
+                select(
+                    ContentRequestModel.media_type,
+                    ContentRequestModel.tmdb_id,
+                    ContentRequestModel.vote_count,
+                ).where(ContentRequestModel.tmdb_id.in_(all_tids))
+            )
+        ).all():
+            if r.tmdb_id is not None:
+                req_map[(str(r.media_type or "movie"), int(r.tmdb_id))] = int(r.vote_count or 1)
 
     items = []
     for r in raw:
         tid = int(r["id"])
+        mtype = "series" if r.get("media_type") == "series" else "movie"
         release_date = r.get("release_date") or None
         release_year = int(release_date[:4]) if release_date and len(release_date) >= 4 and release_date[:4].isdigit() else None
         poster_path = r.get("poster_path")
-        lib_info = movie_map.get(tid)
+        if mtype == "series":
+            s_id = series_map.get(tid)
+            in_lib = s_id is not None
+            lib_id = s_id
+            lib_code = f"s_{s_id}" if s_id else None
+        else:
+            lib_info = movie_map.get(tid)
+            in_lib = lib_info is not None
+            lib_id = lib_info[0] if lib_info else None
+            lib_code = lib_info[1] if lib_info else None
         items.append(
             {
                 "tmdb_id": tid,
+                "media_type": mtype,
                 "title": r.get("title") or r.get("original_title") or "Noma'lum",
                 "original_title": r.get("original_title"),
                 "release_date": release_date,
@@ -262,15 +334,16 @@ async def get_anticipated_premieres(
                 "overview": r.get("overview") or "",
                 "popularity": round(float(r.get("popularity") or 0.0), 1),
                 "vote_average": round(float(r.get("vote_average") or 0.0), 1),
-                "in_library": lib_info is not None,
-                "library_id": lib_info[0] if lib_info else None,
-                "library_code": lib_info[1] if lib_info else None,
-                "is_requested": tid in req_map,
-                "request_count": req_map.get(tid, 0),
+                "in_library": in_lib,
+                "library_id": lib_id,
+                "library_code": lib_code,
+                "is_requested": (mtype, tid) in req_map,
+                "request_count": req_map.get((mtype, tid), 0),
             }
         )
 
-    payload = {"items": items, "total": len(items)}
+    has_more = (not clean_q) and len(raw) >= min(limit, 12) and page < 6
+    payload = {"items": items, "total": len(items), "page": page, "has_more": has_more}
     await set_cache(cache_key, payload, ttl_seconds=3600)
     return payload
 
@@ -296,32 +369,30 @@ async def get_single_featured_section(
 
 @router.get("/media-search")
 async def search_media_for_featured(
-    q: str = Query("", description="Qidiruv so'zi (bo'sh bo'lsa so'nggi/mashhur medialar)"),
+    q: str = Query("", description="Qidiruv so'zi (bo'sh bo'lsa yili bo'yicha barcha medialar)"),
     category: str = Query("all"),
-    limit: int = Query(24, ge=1, le=60),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(30, ge=1, le=60),
     session: AsyncSession = Depends(get_db_session),
     admin: dict = Depends(get_current_admin),
 ):
-    """Fast DB search across published movies and series for the live constructor picker."""
+    """Paginated DB media picker sorted newest-year-first across ALL 6 categories."""
     cat = category.strip().lower()
     if cat not in VALID_CATEGORIES:
         cat = "all"
     clean_q = q.strip()
-    fetch_limit = max(limit * 2, 40)
 
     m_stmt = (
         select(MovieModel)
         .options(selectinload(MovieModel.categories), selectinload(MovieModel.pages))
-        .order_by(desc(MovieModel.release_year), MovieModel.imdb_rating.desc().nullslast(), desc(MovieModel.id))
-        .limit(fetch_limit)
+        .order_by(MovieModel.release_year.desc().nullslast(), MovieModel.imdb_rating.desc().nullslast(), desc(MovieModel.id))
     )
     m_stmt = published_only(m_stmt, MovieModel)
 
     s_stmt = (
         select(SeriesModel)
         .options(selectinload(SeriesModel.categories), selectinload(SeriesModel.pages))
-        .order_by(desc(SeriesModel.release_year), SeriesModel.imdb_rating.desc().nullslast(), desc(SeriesModel.id))
-        .limit(fetch_limit)
+        .order_by(SeriesModel.release_year.desc().nullslast(), SeriesModel.imdb_rating.desc().nullslast(), desc(SeriesModel.id))
     )
     s_stmt = published_only(s_stmt, SeriesModel)
 
@@ -349,21 +420,29 @@ async def search_media_for_featured(
         for s in (await session.execute(s_stmt)).scalars().all()
     ]
 
-    # Interleave movies and series so neither side starves the picker
-    combined: list[dict] = []
-    max_len = max(len(movies), len(series))
-    for i in range(max_len):
-        if i < len(movies):
-            combined.append(movies[i])
-        if i < len(series):
-            combined.append(series[i])
-
+    combined = movies + series
     if cat != "all":
-        filtered = [item for item in combined if item_matches_category(item, cat)]
-        combined = filtered
+        combined = [item for item in combined if item_matches_category(item, cat)]
 
-    trimmed = combined[:limit]
-    return {"items": trimmed, "total": len(trimmed)}
+    # Strict newest-year-first sorting (older items cleanly at the bottom as user scrolls)
+    combined.sort(
+        key=lambda item: (
+            int(item.get("release_year") or 0),
+            float(item.get("imdb_rating") or item.get("tmdb_rating") or 0.0),
+            int(item.get("id") or 0),
+        ),
+        reverse=True,
+    )
+
+    total = len(combined)
+    sliced = combined[skip : skip + limit]
+    return {
+        "items": sliced,
+        "total": total,
+        "skip": skip,
+        "limit": limit,
+        "has_more": (skip + len(sliced)) < total,
+    }
 
 
 @router.post("/quick-pin")

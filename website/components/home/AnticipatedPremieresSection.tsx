@@ -6,6 +6,7 @@ import { API_URL } from "@/lib/api";
 
 export interface AnticipatedPremiereItem {
   tmdb_id: number;
+  media_type?: "movie" | "series";
   title: string;
   original_title?: string | null;
   release_date?: string | null;
@@ -15,12 +16,13 @@ export interface AnticipatedPremiereItem {
   popularity?: number;
   vote_average?: number;
   in_library?: boolean;
+  library_id?: number | null;
   library_code?: string | null;
   is_requested?: boolean;
   request_count?: number;
 }
 
-function formatReleaseDateUz(raw?: string | null): string {
+export function formatReleaseDateUz(raw?: string | null): string {
   if (!raw) return "Tez kunda";
   const months = ["yan", "fev", "mar", "apr", "may", "iyn", "iyl", "avg", "sen", "okt", "noy", "dek"];
   const parts = String(raw).split("-");
@@ -36,27 +38,30 @@ function formatReleaseDateUz(raw?: string | null): string {
 
 export default function AnticipatedPremieresSection({
   items,
-  title = "Eng kutilgan premyeralar",
-  subtitle = "Dunyoda eng ko'p kutilayotgan kelasi premyeralar.",
+  title = "Tez kunda",
+  hideViewAll = false,
 }: {
   items: AnticipatedPremiereItem[];
   title?: string;
-  subtitle?: string;
+  hideViewAll?: boolean;
 }) {
-  const [requestedMap, setRequestedMap] = useState<Record<number, number>>(() => {
-    const initial: Record<number, number> = {};
+  const [requestedMap, setRequestedMap] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {};
     for (const item of items || []) {
-      if (item?.is_requested) initial[item.tmdb_id] = item.request_count || 1;
+      const key = `${item.media_type || "movie"}:${item.tmdb_id}`;
+      if (item?.is_requested) initial[key] = item.request_count || 1;
     }
     return initial;
   });
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   if (!Array.isArray(items) || items.length === 0) return null;
 
   const handleRequestWait = async (item: AnticipatedPremiereItem) => {
-    if (busyId === item.tmdb_id || requestedMap[item.tmdb_id]) return;
-    setBusyId(item.tmdb_id);
+    const mtype = item.media_type === "series" ? "series" : "movie";
+    const key = `${mtype}:${item.tmdb_id}`;
+    if (busyKey === key || requestedMap[key]) return;
+    setBusyKey(key);
     try {
       const resp = await fetch(`${API_URL}/content-requests`, {
         method: "POST",
@@ -64,7 +69,7 @@ export default function AnticipatedPremieresSection({
         body: JSON.stringify({
           title: item.title,
           original_title: item.original_title || null,
-          media_type: "movie",
+          media_type: mtype,
           release_year: item.release_year || null,
           poster_url: item.poster_url || null,
           overview: item.overview || null,
@@ -73,48 +78,52 @@ export default function AnticipatedPremieresSection({
         }),
       });
       if (resp.ok) {
-        setRequestedMap((prev) => ({ ...prev, [item.tmdb_id]: (prev[item.tmdb_id] || 0) + 1 }));
+        setRequestedMap((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
       }
     } catch {
       // ignore transient network error
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   };
 
   return (
-    <section className="max-w-container-max mx-auto px-gutter my-6 sm:my-10">
-      <div className="flex items-end justify-between gap-3 mb-3">
-        <div>
-          <div className="flex items-center gap-2 mb-0.5">
-            <h2 className="font-heading text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-              {title}
-            </h2>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E50914]/15 border border-[#E50914]/35 text-[10px] font-bold uppercase tracking-wider text-[#E50914]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#E50914] animate-pulse" />
-              Tez kunda
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-gray-400">{subtitle}</p>
-        </div>
+    <section className="max-w-container-max mx-auto px-gutter mb-12 sm:mb-16 mt-4">
+      {/* Minimal header matching Image 6 ("Premyeralar va yangiliklar | Barchasi ->") */}
+      <div className="flex items-center justify-between mb-4 gap-2">
+        <h2 className="font-headline-md text-base sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold whitespace-nowrap">
+          <span className="w-1 h-5 bg-[#E50914] rounded-full block shrink-0" />
+          <span>{title}</span>
+        </h2>
 
-        <Link
-          href="/premieres"
-          className="text-xs font-bold text-[#E50914] hover:underline shrink-0 flex items-center gap-0.5"
-        >
-          <span>Barchasi</span>
-          <span className="material-symbols-outlined text-[15px]">chevron_right</span>
-        </Link>
+        {!hideViewAll && (
+          <Link
+            href="/premieres"
+            className="text-xs sm:text-sm font-semibold text-text-secondary hover:text-[#E50914] transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            <span>Barchasi</span>
+            <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+          </Link>
+        )}
       </div>
 
-      <div className="flex gap-3 sm:gap-4 overflow-x-auto hide-scrollbar snap-x pb-3 pt-1">
+      <div className="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1">
         {items.map((item) => {
-          const isWaiting = Boolean(requestedMap[item.tmdb_id]);
-          const waitCount = requestedMap[item.tmdb_id] || 0;
+          const mtype = item.media_type === "series" ? "series" : "movie";
+          const key = `${mtype}:${item.tmdb_id}`;
+          const isWaiting = Boolean(requestedMap[key]);
+          const waitCount = requestedMap[key] || 0;
+          const watchHref =
+            mtype === "series" && item.library_id
+              ? `/series/${item.library_id}`
+              : item.library_code
+              ? `/movie/${item.library_code}`
+              : null;
+
           return (
             <div
-              key={item.tmdb_id}
-              className="w-[148px] sm:w-[175px] md:w-[195px] shrink-0 snap-start flex flex-col group"
+              key={key}
+              className="w-[calc((100%-16px)/3)] sm:w-[170px] md:w-[200px] shrink-0 snap-start flex flex-col group"
             >
               <div className="aspect-[2/3] w-full rounded-xl sm:rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 group-hover:border-[#E50914] transition relative bg-surface-container-high shadow-lg">
                 {item.poster_url ? (
@@ -126,48 +135,50 @@ export default function AnticipatedPremieresSection({
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-gray-500">
-                    <span className="material-symbols-outlined text-3xl opacity-30">movie</span>
+                    <span className="material-symbols-outlined text-3xl opacity-30">
+                      {mtype === "series" ? "live_tv" : "movie"}
+                    </span>
                   </div>
                 )}
 
-                <span className="preserve-white absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-black/80 backdrop-blur-md border border-white/15 text-[10px] font-bold text-white">
+                <span className="preserve-white absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-md border border-white/15 text-[9px] sm:text-[10px] font-bold text-white">
                   {formatReleaseDateUz(item.release_date)}
                 </span>
 
-                <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/95 via-black/60 to-transparent">
-                  {item.in_library && item.library_code ? (
+                <div className="absolute inset-x-0 bottom-0 p-1.5 sm:p-2 bg-gradient-to-t from-black/95 via-black/60 to-transparent">
+                  {item.in_library && watchHref ? (
                     <Link
-                      href={`/movie/${item.library_code}`}
-                      className="w-full py-1.5 rounded-lg bg-[#E50914] hover:bg-[#B80710] text-white text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition"
+                      href={watchHref}
+                      className="w-full py-1 sm:py-1.5 rounded-lg bg-[#E50914] hover:bg-[#B80710] text-white text-[9px] sm:text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition"
                     >
-                      <span className="material-symbols-outlined text-[14px]">play_circle</span>
+                      <span className="material-symbols-outlined text-[13px]">play_circle</span>
                       Ko&apos;rish
                     </Link>
                   ) : (
                     <button
                       type="button"
-                      disabled={busyId === item.tmdb_id || isWaiting}
+                      disabled={busyKey === key || isWaiting}
                       onClick={() => handleRequestWait(item)}
-                      className={`w-full py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition ${
+                      className={`w-full py-1 sm:py-1.5 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition ${
                         isWaiting
                           ? "bg-white/15 border border-white/20 text-white"
                           : "bg-[#E50914] hover:bg-[#B80710] text-white"
                       }`}
                     >
-                      <span className="material-symbols-outlined text-[14px]">
+                      <span className="material-symbols-outlined text-[13px]">
                         {isWaiting ? "check" : "notifications_active"}
                       </span>
-                      {busyId === item.tmdb_id
+                      {busyKey === key
                         ? "..."
                         : isWaiting
-                        ? `Kutilmoqda (${waitCount})`
+                        ? `${waitCount}`
                         : "Kutaman"}
                     </button>
                   )}
                 </div>
               </div>
 
-              <h3 className="mt-2 px-0.5 font-bold text-xs sm:text-sm text-slate-900 dark:text-white group-hover:text-[#E50914] transition line-clamp-1">
+              <h3 className="mt-1.5 px-0.5 font-bold text-[11px] sm:text-sm text-slate-900 dark:text-white group-hover:text-[#E50914] transition line-clamp-1">
                 {item.title}
               </h3>
               {item.original_title && item.original_title !== item.title ? (

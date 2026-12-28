@@ -279,14 +279,14 @@ class TMDbClient:
         await set_cache(cache_key, data, ttl_seconds=ttl)
         return data
 
-    async def get_anticipated_movies(self, limit: int = 12) -> list[dict[str, Any]]:
+    async def get_anticipated_movies(self, limit: int = 12, page: int = 1) -> list[dict[str, Any]]:
         """Fetch most anticipated upcoming blockbusters sorted by TMDb popularity."""
         from datetime import date, timedelta
 
         today = date.today()
         today_str = today.isoformat()
-        max_date_str = (today + timedelta(days=450)).isoformat()
-        cache_key = f"cache:tmdb:anticipated:{today_str}:{limit}"
+        max_date_str = (today + timedelta(days=540)).isoformat()
+        cache_key = f"cache:tmdb:anticipated:{today_str}:{page}:{limit}"
         cached = await get_cache(cache_key)
         if cached is not None:
             return cached
@@ -299,11 +299,11 @@ class TMDbClient:
                 "include_adult": "false",
                 "primary_release_date.gte": today_str,
                 "primary_release_date.lte": max_date_str,
-                "page": 1,
+                "page": page,
             },
         )
         results = list((data or {}).get("results") or [])
-        if not results:
+        if not results and page == 1:
             fallback = await self.get_feed("upcoming", page=1)
             results = [
                 r for r in (fallback.get("results") or [])
@@ -311,7 +311,49 @@ class TMDbClient:
             ]
             results.sort(key=lambda r: float(r.get("popularity") or 0.0), reverse=True)
 
-        trimmed = [r for r in results if r.get("id") and r.get("poster_path")][:limit]
+        trimmed = [
+            {**r, "media_type": "movie"}
+            for r in results
+            if r.get("id") and r.get("poster_path")
+        ][:limit]
+        await set_cache(cache_key, trimmed, ttl_seconds=21600)
+        return trimmed
+
+    async def get_anticipated_tv(self, limit: int = 12, page: int = 1) -> list[dict[str, Any]]:
+        """Fetch most anticipated upcoming TV series sorted by TMDb popularity."""
+        from datetime import date, timedelta
+
+        today = date.today()
+        today_str = today.isoformat()
+        max_date_str = (today + timedelta(days=540)).isoformat()
+        cache_key = f"cache:tmdb:anticipated_tv:{today_str}:{page}:{limit}"
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+
+        data = await self._request_with_retry(
+            "discover/tv",
+            params={
+                "language": "ru-RU",
+                "sort_by": "popularity.desc",
+                "include_adult": "false",
+                "first_air_date.gte": today_str,
+                "first_air_date.lte": max_date_str,
+                "page": page,
+            },
+        )
+        results = list((data or {}).get("results") or [])
+        trimmed = [
+            {
+                **r,
+                "media_type": "series",
+                "title": r.get("name") or r.get("title") or r.get("original_name") or "Noma'lum",
+                "original_title": r.get("original_name") or r.get("original_title"),
+                "release_date": r.get("first_air_date") or r.get("release_date"),
+            }
+            for r in results
+            if r.get("id") and r.get("poster_path")
+        ][:limit]
         await set_cache(cache_key, trimmed, ttl_seconds=21600)
         return trimmed
 
