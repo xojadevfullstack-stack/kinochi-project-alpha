@@ -8,7 +8,7 @@ from app.infrastructure.db.models.movie import MovieModel, movie_category_table
 from app.infrastructure.db.models.user import UserModel
 from app.infrastructure.db.models.channel import MandatoryChannelModel
 from app.infrastructure.db.models.admin_user import AdminUserModel
-from app.infrastructure.db.models.broadcast import BroadcastModel
+from app.infrastructure.db.models.broadcast import BroadcastMediaModel, BroadcastModel
 from app.infrastructure.db.models.series import SeriesModel, SeasonModel, EpisodeModel, series_category_table
 from app.infrastructure.db.models.source import SourceModel
 from app.infrastructure.db.models.translation import MovieTranslationModel, EpisodeTranslationModel
@@ -41,6 +41,7 @@ __all__ = [
     "MandatoryChannelModel",
     "AdminUserModel",
     "BroadcastModel",
+    "BroadcastMediaModel",
     "SeriesModel",
     "SeasonModel",
     "EpisodeModel",

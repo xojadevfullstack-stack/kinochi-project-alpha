@@ -20,6 +20,9 @@ class BroadcastRepositoryImpl(IBroadcastRepository):
             media_url=broadcast.media_url,
             button_text=broadcast.button_text,
             button_url=broadcast.button_url,
+            buttons=broadcast.buttons,
+            target_channel_id=broadcast.target_channel_id,
+            send_to_users=broadcast.send_to_users,
             total_recipients=broadcast.total_recipients,
             sent_count=broadcast.sent_count,
             failed_count=broadcast.failed_count
@@ -52,12 +55,32 @@ class BroadcastRepositoryImpl(IBroadcastRepository):
         model = result.scalar_one_or_none()
         if not model:
             return None
+        allowed_fields = {
+            "message_text", "media_type", "media_url", "button_text",
+            "button_url", "buttons", "target_channel_id", "send_to_users",
+        }
         for key, value in kwargs.items():
-            if hasattr(model, key) and value is not None:
+            if key in allowed_fields and hasattr(model, key):
                 setattr(model, key, value)
         await self.session.flush()
         await self.session.refresh(model)
         return self._to_entity(model)
+
+    async def update_channel_result(
+        self,
+        id: int,
+        status: str,
+        message_id: int | None = None,
+        error: str | None = None,
+    ) -> None:
+        stmt = select(BroadcastModel).where(BroadcastModel.id == id)
+        result = await self.session.execute(stmt)
+        model = result.scalar_one_or_none()
+        if model:
+            model.channel_post_status = status
+            model.channel_message_id = message_id
+            model.channel_post_error = (error or "")[:512] if error else None
+            await self.session.commit()
 
     async def delete(self, id: int) -> bool:
         stmt = select(BroadcastModel).where(BroadcastModel.id == id)

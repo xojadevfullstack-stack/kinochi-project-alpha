@@ -641,5 +641,29 @@ class APIClient:
             logger.warning(f"Error acting on SMM job #{job_id} ({action}): {e}")
         return None
 
+    async def register_broadcast_topic_media(
+        self,
+        file_id: str,
+        label: Optional[str] = None,
+        message_id: Optional[int] = None,
+        topic_id: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Register a broadcast photo posted to the broadcasts archive topic (10002)."""
+        try:
+            payload = {
+                "file_id": file_id,
+                "label": label,
+                "message_id": message_id,
+                "topic_id": topic_id,
+            }
+            resp = await self.client.post("/broadcasts/topic-media", json=payload)
+            if resp.status_code == 200:
+                return resp.json()
+            logger.warning("Failed to register broadcast topic media (%s): %s", resp.status_code, resp.text[:160])
+        except Exception as e:
+            logger.warning("Error registering broadcast topic media: %s", e)
+        return None
+
+
 api_client = APIClient()
 

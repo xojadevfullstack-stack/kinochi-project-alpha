@@ -1,6 +1,10 @@
+import html
 import logging
+import os
 from aiogram import Router, F
 from aiogram.filters import CommandStart, CommandObject, Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from services.api_client import api_client
@@ -14,8 +18,29 @@ logger = logging.getLogger(__name__)
 
 router = Router()
 
+
+class DonateStates(StatesGroup):
+    waiting_receipt = State()
+
+
+def _get_donate_admin_ids() -> list[int]:
+    raw = ",".join(
+        part
+        for part in (os.getenv("SMM_ADMIN_TELEGRAM_ID", ""), os.getenv("ADMIN_IDS", ""))
+        if part.strip()
+    )
+    ids: list[int] = []
+    for chunk in raw.split(","):
+        cleaned = chunk.strip()
+        if cleaned.lstrip("-").isdigit():
+            val = int(cleaned)
+            if val not in ids:
+                ids.append(val)
+    return ids
+
+
 @router.message(CommandStart())
-async def cmd_start(message: Message, command: CommandObject):
+async def cmd_start(message: Message, command: CommandObject, state: FSMContext | None = None):
     # Skip redundant POST /users/register when SubscriptionMiddleware already synced this user recently
     if not is_user_registered_cached(message.from_user.id):
         reg = await api_client.register_user(
@@ -55,10 +80,15 @@ async def cmd_start(message: Message, command: CommandObject):
 
         # Receipt / card donation prompt
         if raw_code.lower() == "donate":
+            if state is not None:
+                await state.set_state(DonateStates.waiting_receipt)
+            cancel_kb = InlineKeyboardBuilder()
+            cancel_kb.button(text="Bekor qilish", callback_data="cancel_donate_receipt")
             return await message.answer(
                 "🎁 <b>Qo'llab-quvvatlaganingiz uchun rahmat!</b>\n\n"
                 "Chek rasmini shu yerga yuborishingiz yoki /start stars orqali Telegram Stars bilan hissa qo'shishingiz mumkin.",
                 parse_mode="HTML",
+                reply_markup=cancel_kb.as_markup(),
             )
 
         # Check if it's series subscription from web
@@ -204,6 +234,78 @@ async def handle_donate_stars_callback(callback: CallbackQuery):
 async def handle_stars_pre_checkout(pre_checkout_query: PreCheckoutQuery):
     """Approve Telegram Stars checkout queries."""
     await pre_checkout_query.answer(ok=True)
+
+
+@router.callback_query(F.data == "cancel_donate_receipt")
+async def handle_cancel_donate_receipt(callback: CallbackQuery, state: FSMContext):
+    """Cancel waiting for donation receipt photo."""
+    await state.clear()
+    await callback.answer("Bekor qilindi")
+    if callback.message:
+        await callback.message.answer("Chek yuborish bekor qilindi.")
+
+
+@router.message(DonateStates.waiting_receipt, F.photo | F.document)
+async def handle_donate_receipt_photo(message: Message, state: FSMContext):
+    """Forward donation receipt image to configured admin Telegram IDs."""
+    file_id: str | None = None
+    is_document = False
+    if message.photo:
+        file_id = message.photo[-1].file_id
+    elif message.document:
+        mime = (getattr(message.document, "mime_type", None) or "").lower()
+        if not mime.startswith("image/"):
+            await message.answer("Iltimos, faqat chek rasmini (JPG/PNG) yuboring.")
+            return
+        file_id = message.document.file_id
+        is_document = True
+
+    if not file_id:
+        await message.answer("Iltimos, chek rasmini yuboring.")
+        return
+
+    admin_ids = _get_donate_admin_ids()
+    if not admin_ids:
+        await state.clear()
+        logger.warning("Donation receipt received from user %s but no ADMIN_IDS/SMM_ADMIN_TELEGRAM_ID configured", message.from_user.id)
+        await message.answer(
+            "Admin qabul qiluvchi ID hozircha sozlanmagan, chekni avtomatik yuborib bo'lmadi. Iltimos, birozdan so'ng qayta urinib ko'ring."
+        )
+        return
+
+    full_name = " ".join(p for p in (message.from_user.first_name, message.from_user.last_name) if p).strip()
+    username = f"@{message.from_user.username}" if message.from_user.username else "yo'q"
+    note = html.escape((message.caption or "").strip()[:300])
+    caption = (
+        "🧾 <b>Yangi qo'llab-quvvatlash cheki!</b>\n\n"
+        f"👤 <b>Foydalanuvchi:</b> {html.escape(full_name or 'Nomalum')}\n"
+        f"🔗 <b>Username:</b> {html.escape(username)}\n"
+        f"🆔 <b>ID:</b> <code>{message.from_user.id}</code>"
+    )
+    if note:
+        caption += f"\n💬 <b>Izoh:</b> {note}"
+
+    delivered = 0
+    for admin_id in admin_ids:
+        try:
+            if is_document:
+                await message.bot.send_document(chat_id=admin_id, document=file_id, caption=caption, parse_mode="HTML")
+            else:
+                await message.bot.send_photo(chat_id=admin_id, photo=file_id, caption=caption, parse_mode="HTML")
+            delivered += 1
+        except Exception as exc:
+            logger.warning("Failed to forward donation receipt to admin %s: %s", admin_id, exc)
+
+    await state.clear()
+    if delivered == 0:
+        await message.answer("Chekni adminga yuborib bo'lmadi. Iltimos, birozdan so'ng qayta urinib ko'ring.")
+        return
+
+    await message.answer(
+        "✅ <b>Chekingiz qabul qilindi va ma'muriyatga yuborildi!</b>\n"
+        "Qo'llab-quvvatlaganingiz uchun katta rahmat.",
+        parse_mode="HTML",
+    )
 
 
 @router.message(F.successful_payment)

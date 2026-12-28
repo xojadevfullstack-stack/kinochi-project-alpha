@@ -5,6 +5,7 @@ from app.domain.broadcasts.repository import IBroadcastRepository
 from app.domain.users.repository import IUserRepository
 from app.application.broadcasts.sender import process_broadcast
 
+
 class BroadcastService:
     def __init__(self, broadcast_repo: IBroadcastRepository, user_repo: IUserRepository):
         self.broadcast_repo = broadcast_repo
@@ -17,44 +18,36 @@ class BroadcastService:
         media_url: str | None = None,
         button_text: str | None = None,
         button_url: str | None = None,
+        buttons: list[dict] | None = None,
+        target_channel_id: str | None = None,
+        send_to_users: bool = True,
     ) -> Broadcast:
-        # Get total active recipients initially
-        _, total_recipients = await self.user_repo.list_users(limit=1, is_banned=False)
-        
+        total_recipients = 0
+        if send_to_users:
+            _, total_recipients = await self.user_repo.list_users(limit=1, is_banned=False)
+
         broadcast = Broadcast(
             message_text=message_text,
             media_type=media_type,
             media_url=media_url,
             button_text=button_text,
             button_url=button_url,
+            buttons=buttons,
+            target_channel_id=(target_channel_id.strip() if target_channel_id else None) or None,
+            send_to_users=send_to_users,
             status=BroadcastStatus.DRAFT,
-            total_recipients=total_recipients
+            total_recipients=total_recipients,
         )
         return await self.broadcast_repo.create(broadcast)
 
     async def get_broadcast(self, id: int) -> Broadcast | None:
         return await self.broadcast_repo.get_by_id(id)
 
-    async def update_broadcast(
-        self,
-        id: int,
-        message_text: str | None = None,
-        media_type: str | None = None,
-        media_url: str | None = None,
-        button_text: str | None = None,
-        button_url: str | None = None,
-    ) -> Broadcast | None:
+    async def update_broadcast(self, id: int, **updates) -> Broadcast | None:
         broadcast = await self.broadcast_repo.get_by_id(id)
         if not broadcast or broadcast.status != BroadcastStatus.DRAFT:
             return None
-        return await self.broadcast_repo.update(
-            id,
-            message_text=message_text,
-            media_type=media_type,
-            media_url=media_url,
-            button_text=button_text,
-            button_url=button_url,
-        )
+        return await self.broadcast_repo.update(id, **updates)
 
     async def delete_broadcast(self, id: int) -> bool:
         return await self.broadcast_repo.delete(id)
@@ -67,7 +60,6 @@ class BroadcastService:
         if not broadcast or broadcast.status != BroadcastStatus.DRAFT:
             return None
 
-        # process_broadcast o'z session'ini yaratadi — repo'larni berish shart emas
         background_tasks.add_task(
             process_broadcast,
             broadcast_id=id,
@@ -76,7 +68,9 @@ class BroadcastService:
             media_url=broadcast.media_url,
             button_text=broadcast.button_text,
             button_url=broadcast.button_url,
+            buttons=broadcast.buttons,
+            target_channel_id=broadcast.target_channel_id,
+            send_to_users=broadcast.send_to_users,
         )
 
-        # Mark as sending initially
         return await self.broadcast_repo.update_status(id, BroadcastStatus.SENDING)

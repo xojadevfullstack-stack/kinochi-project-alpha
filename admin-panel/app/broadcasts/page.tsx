@@ -3,6 +3,12 @@
 import { useEffect, useState, useRef } from "react";
 import { fetchApi } from "@/lib/api";
 
+type BroadcastButton = {
+  text: string;
+  url: string;
+  row: number;
+};
+
 type Broadcast = {
   id: number;
   message_text: string;
@@ -11,27 +17,67 @@ type Broadcast = {
   media_url?: string | null;
   button_text?: string | null;
   button_url?: string | null;
+  buttons?: BroadcastButton[] | null;
+  target_channel_id?: string | null;
+  channel_message_id?: number | null;
+  channel_post_status?: string | null;
+  channel_post_error?: string | null;
+  send_to_users?: boolean;
   total_recipients: number;
   sent_count: number;
   failed_count: number;
   created_at: string;
 };
 
+type TopicMediaItem = {
+  id: number;
+  file_id: string;
+  url: string;
+  source: string;
+  label?: string | null;
+  prompt?: string | null;
+  created_at?: string | null;
+};
+
+function groupButtonsByRow(buttons: BroadcastButton[]): BroadcastButton[][] {
+  const map = new Map<number, BroadcastButton[]>();
+  buttons.forEach((b, idx) => {
+    if (!b.text.trim()) return;
+    const rowIdx = Number.isInteger(b.row) && b.row >= 0 ? b.row : idx;
+    if (!map.has(rowIdx)) map.set(rowIdx, []);
+    map.get(rowIdx)!.push(b);
+  });
+  return Array.from(map.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, items]) => items);
+}
+
 export default function BroadcastsPage() {
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [loading, setLoading] = useState(true);
+  const [defaultChannelId, setDefaultChannelId] = useState("");
+  const [imageMode, setImageMode] = useState<"manual" | "topic" | "ai">("manual");
+  const [topicMedia, setTopicMedia] = useState<TopicMediaItem[]>([]);
+  const [topicIdLabel, setTopicIdLabel] = useState<number>(10002);
+  const [aiHint, setAiHint] = useState("");
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState("");
   const [form, setForm] = useState<{
     message_text: string;
     media_type: "text" | "photo" | "video";
     media_url: string;
-    button_text: string;
-    button_url: string;
+    buttons: BroadcastButton[];
+    post_to_channel: boolean;
+    target_channel_id: string;
+    send_to_users: boolean;
   }>({
     message_text: "",
     media_type: "text",
     media_url: "",
-    button_text: "",
-    button_url: "",
+    buttons: [],
+    post_to_channel: false,
+    target_channel_id: "",
+    send_to_users: true,
   });
   const [testTelegramId, setTestTelegramId] = useState("");
   
@@ -52,16 +98,37 @@ export default function BroadcastsPage() {
     }
   };
 
+  const loadTopicMedia = async () => {
+    try {
+      const res = await fetchApi("/broadcasts/topic-media?limit=30");
+      setTopicMedia(res?.items || []);
+      if (res?.topic_id) setTopicIdLabel(res.topic_id);
+    } catch {
+      setTopicMedia([]);
+    }
+  };
+
   useEffect(() => {
     loadBroadcasts().then((items) => {
       setLoading(false);
       checkAndStartPolling(items);
     });
+    loadTopicMedia();
 
     const savedTestId = localStorage.getItem("test_telegram_id");
     if (savedTestId) {
       setTestTelegramId(savedTestId);
     }
+
+    fetchApi("/broadcasts/default-channel")
+      .then((res) => {
+        const ch = (res?.channel_id || "").trim();
+        if (ch) {
+          setDefaultChannelId(ch);
+          setForm((f) => ({ ...f, target_channel_id: f.target_channel_id || ch }));
+        }
+      })
+      .catch(() => {});
 
     return () => stopPolling();
   }, []);
@@ -98,29 +165,44 @@ export default function BroadcastsPage() {
       alert("Tanlangan media turi uchun havola (URL yoki Telegram file_id) kiriting!");
       return;
     }
-    if (form.button_text && !form.button_url) {
-      alert("Tugma matniga havola (URL) kiritilishi shart!");
+    const cleanedButtons = form.buttons
+      .map((b) => ({ text: b.text.trim(), url: b.url.trim(), row: Math.max(0, Number(b.row) || 0) }))
+      .filter((b) => b.text || b.url);
+    if (cleanedButtons.some((b) => !b.text || !b.url)) {
+      alert("Har bir tugma uchun matn va havola (URL) kiritilishi shart!");
+      return;
+    }
+    const channelId = form.post_to_channel ? form.target_channel_id.trim() : "";
+    if (!form.send_to_users && !channelId) {
+      alert("Kamida bitta maqsad tanlang: bot foydalanuvchilari yoki Telegram kanal!");
       return;
     }
 
     try {
-      await fetchApi("/broadcasts", { 
-        method: "POST", 
-        body: JSON.stringify({ 
+      await fetchApi("/broadcasts", {
+        method: "POST",
+        body: JSON.stringify({
           message_text: form.message_text.trim(),
           media_type: form.media_type,
           media_url: form.media_url.trim() || null,
-          button_text: form.button_text.trim() || null,
-          button_url: form.button_url.trim() || null,
-        }) 
+          buttons: cleanedButtons.length > 0 ? cleanedButtons : null,
+          button_text: cleanedButtons[0]?.text || null,
+          button_url: cleanedButtons[0]?.url || null,
+          target_channel_id: channelId || null,
+          send_to_users: form.send_to_users,
+        }),
       });
       setForm({
         message_text: "",
         media_type: "text",
         media_url: "",
-        button_text: "",
-        button_url: "",
+        buttons: [],
+        post_to_channel: false,
+        target_channel_id: defaultChannelId,
+        send_to_users: true,
       });
+      setPreviewUrl("");
+      setAiHint("");
       const items = await loadBroadcasts();
       checkAndStartPolling(items);
     } catch (e: any) {
@@ -147,17 +229,86 @@ export default function BroadcastsPage() {
     }
   };
 
-  const handleRealSend = async (id: number, count: number) => {
-    if (!confirm(`DIQQAT! Ushbu xabar barcha ${count} ta foydalanuvchiga yuboriladi! Tasdiqlaysizmi?`)) {
+  const handleRealSend = async (b: Broadcast) => {
+    const targets = [
+      b.target_channel_id ? `kanal (${b.target_channel_id})` : "",
+      b.send_to_users !== false ? `${b.total_recipients} ta bot foydalanuvchisi` : "",
+    ]
+      .filter(Boolean)
+      .join(" va ");
+    if (!confirm(`DIQQAT! Ushbu xabar ${targets} ga yuboriladi! Tasdiqlaysizmi?`)) {
       return;
     }
 
     try {
-      await fetchApi(`/broadcasts/${id}/send`, { method: "POST" });
+      await fetchApi(`/broadcasts/${b.id}/send`, { method: "POST" });
       const items = await loadBroadcasts();
       checkAndStartPolling(items);
     } catch (e: any) {
       alert("Xabar yuborishni boshlashda xato: " + e.message);
+    }
+  };
+
+  const handlePostChannel = async (b: Broadcast) => {
+    const ch = (b.target_channel_id || defaultChannelId || "").trim();
+    const target = ch || window.prompt("Kanal @username yoki ID kiriting (masalan: @MediaPlusOfficial):")?.trim() || "";
+    if (!target) return;
+    if (!confirm(`Ushbu xabarni ${target} kanaliga hozir joylaysizmi?`)) return;
+    try {
+      await fetchApi(`/broadcasts/${b.id}/post-channel`, {
+        method: "POST",
+        body: JSON.stringify({ channel_id: target }),
+      });
+      alert(`Kanalga muvaffaqiyatli joylandi (${target})!`);
+      await loadBroadcasts();
+    } catch (e: any) {
+      alert("Kanalga joylashda xato: " + e.message);
+    }
+  };
+
+  const handleUploadImage = async (file: File | null) => {
+    if (!file) return;
+    setMediaBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("label", form.message_text.trim().slice(0, 60) || file.name);
+      const res = await fetchApi("/broadcasts/upload-media", { method: "POST", body: fd });
+      if (res?.file_id) {
+        setForm((f) => ({ ...f, media_type: "photo", media_url: res.file_id }));
+        setPreviewUrl(res.url || "");
+        await loadTopicMedia();
+      }
+    } catch (e: any) {
+      alert("Rasm yuklashda xato: " + e.message);
+    } finally {
+      setMediaBusy(false);
+    }
+  };
+
+  const handleGenerateAiImage = async () => {
+    if (!form.message_text.trim() && !aiHint.trim()) {
+      alert("Avval xabar matnini yoki AI uchun qisqa tavsifni kiriting!");
+      return;
+    }
+    setMediaBusy(true);
+    try {
+      const res = await fetchApi("/broadcasts/generate-image", {
+        method: "POST",
+        body: JSON.stringify({
+          message_text: form.message_text.trim(),
+          custom_prompt: aiHint.trim() || null,
+        }),
+      });
+      if (res?.file_id) {
+        setForm((f) => ({ ...f, media_type: "photo", media_url: res.file_id }));
+        setPreviewUrl(res.url || "");
+        await loadTopicMedia();
+      }
+    } catch (e: any) {
+      alert("AI rasm yaratishda xato: " + e.message);
+    } finally {
+      setMediaBusy(false);
     }
   };
 
@@ -252,16 +403,144 @@ export default function BroadcastsPage() {
               </div>
             </div>
 
-            {/* Media URL if photo or video */}
-            {form.media_type !== "text" && (
+            {/* Media URL / 3-Mode Photo Picker */}
+            {form.media_type === "photo" && (
+              <div className="p-3.5 bg-surface-container-lowest/60 border border-white/5 rounded-xl space-y-3">
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([
+                    { id: "manual", label: "Qo'lda / Fayl" },
+                    { id: "topic", label: `Topic #${topicIdLabel}` },
+                    { id: "ai", label: "AI Avtomatik" },
+                  ] as const).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setImageMode(tab.id);
+                        if (tab.id === "topic") loadTopicMedia();
+                      }}
+                      className={`py-2 px-2 rounded-lg text-xs font-semibold border transition-colors ${
+                        imageMode === tab.id
+                          ? "bg-[#E50914] text-white border-[#E50914]"
+                          : "bg-surface-container-lowest text-text-secondary border-white/10 hover:text-white"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                {imageMode === "manual" && (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      required
+                      placeholder="https://... yoki Telegram file_id"
+                      className="w-full bg-surface-container-lowest border border-white/10 rounded-lg p-2.5 text-text-primary focus:ring-2 focus:ring-[#E50914] text-xs sm:text-sm"
+                      value={form.media_url}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setForm((f) => ({ ...f, media_url: val }));
+                        setPreviewUrl(val.startsWith("http") ? val : "");
+                      }}
+                    />
+                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-white/15 bg-white/5 hover:border-[#E50914] text-xs text-text-primary cursor-pointer transition-colors">
+                      <span className="material-symbols-outlined text-sm text-[#E50914]">upload</span>
+                      <span>{mediaBusy ? "Yuklanmoqda..." : `Rasm yuklash (Topic #${topicIdLabel} ga ham saqlanadi)`}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={mediaBusy}
+                        className="hidden"
+                        onChange={(e) => handleUploadImage(e.target.files?.[0] || null)}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {imageMode === "topic" && (
+                  <div className="space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        placeholder="Telegram file_id kiriting yoki pastdan tanlang"
+                        className="flex-1 bg-surface-container-lowest border border-white/10 rounded-lg p-2.5 text-text-primary text-xs"
+                        value={form.media_url}
+                        onChange={(e) => setForm((f) => ({ ...f, media_url: e.target.value }))}
+                      />
+                      <button
+                        type="button"
+                        onClick={loadTopicMedia}
+                        className="px-3 rounded-lg border border-white/15 bg-white/5 hover:border-[#E50914] text-xs text-white"
+                      >
+                        Yangilash
+                      </button>
+                    </div>
+                    {topicMedia.length === 0 ? (
+                      <p className="text-[11px] text-text-secondary">
+                        Topic #{topicIdLabel} ga rasm tashlang yoki yuqoridan yuklang/AI yarating.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">
+                        {topicMedia.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setForm((f) => ({ ...f, media_url: item.file_id }));
+                              setPreviewUrl(item.url);
+                            }}
+                            className={`relative aspect-video rounded-lg overflow-hidden border transition-all ${
+                              form.media_url === item.file_id
+                                ? "border-[#E50914] ring-2 ring-[#E50914]/50"
+                                : "border-white/10 hover:border-white/30"
+                            }`}
+                            title={item.label || item.source}
+                          >
+                            <img src={item.url} alt={item.label || "media"} className="w-full h-full object-cover" />
+                            <span className="absolute bottom-0.5 right-0.5 text-[9px] px-1 rounded bg-black/75 text-white uppercase">
+                              {item.source}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {imageMode === "ai" && (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      placeholder="Ixtiyoriy qo'shimcha sahna tavsifi (inglizcha yoki o'zbekcha)"
+                      className="w-full bg-surface-container-lowest border border-white/10 rounded-lg p-2.5 text-text-primary text-xs sm:text-sm"
+                      value={aiHint}
+                      onChange={(e) => setAiHint(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      disabled={mediaBusy}
+                      onClick={handleGenerateAiImage}
+                      className="w-full py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#c80812] disabled:opacity-50 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-base">auto_awesome</span>
+                      {mediaBusy ? "AI rasm yaratilmoqda..." : "Postga mos AI rasm yaratish (16:9)"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {form.media_type === "video" && (
               <div>
                 <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1">
-                  {form.media_type === "photo" ? "Rasm havolasi (URL yoki Telegram file_id)" : "Video havolasi (URL yoki Telegram file_id)"}
+                  Video havolasi (URL yoki Telegram file_id)
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder={form.media_type === "photo" ? "https://kinochi.uz/posters/movie.jpg" : "https://kinochi.uz/trailers/promo.mp4"}
+                  placeholder="https://kinochi.uz/trailers/promo.mp4"
                   className="w-full bg-surface-container-lowest border border-white/10 rounded-xl p-3 text-text-primary focus:ring-2 focus:ring-primary-container text-sm"
                   value={form.media_url}
                   onChange={e => setForm(f => ({ ...f, media_url: e.target.value }))}
@@ -290,32 +569,116 @@ export default function BroadcastsPage() {
               />
             </div>
 
-            {/* Inline Button (Optional) */}
+            {/* Audience Targeting */}
             <div className="p-3.5 bg-surface-container-lowest/60 border border-white/5 rounded-xl space-y-3">
               <span className="text-xs font-semibold text-text-primary flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-sm text-primary-container">smart_button</span>
-                Inline tugma (ixtiyoriy)
+                <span className="material-symbols-outlined text-sm text-[#E50914]">campaign</span>
+                Qayerga yuborish
               </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+              <div className="flex flex-wrap gap-4 text-xs sm:text-sm text-text-primary">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="accent-[#E50914]"
+                    checked={form.send_to_users}
+                    onChange={(e) => setForm((f) => ({ ...f, send_to_users: e.target.checked }))}
+                  />
+                  Bot foydalanuvchilariga
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="accent-[#E50914]"
+                    checked={form.post_to_channel}
+                    onChange={(e) => setForm((f) => ({ ...f, post_to_channel: e.target.checked }))}
+                  />
+                  Telegram kanalga
+                </label>
+              </div>
+              {form.post_to_channel && (
+                <input
+                  type="text"
+                  placeholder="@MediaPlusOfficial yoki -100..."
+                  className="w-full bg-surface-container-lowest border border-white/10 rounded-lg p-2.5 text-xs sm:text-sm text-text-primary"
+                  value={form.target_channel_id}
+                  onChange={(e) => setForm((f) => ({ ...f, target_channel_id: e.target.value }))}
+                />
+              )}
+            </div>
+
+            {/* Multi-Row Inline Buttons (Optional) */}
+            <div className="p-3.5 bg-surface-container-lowest/60 border border-white/5 rounded-xl space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-text-primary flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-sm text-[#E50914]">smart_button</span>
+                  Inline tugmalar ({form.buttons.length}/12)
+                </span>
+                <button
+                  type="button"
+                  disabled={form.buttons.length >= 12}
+                  onClick={() =>
+                    setForm((f) => ({
+                      ...f,
+                      buttons: [...f.buttons, { text: "", url: "", row: f.buttons.length }],
+                    }))
+                  }
+                  className="text-xs px-2.5 py-1 rounded-lg bg-[#E50914]/15 border border-[#E50914]/40 text-white hover:bg-[#E50914] transition-colors disabled:opacity-40"
+                >
+                  + Tugma qo&apos;shish
+                </button>
+              </div>
+              {form.buttons.map((btn, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                   <input
                     type="text"
-                    placeholder="Tugma matni (Masalan: Kinoni ko'rish)"
-                    className="w-full bg-surface-container-lowest border border-white/10 rounded-lg p-2.5 text-xs sm:text-sm text-text-primary"
-                    value={form.button_text}
-                    onChange={e => setForm(f => ({ ...f, button_text: e.target.value }))}
+                    placeholder="Tugma matni"
+                    className="sm:col-span-4 bg-surface-container-lowest border border-white/10 rounded-lg p-2 text-xs text-text-primary"
+                    value={btn.text}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        buttons: f.buttons.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item)),
+                      }))
+                    }
                   />
-                </div>
-                <div>
                   <input
                     type="url"
-                    placeholder="Havola (URL: https://...)"
-                    className="w-full bg-surface-container-lowest border border-white/10 rounded-lg p-2.5 text-xs sm:text-sm text-text-primary"
-                    value={form.button_url}
-                    onChange={e => setForm(f => ({ ...f, button_url: e.target.value }))}
+                    placeholder="https://... yoki tg://..."
+                    className="sm:col-span-5 bg-surface-container-lowest border border-white/10 rounded-lg p-2 text-xs text-text-primary"
+                    value={btn.url}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        buttons: f.buttons.map((item, i) => (i === idx ? { ...item, url: e.target.value } : item)),
+                      }))
+                    }
                   />
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    title="Qator raqami (bir xil qator = yonma-yon)"
+                    className="sm:col-span-2 bg-surface-container-lowest border border-white/10 rounded-lg p-2 text-xs text-text-primary"
+                    value={btn.row}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        buttons: f.buttons.map((item, i) =>
+                          i === idx ? { ...item, row: Math.max(0, Number(e.target.value) || 0) } : item
+                        ),
+                      }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, buttons: f.buttons.filter((_, i) => i !== idx) }))}
+                    className="sm:col-span-1 text-red-400 hover:text-red-300 text-xs p-2 inline-flex justify-center"
+                    title="Tugmani o'chirish"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">close</span>
+                  </button>
                 </div>
-              </div>
+              ))}
             </div>
 
             <button 
@@ -344,9 +707,9 @@ export default function BroadcastsPage() {
               {/* Media preview */}
               {form.media_type === "photo" && (
                 <div className="w-full aspect-video rounded-xl bg-black/40 overflow-hidden flex items-center justify-center border border-white/5 relative">
-                  {form.media_url && (form.media_url.startsWith("http://") || form.media_url.startsWith("https://")) ? (
+                  {previewUrl || (form.media_url && (form.media_url.startsWith("http://") || form.media_url.startsWith("https://"))) ? (
                     <img
-                      src={form.media_url}
+                      src={previewUrl || form.media_url}
                       alt="Broadcast Media"
                       className="w-full h-full object-cover"
                       onError={(e) => {
@@ -383,13 +746,22 @@ export default function BroadcastsPage() {
                 {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </div>
 
-              {/* Telegram inline button mockup */}
-              {form.button_text && (
-                <div className="pt-1">
-                  <div className="w-full bg-[#2b5278] hover:bg-[#32618e] text-white py-2 px-3 rounded-lg text-center text-xs font-medium cursor-pointer transition-colors shadow-sm flex items-center justify-center gap-1.5">
-                    <span>{form.button_text}</span>
-                    <span className="material-symbols-outlined text-xs">arrow_outward</span>
-                  </div>
+              {/* Telegram multi-row inline button mockup */}
+              {groupButtonsByRow(form.buttons).length > 0 && (
+                <div className="pt-1 space-y-1.5">
+                  {groupButtonsByRow(form.buttons).map((row, rowIdx) => (
+                    <div key={rowIdx} className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))` }}>
+                      {row.map((btn, idx) => (
+                        <div
+                          key={idx}
+                          className="w-full bg-[#2b5278] text-white py-2 px-2 rounded-lg text-center text-xs font-medium shadow-sm flex items-center justify-center gap-1 truncate"
+                        >
+                          <span className="truncate">{btn.text}</span>
+                          <span className="material-symbols-outlined text-xs shrink-0">arrow_outward</span>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -458,10 +830,28 @@ export default function BroadcastsPage() {
                       }`}>
                         {b.media_type === 'photo' ? '🖼️ Rasm' : b.media_type === 'video' ? '🎥 Video' : '📝 Matn'}
                       </span>
-                      {b.button_text && (
+                      {(b.buttons?.length || 0) > 0 ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-white/5 border border-white/10 text-text-primary flex items-center gap-1">
+                          <span className="material-symbols-outlined text-[11px]">link</span>
+                          {b.buttons!.length} ta tugma
+                        </span>
+                      ) : b.button_text ? (
                         <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-white/5 border border-white/10 text-text-primary flex items-center gap-1">
                           <span className="material-symbols-outlined text-[11px]">link</span>
                           {b.button_text}
+                        </span>
+                      ) : null}
+                      {b.channel_post_status === "sent" && (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-green-500/15 border border-green-500/30 text-green-400">
+                          Kanal ✓
+                        </span>
+                      )}
+                      {b.channel_post_status === "failed" && (
+                        <span
+                          className="px-2 py-0.5 rounded text-[10px] font-medium bg-red-500/15 border border-red-500/30 text-red-400"
+                          title={b.channel_post_error || "Kanalga yuborish xatosi"}
+                        >
+                          Kanal xato
                         </span>
                       )}
                     </div>
@@ -519,13 +909,22 @@ export default function BroadcastsPage() {
                           >
                             Test
                           </button>
-                          <button 
-                            onClick={() => handleRealSend(b.id, b.total_recipients)} 
+                          <button
+                            onClick={() => handleRealSend(b)}
                             className="bg-primary-container text-white hover:bg-inverse-primary px-3 py-1.5 rounded-lg transition-all text-xs font-bold shadow-[0_0_10px_rgba(229,9,20,0.3)] min-h-[32px]"
                           >
                             YUBORISH!
                           </button>
                         </>
+                      )}
+                      {b.status !== "sending" && b.channel_post_status !== "sent" && (
+                        <button
+                          onClick={() => handlePostChannel(b)}
+                          className="bg-white/10 text-white border border-white/20 hover:bg-[#E50914] hover:border-[#E50914] px-2.5 py-1.5 rounded-lg transition-all text-xs font-medium min-h-[32px]"
+                          title="Telegram kanalga joylash"
+                        >
+                          Kanal
+                        </button>
                       )}
                       {b.status === "sending" && (
                         <span className="text-primary-container font-bold text-xs animate-pulse">Yuborilmoqda...</span>

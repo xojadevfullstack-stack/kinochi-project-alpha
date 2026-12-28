@@ -171,6 +171,7 @@ class Settings(BaseSettings):
     AUTO_TOPIC_CHAT_ID: int | None = None
     POSTERS_TOPIC_ID: int | None = 9998
     SMM_CLIPS_TOPIC_ID: int | None = 10000
+    BROADCASTS_TOPIC_ID: int | None = 10002
     BOT_ERRORS_TOPIC_ID: int | None = 13514
     AUTO_CONTENT_ENABLED: bool = False
     SCRAPER_ENABLED: bool = False

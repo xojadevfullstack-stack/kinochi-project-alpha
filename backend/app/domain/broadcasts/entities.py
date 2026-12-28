@@ -16,6 +16,12 @@ class Broadcast(BaseModel):
     media_url: str | None = None
     button_text: str | None = None
     button_url: str | None = None
+    buttons: list[dict] | None = None
+    target_channel_id: str | None = None
+    channel_message_id: int | None = None
+    channel_post_status: str | None = None
+    channel_post_error: str | None = None
+    send_to_users: bool = True
     total_recipients: int = 0
     sent_count: int = 0
     failed_count: int = 0

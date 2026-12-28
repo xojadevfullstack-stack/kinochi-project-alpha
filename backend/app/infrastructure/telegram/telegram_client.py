@@ -11,11 +11,19 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 class SendMessageResult:
-    def __init__(self, success: bool, error: Optional[str] = None, is_unreachable: bool = False, file_id: Optional[str] = None):
+    def __init__(
+        self,
+        success: bool,
+        error: Optional[str] = None,
+        is_unreachable: bool = False,
+        file_id: Optional[str] = None,
+        message_id: Optional[int] = None,
+    ):
         self.success = success
         self.error = error
         self.is_unreachable = is_unreachable
         self.file_id = file_id
+        self.message_id = message_id
 
     def __bool__(self) -> bool:
         return self.success
@@ -257,7 +265,7 @@ class TelegramClient:
 
     async def send_message(
         self,
-        chat_id: int,
+        chat_id: int | str,
         text: str,
         reply_markup: Optional[dict] = None,
         message_thread_id: Optional[int] = None,
@@ -301,7 +309,8 @@ class TelegramClient:
                             is_unreachable = any(k in desc.lower() for k in ["blocked", "deactivated", "not found"])
                             return SendMessageResult(False, error=desc, is_unreachable=is_unreachable)
 
-                        return SendMessageResult(True)
+                        msg_id = result.get("result", {}).get("message_id")
+                        return SendMessageResult(True, message_id=msg_id)
 
                     except httpx.HTTPStatusError as e:
                         try:
@@ -395,7 +404,8 @@ class TelegramClient:
                         if "photo" in result_data and isinstance(result_data["photo"], list) and result_data["photo"]:
                             cached_file_id = result_data["photo"][-1].get("file_id")
 
-                        return SendMessageResult(True, file_id=cached_file_id)
+                        msg_id = result_data.get("message_id")
+                        return SendMessageResult(True, file_id=cached_file_id, message_id=msg_id)
 
                     except httpx.HTTPStatusError as e:
                         try:
@@ -486,7 +496,8 @@ class TelegramClient:
                         if "video" in result_data and isinstance(result_data["video"], dict):
                             cached_file_id = result_data["video"].get("file_id")
 
-                        return SendMessageResult(True, file_id=cached_file_id)
+                        msg_id = result_data.get("message_id")
+                        return SendMessageResult(True, file_id=cached_file_id, message_id=msg_id)
 
                     except httpx.HTTPStatusError as e:
                         try:
@@ -676,9 +687,10 @@ class TelegramClient:
                 if resp.status_code == 200:
                     body = resp.json()
                     if body.get("ok"):
-                        photos = (body.get("result") or {}).get("photo") or []
+                        res_data = body.get("result") or {}
+                        photos = res_data.get("photo") or []
                         file_id = photos[-1].get("file_id") if photos else None
-                        return SendMessageResult(True, file_id=file_id)
+                        return SendMessageResult(True, file_id=file_id, message_id=res_data.get("message_id"))
                 logger.error(f"send_photo error ({resp.status_code}): {resp.text}")
                 return SendMessageResult(False, resp.text)
         except Exception as e:
