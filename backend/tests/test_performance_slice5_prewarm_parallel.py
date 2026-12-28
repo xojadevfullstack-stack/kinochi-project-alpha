@@ -51,6 +51,7 @@ async def test_build_home_bundle_runs_queries_in_bounded_parallel():
         patch("app.api.v1.pages.SeriesRepository", return_value=MagicMock()),
         patch("app.api.v1.pages.list_pages", side_effect=slow_pages),
         patch("app.api.v1.collections.fetch_active_collections", side_effect=slow_collections),
+        patch("app.core.curation.resolve_featured_bundle", new=AsyncMock(return_value={"hero": {}, "top10": {}})),
     ):
         t0 = time.monotonic()
         bundle = await pages_mod._build_home_bundle_payload_parallel("published", False, concurrency=4)
@@ -97,6 +98,7 @@ async def test_parallel_home_bundle_instantiates_real_series_service_without_typ
         patch("app.infrastructure.db.repositories.series_repository.SeriesRepository.get_all_series", new=AsyncMock(return_value=([], 0))),
         patch("app.api.v1.pages.list_pages", new=AsyncMock(return_value={"items": [], "total": 0})),
         patch("app.api.v1.collections.fetch_active_collections", new=AsyncMock(return_value=[])),
+        patch("app.core.curation.resolve_featured_bundle", new=AsyncMock(return_value={"hero": {}, "top10": {}})),
     ):
         bundle = await pages_mod._build_home_bundle_payload_parallel("published", False, concurrency=4)
         assert bundle["movies"] == []

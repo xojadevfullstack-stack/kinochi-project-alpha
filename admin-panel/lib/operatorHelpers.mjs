@@ -1,5 +1,6 @@
 export const SIMPLE_NAV_HREFS = new Set([
   "/",
+  "/featured",
   "/movies",
   "/series",
   "/collections",

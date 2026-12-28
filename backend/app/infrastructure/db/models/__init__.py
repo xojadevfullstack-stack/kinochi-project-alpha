@@ -32,6 +32,7 @@ from app.infrastructure.db.models.channel_announcement import ChannelAnnouncemen
 from app.infrastructure.db.models.channel_digest import ChannelDigestEntryModel
 from app.infrastructure.db.models.support import SupportSettingsModel
 from app.infrastructure.db.models.donor_channel import DonorChannelModel
+from app.infrastructure.db.models.featured_slot import FeaturedSlotModel
 
 __all__ = [
     "CategoryModel",
@@ -72,4 +73,5 @@ __all__ = [
     "ChannelDigestEntryModel",
     "SupportSettingsModel",
     "DonorChannelModel",
+    "FeaturedSlotModel",
 ]

@@ -33,11 +33,21 @@ interface Top10PodiumItem {
   pages?: { id?: number; slug?: string }[];
 }
 
-export default function Top10PodiumSection({ items }: { items: Top10PodiumItem[] }) {
+export default function Top10PodiumSection({
+  items,
+  itemsByCategory,
+}: {
+  items: Top10PodiumItem[];
+  itemsByCategory?: Partial<Record<Top10FilterType, Top10PodiumItem[]>>;
+}) {
   const [filterType, setFilterType] = useState<Top10FilterType>("all");
   const sliderRef = useRef<HTMLDivElement>(null);
 
   const rankedItems = useMemo(() => {
+    const curated = itemsByCategory?.[filterType];
+    if (Array.isArray(curated) && curated.length > 0) {
+      return curated.slice(0, 10);
+    }
     const filtered = filterTop10Items(items, filterType);
     const sorted = [...filtered].sort((a, b) => {
       const scoreA = (Number(a.imdb_rating || a.tmdb_rating || 0) * 10) + (Number(a.views_count || 0) > 0 ? 5 : 0);
@@ -45,9 +55,12 @@ export default function Top10PodiumSection({ items }: { items: Top10PodiumItem[]
       return scoreB - scoreA;
     });
     return sorted.slice(0, 10);
-  }, [items, filterType]);
+  }, [items, itemsByCategory, filterType]);
 
-  if (!Array.isArray(items) || items.length === 0) return null;
+  const hasAnyItem =
+    (Array.isArray(items) && items.length > 0) ||
+    (itemsByCategory ? Object.values(itemsByCategory).some((arr) => Array.isArray(arr) && arr.length > 0) : false);
+  if (!hasAnyItem) return null;
 
   const scrollSlider = (dir: -1 | 1) => {
     sliderRef.current?.scrollBy({ left: dir * 420, behavior: "smooth" });

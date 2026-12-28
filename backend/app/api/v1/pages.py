@@ -250,6 +250,15 @@ async def _build_home_bundle_payload_parallel(
             async with db_session_module.async_session_factory() as s:
                 return await fetch_active_collections(s)
 
+    async def _run_featured():
+        from app.core.curation import resolve_featured_bundle
+
+        async with sem:
+            async with db_session_module.async_session_factory() as s:
+                return await resolve_featured_bundle(
+                    s, include_adult=include_adult, publish_status=publish_status
+                )
+
     (
         movies_items,
         series_items,
@@ -261,6 +270,7 @@ async def _build_home_bundle_payload_parallel(
         top10_global_series,
         pages_payload,
         collections,
+        featured_bundle,
     ) = await asyncio.gather(
         _run_movie(skip=0, limit=20, exclude_paged=True, exclude_anime=True, publish_status=publish_status, include_adult=include_adult),
         _run_series(skip=0, limit=20, exclude_paged=True, exclude_anime=True, publish_status=publish_status, include_adult=include_adult),
@@ -272,6 +282,7 @@ async def _build_home_bundle_payload_parallel(
         _run_series(skip=0, limit=10, sort="latest", publish_status=publish_status, include_adult=include_adult),
         _run_pages(),
         _run_collections(),
+        _run_featured(),
     )
 
     all_pages = pages_payload.get("items") or []
@@ -311,6 +322,7 @@ async def _build_home_bundle_payload_parallel(
         "pages": all_pages,
         "collections": collections,
         "dynamic_pages": dynamic_pages,
+        "featured": featured_bundle,
     }
 
 
@@ -390,6 +402,11 @@ async def _build_home_bundle_payload(
             "top_series": _serialize_items(p_top_series),
         })
 
+    from app.core.curation import resolve_featured_bundle
+    featured_bundle = await resolve_featured_bundle(
+        session, include_adult=include_adult, publish_status=publish_status
+    )
+
     return {
         "movies": _serialize_items(movies_items),
         "series": _serialize_items(series_items),
@@ -402,6 +419,7 @@ async def _build_home_bundle_payload(
         "pages": all_pages,
         "collections": collections,
         "dynamic_pages": dynamic_pages,
+        "featured": featured_bundle,
     }
 
 

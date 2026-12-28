@@ -24,7 +24,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from app.core.config import settings
 from app.api.deps import get_current_admin
-from app.api.v1 import movies, categories, users, channels, auth, broadcasts, series, sources, pages, telegram_auth, reviews, statistics, content_lookup, scraper, collections, search, reports, audit, blacklist, series_subscriptions, rejected, admin_cache, content_requests, actors, smm, posters, support, donor_channels, stream
+from app.api.v1 import movies, categories, users, channels, auth, broadcasts, series, sources, pages, telegram_auth, reviews, statistics, content_lookup, scraper, collections, search, reports, audit, blacklist, series_subscriptions, rejected, admin_cache, content_requests, actors, smm, posters, support, donor_channels, stream, featured
 from app.api.limiter import limiter
 from fastapi.staticfiles import StaticFiles
 import os
@@ -366,6 +366,7 @@ app.include_router(posters.router, prefix="/api/v1")
 app.include_router(support.router, prefix="/api/v1")
 app.include_router(donor_channels.router, prefix="/api/v1")
 app.include_router(stream.router, prefix="/api/v1")
+app.include_router(featured.router, prefix="/api/v1")
 
 # ── Static Uploads ───────────────────────────────────────────────
 os.makedirs("uploads/reports", exist_ok=True)

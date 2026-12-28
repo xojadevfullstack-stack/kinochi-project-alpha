@@ -67,6 +67,7 @@ export default function Sidebar({ isOpen = false, onClose, onOpenQuickSearch }: 
     {
       title: "Media & Katalog",
       items: [
+        { name: "Vitrina & TOP 10", href: "/featured", icon: "view_carousel" },
         { name: "Kinolar", href: "/movies", icon: "movie" },
         { name: "Seriallar", href: "/series", icon: "live_tv" },
         { name: "To'plam & Xrono", href: "/collections", icon: "auto_awesome_motion" },

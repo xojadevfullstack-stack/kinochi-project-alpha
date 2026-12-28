@@ -15,7 +15,7 @@ interface HeroCarouselProps {
 }
 
 export default function HeroCarousel({ items, botUsername }: HeroCarouselProps) {
-  const slides = Array.isArray(items) ? items.filter(Boolean).slice(0, 6) : [];
+  const slides = Array.isArray(items) ? items.filter(Boolean).slice(0, 10) : [];
   const [activeIdx, setActiveIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const touchStartXRef = useRef<number | null>(null);

@@ -162,6 +162,8 @@ export default async function Home() {
   let pagesData: any[] = [];
   let top10RawItems: any[] = [];
   let collectionsList: any[] = [];
+  let featuredHeroSlides: any[] = [];
+  let featuredTop10ByCategory: Record<string, any[]> | undefined = undefined;
 
   try {
     const bundle = await fetchApi("/pages/home-bundle");
@@ -222,6 +224,18 @@ export default async function Home() {
       ...(bundle?.top10_series || []).map((s: any) => ({ ...s, is_series: true })),
       ...pageResults.flatMap((r: any) => r.topPool || []),
     ];
+    if (Array.isArray(bundle?.featured?.hero?.all) && bundle.featured.hero.all.length > 0) {
+      featuredHeroSlides = bundle.featured.hero.all;
+    }
+    if (bundle?.featured?.top10 && typeof bundle.featured.top10 === "object") {
+      const normalizedTop10: Record<string, any[]> = {};
+      for (const [cat, list] of Object.entries(bundle.featured.top10)) {
+        if (Array.isArray(list)) {
+          normalizedTop10[cat] = list.map(toTop10Item);
+        }
+      }
+      featuredTop10ByCategory = normalizedTop10;
+    }
   } catch (error) {
     console.error("Error fetching data for home page:", error);
   }
@@ -240,7 +254,9 @@ export default async function Home() {
   const sortedRecentItems = sortCombinedCatalogItems(allRecentItems);
   const top10Items: any[] = sortCombinedCatalogItems(dedupeCatalogItems(top10RawItems), "latest").map(toTop10Item);
 
-  const heroSlides = sortedRecentItems.slice(0, 6);
+  const heroSlides = featuredHeroSlides.length > 0
+    ? featuredHeroSlides.slice(0, 10)
+    : sortedRecentItems.slice(0, 10);
 
   // Yagona birlashtirilgan "Eng so'nggi premyeralar va yangiliklar" ro'yxati (Hero ostidagi ixcham slayder)
   const unifiedRecentItems = sortedRecentItems.slice(1, 25).map(toSlimCardItem);
@@ -255,7 +271,7 @@ export default async function Home() {
       <HeroCarousel items={heroSlides} botUsername={botUsername} />
 
       {/* 1.5 TOP 10 EDITORIAL PODIUM */}
-      <Top10PodiumSection items={top10Items} />
+      <Top10PodiumSection items={top10Items} itemsByCategory={featuredTop10ByCategory} />
 
       {/* ========================================================
           2. YAGONA BIRLASHTIRILGAN PREMYERALAR VA YANGILIKLAR SLIDERI
