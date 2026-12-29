@@ -263,12 +263,86 @@ async def _send_indexed_reply(message: Message, text: str) -> None:
                 logger.warning(f"Confirmation reply failed after retry (item already linked): {err}")
 
 
+_ROMAN_PART_MAP = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6}
+_PART_PATTERNS = (
+    re.compile(r"(?:^|[\s._\-\(\[])(\d{1,2})\s*[-_.]?\s*(?:qism|chast|часть)\b", re.IGNORECASE),
+    re.compile(r"(?:^|[\s._\-\(\[])(?:part|pt|cd|disc|disk|qism|chast|часть|ч)\.?\s*[-_.]?\s*(\d{1,2})\b", re.IGNORECASE),
+    re.compile(r"(?:^|[\s._\-\(\[])p[-_.]?([1-9]\d?)(?=$|[\s._\-\)\]])", re.IGNORECASE),
+)
+_ROMAN_PART_RE = re.compile(
+    r"(?:^|[\s._\-\(\[])(?:part|pt|cd|disc|disk|chast|часть)\.?\s+(vi|iv|v|iii|ii|i)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_media_filename(message: Message) -> str | None:
+    vid = getattr(message, "video", None)
+    doc = getattr(message, "document", None)
+    fname = getattr(vid, "file_name", None) or getattr(doc, "file_name", None)
+    return fname if isinstance(fname, str) else None
+
+
+def extract_movie_part_number(caption: str | None, filename: str | None = None) -> int | None:
+    """Extract explicit movie part number (1..20) from caption first, then filename."""
+    for raw in (caption, filename):
+        if not isinstance(raw, str):
+            continue
+        text = raw.strip()
+        if not text:
+            continue
+        for pat in _PART_PATTERNS:
+            m = pat.search(text)
+            if m:
+                val = int(m.group(1))
+                if 1 <= val <= 20:
+                    return val
+        rm = _ROMAN_PART_RE.search(text)
+        if rm:
+            return _ROMAN_PART_MAP[rm.group(1).lower()]
+    return None
+
+
+def assign_movie_batch_parts(messages: list[Message], existing_translations: list[dict] | None) -> list[tuple[Message, int | None]]:
+    """Assign part numbers to forwarded movie messages (with or without captions)."""
+    trs = existing_translations or []
+    existing_parts = {
+        int(tr["part_number"])
+        for tr in trs
+        if tr.get("part_number") is not None and (tr.get("telegram_file_id") or tr.get("storage_channel_message_id"))
+    }
+    explicit = [
+        extract_movie_part_number(getattr(m, "caption", None) or getattr(m, "text", None), _extract_media_filename(m))
+        for m in messages
+    ]
+    if len(messages) == 1:
+        if explicit[0] is not None:
+            return [(messages[0], explicit[0])]
+        if existing_parts:
+            return [(messages[0], max(existing_parts) + 1)]
+        return [(messages[0], None)]
+
+    used = set(existing_parts) | {p for p in explicit if p is not None}
+    next_num = 1
+    out: list[tuple[Message, int | None]] = []
+    for msg, exp_p in zip(messages, explicit):
+        if exp_p is not None:
+            out.append((msg, exp_p))
+            continue
+        while next_num in used:
+            next_num += 1
+        out.append((msg, next_num))
+        used.add(next_num)
+        next_num += 1
+    return out
+
+
 def build_movie_indexed_reply(
     movie: dict,
     storage_msg_id: int,
     duration_sec: int | None,
     bot_username: str,
     website_url: str,
+    part_number: int | None = None,
 ) -> str:
     title = html.escape(str(movie.get("title") or "Noma'lum kino"))
     year = movie.get("release_year")
@@ -293,8 +367,13 @@ def build_movie_indexed_reply(
     links = [f'<a href="https://t.me/{html.escape(bot_username)}?start={html.escape(primary_code)}">Botda ochish</a>']
     if primary_code:
         links.append(f'<a href="{html.escape(site_base)}/movie/{html.escape(primary_code)}">Saytda ko\'rish</a>')
+    header = (
+        f"✅ <b>Kino ({part_number}-qism) videosi saqlandi va indekslandi.</b>"
+        if part_number is not None
+        else "✅ <b>Kino videosi saqlandi va indekslandi.</b>"
+    )
     return "\n".join([
-        "✅ <b>Kino videosi saqlandi va indekslandi.</b>",
+        header,
         f"🎬 <b>{title}</b>{year_part}",
         f"🔑 <b>Kod:</b> {code_display}",
         "  •  ".join(meta_parts),
@@ -451,7 +530,7 @@ async def safe_send_photo_with_retry(
             raise
 
 
-async def process_movie_message(message: Message, bot: Bot, movie: dict):
+async def process_movie_message(message: Message, bot: Bot, movie: dict, part_number: int | None = None):
     telegram_file_id, _ = extract_media_info(message)
     if not telegram_file_id:
         try:
@@ -464,20 +543,32 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
     movie_code = movie.get("code")
     release_year = movie.get("release_year")
 
+    if part_number is None:
+        part_number = extract_movie_part_number(
+            getattr(message, "caption", None) or getattr(message, "text", None),
+            _extract_media_filename(message),
+        )
+
     caption_lines = [f"🍿 <b>{movie_title}</b>"]
+    if part_number is not None:
+        caption_lines.append(f"📌 <b>{part_number}-qism</b>")
     if movie_code:
         caption_lines.append(f"🔑 <b>Kodi:</b> <code>{movie_code}</code>")
     if release_year:
         caption_lines.append(f"📅 <b>Yili:</b> {release_year}")
     storage_caption = "\n".join(caption_lines)
 
-    # NO OVERWRITES: Agar filmda O'zbekcha video tarjimasi allaqachon mavjud bo'lsa, tashlab yuboramiz
+    # NO OVERWRITES: Agar filmda ayni shu (til, part_number) video mavjud bo'lsa, tashlab yuboramiz
     existing_translations = movie.get("translations", []) or []
-    has_video = any(tr.get("telegram_file_id") or tr.get("storage_channel_message_id") for tr in existing_translations if tr.get("language") == "O'zbekcha")
+    has_video = any(
+        tr.get("telegram_file_id") or tr.get("storage_channel_message_id")
+        for tr in existing_translations
+        if tr.get("language") == "O'zbekcha" and tr.get("part_number") == part_number
+    )
     if has_video:
         logger.info(
             f"[AUTO_INDEX DECISION] chat={message.chat.id} topic={message.message_thread_id} msg_id={message.message_id} "
-            f"decision=SKIPPED_ALREADY_ATTACHED reason=movie id={movie.get('id')} already has O'zbekcha video translation (no overwrite)"
+            f"decision=SKIPPED_ALREADY_ATTACHED reason=movie id={movie.get('id')} already has O'zbekcha video translation (part={part_number})"
         )
         return
 
@@ -494,21 +585,23 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
     should_precheck = (
         isinstance(video_duration, (int, float))
         and video_duration > 0
+        and part_number is None
         and bool(movie.get("tmdb_id"))
         and bool(movie.get("runtime"))
     )
     if should_precheck:
         try:
+            pre_payload = {
+                "message_id": message.message_id,
+                "language": "O'zbekcha",
+                "telegram_file_id": telegram_file_id,
+                "duration": video_duration,
+            }
             pre_resp = await _api_request_resilient(
                 "POST",
                 f"/movies/{movie['id']}/link-video",
                 params={"check_only": "true"},
-                json={
-                    "message_id": message.message_id,
-                    "language": "O'zbekcha",
-                    "telegram_file_id": telegram_file_id,
-                    "duration": video_duration,
-                },
+                json=pre_payload,
             )
             if pre_resp.status_code == 400:
                 reason_txt = _format_gate_rejection_reason(pre_resp)
@@ -556,13 +649,16 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
 
     # Link video to movie
     link_ok = False
+    link_payload = {
+        "message_id": storage_msg_id,
+        "language": "O'zbekcha",
+        "telegram_file_id": telegram_file_id,
+        "duration": video_duration,
+    }
+    if part_number is not None:
+        link_payload["part_number"] = part_number
     try:
-        resp = await _api_request_resilient("POST", f"/movies/{movie['id']}/link-video", json={
-            "message_id": storage_msg_id,
-            "language": "O'zbekcha",
-            "telegram_file_id": telegram_file_id,
-            "duration": video_duration
-        })
+        resp = await _api_request_resilient("POST", f"/movies/{movie['id']}/link-video", json=link_payload)
         if resp.status_code == 400:
             reason_txt = _format_gate_rejection_reason(resp)
             _record_diag(message, "REJECTED_GATE", reason_txt)
@@ -608,6 +704,7 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
         duration_sec=video_duration,
         bot_username=bot_uname,
         website_url=getattr(settings, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
+        part_number=part_number,
     )
     await _send_indexed_reply(message, reply_html)
 
@@ -1053,13 +1150,17 @@ async def flush_source_batch(source_key: str, bot: Bot, delay: float):
 
         if decision == "INDEX_MOVIE":
             movie = entity
-            for msg in messages:
-                _record_diag(msg, "ROUTED_MOVIE", f"movie id={movie.get('id')}")
+            assigned_parts = assign_movie_batch_parts(messages, movie.get("translations") or [])
+            for msg, part_num in assigned_parts:
+                _record_diag(msg, "ROUTED_MOVIE", f"movie id={movie.get('id')} part={part_num}")
                 logger.info(
                     f"[AUTO_INDEX DECISION] chat={chat_id} topic={topic_id} msg_id={msg.message_id} "
-                    f"decision=ROUTED_MOVIE reason=topic mapped to movie id={movie.get('id')}"
+                    f"decision=ROUTED_MOVIE reason=topic mapped to movie id={movie.get('id')} part={part_num}"
                 )
-                await process_movie_message(msg, bot, movie)
+                if part_num is not None:
+                    await process_movie_message(msg, bot, movie, part_number=part_num)
+                else:
+                    await process_movie_message(msg, bot, movie)
             return
 
         series = entity

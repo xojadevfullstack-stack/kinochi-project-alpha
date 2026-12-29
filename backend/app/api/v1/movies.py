@@ -799,7 +799,7 @@ async def upload_movie_video(
                 "duration": tmp_duration,
                 "file_size": tmp_file_size,
             }
-            if movie_tmdb_id and movie_runtime and tmp_duration:
+            if movie_tmdb_id and movie_runtime and tmp_duration and part_number is None:
                 gate_payload["runtime"] = movie_runtime
                 dur_min = (float(tmp_duration) / 60.0) if float(tmp_duration) > 300 else float(tmp_duration)
                 gate_payload["runtime_tolerance_percent"] = 10 if (float(movie_runtime) >= 70 and 0 < dur_min < 45) else 25
@@ -954,7 +954,7 @@ async def link_movie_video(
         gate_payload["duration"] = resolved_duration
         # Only enforce TMDb runtime tolerance when the movie actually has a TMDb ID;
         # manual uploads allow up to 25% for cut/25fps dubs while still blocking <45m trailers on features.
-        if getattr(movie_model, "tmdb_id", None):
+        if getattr(movie_model, "tmdb_id", None) and request.part_number is None:
             gate_payload["runtime"] = movie_model.runtime
             dur_val = float(resolved_duration)
             dur_min = (dur_val / 60.0) if dur_val > 300 else dur_val
