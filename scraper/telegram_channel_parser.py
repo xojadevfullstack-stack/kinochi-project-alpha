@@ -516,6 +516,7 @@ async def _run_post_upload_gates(
     storage_msg_id: int,
     parsed: dict[str, Any],
     meta: dict[str, Any],
+    allow_replace: bool = False,
 ) -> None:
     from app.core.admission_gate import check_file_belongs_to_multiple_titles, final_check
 
@@ -544,7 +545,7 @@ async def _run_post_upload_gates(
     s_cur = parsed.get("season_number")
     if kind == "episode" and s_cur is not None and int(s_cur) in sc:
         meta_for_gate["tmdb_season_episode_count"] = sc[int(s_cur)]
-    ok, defects = final_check(kind, payload, meta_for_gate)
+    ok, defects = final_check(kind, payload, meta_for_gate, allow_replace=allow_replace)
     if not ok:
         raise ValueError("; ".join(d.get("code", "invalid") for d in defects))
 
@@ -749,6 +750,7 @@ _SKIP_REASON_LABELS: dict[str, str] = {
     "series_no_episode_number": "qism raqami yo'q",
     "episode_count_exceeds_tmdb": "qism raqami xato",
     "low_quality_240p": "past sifat (240p)",
+    "lower_quality": "past sifat",
     "waiting_for_ep1": "1-qism kutilmoqda",
     "waiting_for_s1e1": "1-mavsum 1-qism kutilmoqda",
 }
@@ -841,6 +843,40 @@ async def report_donor_live_activity(
         pass
 
 
+def _resolve_translation_cascade(
+    existing_rows: list[Any],
+    parsed: dict[str, Any],
+) -> tuple[str, str, int | None]:
+    """Return (action, target_language, old_storage_msg_id) using media_cascade ranking."""
+    from scraper.media_cascade import decide_translation_action, normalize_language
+
+    raw_lang = str(parsed.get("language") or "O'zbekcha").strip() or "O'zbekcha"
+    if not existing_rows:
+        return "create", raw_lang, None
+    payload = [
+        {
+            "language": getattr(tr, "language", None),
+            "quality": getattr(tr, "quality", None),
+            "file_size_bytes": getattr(tr, "file_size_bytes", None),
+            "storage_channel_message_id": getattr(tr, "storage_channel_message_id", None),
+        }
+        for tr in existing_rows
+    ]
+    action = decide_translation_action(
+        payload,
+        raw_lang,
+        parsed.get("quality"),
+        parsed.get("file_size_bytes"),
+    )
+    if action != "upgrade_quality":
+        return action, raw_lang, None
+    norm_target = normalize_language(raw_lang)
+    match = next((tr for tr in existing_rows if normalize_language(getattr(tr, "language", None)) == norm_target), None)
+    if match is None:
+        return "add_language", raw_lang, None
+    return "upgrade_quality", str(getattr(match, "language", None) or raw_lang), getattr(match, "storage_channel_message_id", None)
+
+
 async def _publish_forwarded_movie(
     client: Any, msg: Any, parsed: dict[str, Any], meta: dict[str, Any], source_name: str, progress_cb: Any = None
 ) -> int:
@@ -880,8 +916,32 @@ async def _publish_forwarded_movie(
     bot_file_id = pack_bot_file_id(sent.media)
 
     async with async_session_factory() as db:
+        from sqlalchemy import select as sa_select
+        from app.infrastructure.db.models.translation import MovieTranslationModel
+
+        existing_movie_id = meta.get("existing_movie_id")
+        cascade_action = str(meta.get("cascade_action") or "create")
+        target_lang = parsed["language"]
+        old_storage_msg_id: int | None = None
+        if existing_movie_id:
+            ex_trs = (
+                await db.execute(sa_select(MovieTranslationModel).where(MovieTranslationModel.movie_id == int(existing_movie_id)))
+            ).scalars().all()
+            cascade_action, target_lang, old_storage_msg_id = _resolve_translation_cascade(list(ex_trs), parsed)
+            if cascade_action in ("skip_duplicate", "skip_lower_quality"):
+                await _safe_delete_storage(client, storage_id, getattr(sent, "id", None))
+                return int(existing_movie_id)
+        allow_replace = cascade_action == "upgrade_quality"
         try:
-            await _run_post_upload_gates(db, kind="movie", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta)
+            await _run_post_upload_gates(
+                db,
+                kind="movie",
+                bot_file_id=bot_file_id,
+                storage_msg_id=sent.id,
+                parsed={**parsed, "language": target_lang},
+                meta=meta,
+                allow_replace=allow_replace,
+            )
             if progress_cb:
                 await progress_cb("Vision kadr tekshiruvi", 78, title, "movie")
             await _verify_vision_match(
@@ -899,47 +959,60 @@ async def _publish_forwarded_movie(
             raise
         repo = MovieRepositoryImpl(db)
         svc = MovieService(repo)
-        movie = await svc.create_movie(
-            title=title,
-            original_title=meta.get("original_title"),
-            title_ru=meta.get("title_ru"),
-            title_en=meta.get("title_en"),
-            search_aliases=meta.get("search_aliases"),
-            description=meta.get("description"),
-            imdb_rating=meta.get("imdb_rating"),
-            tmdb_rating=meta.get("tmdb_rating"),
-            tmdb_id=meta.get("tmdb_id"),
-            genres=meta.get("genres"),
-            cast=meta.get("cast"),
-            director=meta.get("director"),
-            release_year=year,
-            runtime=meta.get("runtime") or parsed.get("duration_minutes"),
-            poster_url=meta.get("poster_url"),
-            trailer_url=meta.get("trailer_url"),
-            category_ids=meta.get("category_ids"),
-            page_ids=meta.get("page_ids"),
-            source_type=source_name,
-            publish_status="pending",
-        )
+        if existing_movie_id:
+            movie_id = int(existing_movie_id)
+            m_obj = await db.get(MovieModel, movie_id)
+        else:
+            movie = await svc.create_movie(
+                title=title,
+                original_title=meta.get("original_title"),
+                title_ru=meta.get("title_ru"),
+                title_en=meta.get("title_en"),
+                search_aliases=meta.get("search_aliases"),
+                description=meta.get("description"),
+                imdb_rating=meta.get("imdb_rating"),
+                tmdb_rating=meta.get("tmdb_rating"),
+                tmdb_id=meta.get("tmdb_id"),
+                genres=meta.get("genres"),
+                cast=meta.get("cast"),
+                director=meta.get("director"),
+                release_year=year,
+                runtime=meta.get("runtime") or parsed.get("duration_minutes"),
+                poster_url=meta.get("poster_url"),
+                trailer_url=meta.get("trailer_url"),
+                category_ids=meta.get("category_ids"),
+                page_ids=meta.get("page_ids"),
+                source_type=source_name,
+                publish_status="pending",
+            )
+            movie_id = int(movie.id)
+            m_obj = await db.get(MovieModel, movie_id)
         await repo.add_translation(
-            movie_id=movie.id,
-            language=parsed["language"],
+            movie_id=movie_id,
+            language=target_lang,
             telegram_file_id=bot_file_id,
             storage_channel_message_id=sent.id,
+            allow_replace=allow_replace,
             file_size_bytes=parsed.get("file_size_bytes"),
             quality=parsed.get("quality"),
         )
-        m_obj = await db.get(MovieModel, movie.id)
-        if m_obj:
+        if m_obj and not existing_movie_id:
             await promote_to_published(db, m_obj, source="donor_channel", source_key=f"{source_name}:{msg.id}")
-        await maybe_enqueue_channel_digest(db, media_type="movie", media_id=movie.id)
+            await maybe_enqueue_channel_digest(db, media_type="movie", media_id=movie_id)
         await db.commit()
+        if allow_replace and old_storage_msg_id and int(old_storage_msg_id) != int(sent.id):
+            await _safe_delete_storage(client, storage_id, int(old_storage_msg_id))
+
+        if existing_movie_id:
+            await invalidate_media_cache("movie")
+            await _notify_backend_cache_invalidate()
+            return movie_id
 
         from app.core.config import settings as _cfg
 
-        m_code = getattr(m_obj, "code", None) or getattr(movie, "code", None) or ""
-        m_short = getattr(m_obj, "short_code", None) or getattr(movie, "short_code", None) or ""
-        primary_code = str(m_short or m_code or movie.id)
+        m_code = getattr(m_obj, "code", None) or ""
+        m_short = getattr(m_obj, "short_code", None) or ""
+        primary_code = str(m_short or m_code or movie_id)
         dur_sec = parsed.get("duration_seconds") or ((parsed.get("duration_minutes") or 0) * 60)
         reply_html = _build_donor_indexed_reply(
             title=title,
@@ -947,10 +1020,10 @@ async def _publish_forwarded_movie(
             is_series=False,
             code_label=str(m_code or primary_code),
             primary_code=primary_code,
-            language=parsed["language"],
+            language=target_lang,
             duration_sec=dur_sec,
             storage_msg_id=sent.id,
-            media_id=int(movie.id),
+            media_id=movie_id,
             bot_username=getattr(_cfg, "BOT_USERNAME", "MediaPlusOfficialBot"),
             website_url=getattr(_cfg, "WEBSITE_URL", "https://kinochi-project-alpha.vercel.app"),
         )
@@ -960,14 +1033,14 @@ async def _publish_forwarded_movie(
             client, title, year, media_to_send, caption, code_label=primary_code, reply_html=reply_html
         )
         if t_chat_id and t_topic_id:
-            m_upd = await db.get(MovieModel, movie.id)
+            m_upd = await db.get(MovieModel, movie_id)
             if m_upd:
                 m_upd.source_chat_id = t_chat_id
                 m_upd.source_topic_id = t_topic_id
                 await db.commit()
     await invalidate_media_cache("movie")
     await _notify_backend_cache_invalidate()
-    return int(movie.id)
+    return movie_id
 
 
 async def _notify_backend_cache_invalidate() -> None:
@@ -1040,9 +1113,13 @@ async def _publish_forwarded_series_episode(
                     search_aliases=meta.get("search_aliases"),
                     description=meta.get("description"),
                     poster_url=meta.get("poster_url"),
+                    trailer_url=meta.get("trailer_url"),
                     release_year=year,
                     imdb_rating=meta.get("imdb_rating"),
+                    tmdb_rating=meta.get("tmdb_rating"),
                     genres=meta.get("genres"),
+                    cast=meta.get("cast"),
+                    director=meta.get("director"),
                     tmdb_id=tmdb_id,
                     publish_status="pending",
                     source_type=source_name,
@@ -1072,12 +1149,17 @@ async def _publish_forwarded_series_episode(
             )
         ).scalar_one_or_none()
         ep_id = int(ep.id) if ep is not None else None
+        cascade_action = "create"
+        target_lang = parsed["language"]
+        old_storage_msg_id: int | None = None
         if ep_id is not None:
-            has_tr = (
-                await db.execute(sa_select(EpisodeTranslationModel.id).where(EpisodeTranslationModel.episode_id == ep_id).limit(1))
-            ).scalar_one_or_none()
-            if has_tr:
+            ex_trs = (
+                await db.execute(sa_select(EpisodeTranslationModel).where(EpisodeTranslationModel.episode_id == ep_id))
+            ).scalars().all()
+            cascade_action, target_lang, old_storage_msg_id = _resolve_translation_cascade(list(ex_trs), parsed)
+            if cascade_action in ("skip_duplicate", "skip_lower_quality"):
                 return series_id, False
+        allow_replace = cascade_action == "upgrade_quality"
 
         media_to_send = getattr(msg.media, "document", msg.media) if hasattr(msg, "media") and msg.media else msg
         caption = f"📺 <b>{title}</b> ({s_num}-mavsum, {ep_num}-qism)"
@@ -1098,7 +1180,15 @@ async def _publish_forwarded_series_episode(
         en_t = (getattr(series_row, "title_en", None) if series_row else None) or meta.get("title_en")
         rel_yr = (getattr(series_row, "release_year", None) if series_row else None) or year
         try:
-            await _run_post_upload_gates(db, kind="episode", bot_file_id=bot_file_id, storage_msg_id=sent.id, parsed=parsed, meta=meta)
+            await _run_post_upload_gates(
+                db,
+                kind="episode",
+                bot_file_id=bot_file_id,
+                storage_msg_id=sent.id,
+                parsed={**parsed, "language": target_lang},
+                meta=meta,
+                allow_replace=allow_replace,
+            )
             if progress_cb:
                 await progress_cb("Vision kadr tekshiruvi", 78, ep_label, "series")
             await _verify_vision_match(
@@ -1122,19 +1212,23 @@ async def _publish_forwarded_series_episode(
 
         await repo.add_episode_translation(
             episode_id=ep_id,
-            language=parsed["language"],
+            language=target_lang,
             telegram_file_id=bot_file_id,
             storage_channel_message_id=sent.id,
+            allow_replace=allow_replace,
             file_size_bytes=parsed.get("file_size_bytes"),
             quality=parsed.get("quality"),
         )
         series_obj = await db.get(SeriesModel, series_id)
-        if series_obj is not None:
+        if series_obj is not None and cascade_action == "create":
             await promote_to_published(db, series_obj, source="donor_channel", source_key=f"{source_name}:{msg.id}")
-        await maybe_enqueue_channel_digest(
-            db, media_type="series", media_id=series_id, season_number=s_num, episode_number=ep_num
-        )
+        if cascade_action == "create":
+            await maybe_enqueue_channel_digest(
+                db, media_type="series", media_id=series_id, season_number=s_num, episode_number=ep_num
+            )
         await db.commit()
+        if allow_replace and old_storage_msg_id and int(old_storage_msg_id) != int(sent.id):
+            await _safe_delete_storage(client, storage_id, int(old_storage_msg_id))
 
         from app.core.config import settings as _cfg
         from app.infrastructure.db.models.source import SourceModel
@@ -1740,10 +1834,23 @@ async def scan_donor_channel_with_client(
             items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "possible_duplicate"})
             continue
         if getattr(dup, "is_duplicate", False) and tmdb_kind == "movie":
-            seen_movie_tmdb_ids.add(int(tmdb_id))
-            skipped += 1
-            items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "already_exists"})
-            continue
+            matched_mid = getattr(dup, "matched_id", None)
+            movie_cascade_action = "skip_duplicate"
+            if db is not None and matched_mid:
+                from sqlalchemy import select as sa_select
+                from app.infrastructure.db.models.translation import MovieTranslationModel
+
+                ex_m_trs = (
+                    await db.execute(sa_select(MovieTranslationModel).where(MovieTranslationModel.movie_id == int(matched_mid)))
+                ).scalars().all()
+                movie_cascade_action, _, _ = _resolve_translation_cascade(list(ex_m_trs), parsed)
+            if movie_cascade_action not in ("upgrade_quality", "add_language"):
+                seen_movie_tmdb_ids.add(int(tmdb_id))
+                skipped += 1
+                status_lbl = "lower_quality" if movie_cascade_action == "skip_lower_quality" else "already_exists"
+                items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": status_lbl})
+                continue
+            meta = {**meta, "existing_movie_id": int(matched_mid), "cascade_action": movie_cascade_action}
 
         if tmdb_kind == "tv":
             if parsed.get("episode_number") is None:

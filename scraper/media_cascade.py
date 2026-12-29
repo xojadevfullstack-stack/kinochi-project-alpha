@@ -83,6 +83,7 @@ def decide_translation_action(
     new_size = int(new_size_bytes or 0)
 
     best_same_lang_rank: int | None = None
+    best_same_lang_has_label = False
     for tr in existing_translations or []:
         tr_size = int(tr.get("file_size_bytes") or 0)
         if new_size > 0 and tr_size > 0 and abs(new_size - tr_size) <= _SIZE_DUP_TOLERANCE_BYTES:
@@ -91,14 +92,21 @@ def decide_translation_action(
         if tr_lang != target_lang:
             continue
         tr_q_norm = normalize_quality(tr.get("quality") or tr.get("language"))
+        tr_has_q = bool((tr.get("quality") or "").strip())
         tr_q_rank = quality_rank(tr_q_norm)
         if best_same_lang_rank is None or tr_q_rank > best_same_lang_rank:
             best_same_lang_rank = tr_q_rank
+            best_same_lang_has_label = tr_has_q
+        elif tr_q_rank == best_same_lang_rank and tr_has_q:
+            best_same_lang_has_label = True
 
     if best_same_lang_rank is None:
         return "add_language"
     if new_q_rank == best_same_lang_rank:
         return "skip_duplicate"
+    if not best_same_lang_has_label:
+        # Legacy rows with quality=None may already be HD; only replace with 720p+.
+        return "upgrade_quality" if new_q_rank >= quality_rank("720p") else "skip_lower_quality"
     if new_q_rank > best_same_lang_rank:
         return "upgrade_quality"
     return "skip_lower_quality"
