@@ -11,6 +11,8 @@ import {
   parseOptionalFloat,
   normalizeOptionalDuration,
   validateMovieFormClient,
+  formatTmdbSearchDisplay,
+  checkTmdbTypeMismatch,
 } from "@/lib/tmdbFormHelpers.mjs";
 import { inferAutoTaxonomy } from "@/lib/operatorHelpers.mjs";
 
@@ -120,8 +122,12 @@ export default function MovieFormModal({
       const data = await fetchApi(
         `/content-lookup/search?query=${encodeURIComponent(tmdbQuery.trim())}&content_type=movie`
       );
-      setTmdbResults(data || []);
+      const list = Array.isArray(data) ? data : [];
+      setTmdbResults(list);
       setShowTmdbResults(true);
+      if (list.length > 0 && list.every((it) => checkTmdbTypeMismatch(it, "movie").mismatched)) {
+        setErrorMsg(checkTmdbTypeMismatch(list[0], "movie").message);
+      }
     } catch (err: any) {
       setErrorMsg("TMDb qidiruvda xatolik: " + err.message);
     } finally {
@@ -130,6 +136,11 @@ export default function MovieFormModal({
   };
 
   const handleSelectTmdbMovie = async (movieItem: any) => {
+    const mismatch = checkTmdbTypeMismatch(movieItem, "movie");
+    if (mismatch.mismatched) {
+      setErrorMsg(mismatch.message);
+      return;
+    }
     setFetchingTmdb(true);
     setErrorMsg(null);
     setDuplicateWarning(null);
@@ -450,7 +461,7 @@ export default function MovieFormModal({
                 <input
                   type="text"
                   className="w-full bg-surface-container-lowest border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-sm text-text-primary placeholder:text-text-secondary/60 focus:border-primary-container focus:outline-none"
-                  placeholder="Kino nomi yoki TMDb ID (masalan: Avatar, 19995)..."
+                  placeholder="O'zbekcha, inglizcha, ruscha nomi yoki TMDb ID..."
                   value={tmdbQuery}
                   onChange={(e) => setTmdbQuery(e.target.value)}
                   onKeyDown={(e) => {
@@ -492,16 +503,25 @@ export default function MovieFormModal({
                 {tmdbResults.length === 0 ? (
                   <p className="p-3 text-center text-xs text-text-secondary">Topilmadi</p>
                 ) : (
-                  tmdbResults.map((item) => (
+                  tmdbResults.map((item) => {
+                    const display = formatTmdbSearchDisplay(item);
+                    const mismatch = checkTmdbTypeMismatch(item, "movie");
+                    const typeBadge =
+                      mismatch.actualType === "movie"
+                        ? "Kino"
+                        : mismatch.actualType === "series"
+                        ? "Serial"
+                        : null;
+                    return (
                     <div
-                      key={item.id}
+                      key={`${item.content_type || "movie"}-${item.id}`}
                       className="flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-white/5"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         {item.poster_url ? (
                           <img
                             src={item.poster_url}
-                            alt={item.title}
+                            alt={display.primary}
                             className="w-9 h-12 object-cover rounded shrink-0"
                           />
                         ) : (
@@ -509,13 +529,29 @@ export default function MovieFormModal({
                         )}
                         <div className="min-w-0">
                           <div className="text-xs sm:text-sm font-medium text-text-primary truncate">
-                            {item.title}
+                            {display.primary}
                           </div>
-                          <div className="text-[11px] text-text-secondary flex items-center gap-2">
+                          {display.secondary && (
+                            <div className="text-[10px] text-text-secondary/80 truncate">
+                              {display.secondary}
+                            </div>
+                          )}
+                          <div className="text-[11px] text-text-secondary flex items-center gap-2 flex-wrap">
                             <span>{item.release_year || "Yil ?"}</span>
                             {item.vote_average ? (
                               <span className="text-rating-gold">★ {item.vote_average.toFixed(1)}</span>
                             ) : null}
+                            {typeBadge && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                  mismatch.mismatched
+                                    ? "bg-red-500/15 border-red-500/40 text-red-300"
+                                    : "bg-white/5 border-white/10 text-text-secondary"
+                                }`}
+                              >
+                                {typeBadge}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -523,12 +559,17 @@ export default function MovieFormModal({
                         type="button"
                         onClick={() => handleSelectTmdbMovie(item)}
                         disabled={fetchingTmdb}
-                        className="bg-primary-container/20 hover:bg-primary-container text-primary-container hover:text-white border border-primary-container/40 px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition-colors"
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition-colors border ${
+                          mismatch.mismatched
+                            ? "bg-red-500/10 border-red-500/40 text-red-300 hover:bg-red-500/20"
+                            : "bg-primary-container/20 hover:bg-primary-container text-primary-container hover:text-white border-primary-container/40"
+                        }`}
                       >
-                        {fetchingTmdb ? "..." : "Tanlash"}
+                        {fetchingTmdb ? "..." : mismatch.mismatched ? "Serial ekan" : "Tanlash"}
                       </button>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             )}

@@ -451,5 +451,95 @@ class TranslatorService:
 
         return clean_text, False
 
+    async def _translate_query_via_gtx(self, text: str, target_lang: str) -> str | None:
+        """Translate a short search query using free Google Translate GTX endpoint."""
+        clean = (text or "").strip()
+        if not clean:
+            return None
+        try:
+            url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target_lang}&dt=t"
+            async with httpx.AsyncClient(timeout=5.0, headers={"User-Agent": "Mozilla/5.0"}) as client:
+                resp = await client.post(url, data={"q": clean})
+                if resp.status_code == 200:
+                    data = resp.json()
+                    res = "".join(item[0] for item in data[0] if item and item[0]).strip()
+                    return res or None
+        except Exception as e:
+            logger.debug("GTX query translation error (%s): %s", target_lang, e)
+        return None
+
+    async def translate_search_queries_for_tmdb(self, query: str) -> list[str]:
+        """Expand an Uzbek/Cyrillic/translit movie or series query into EN/RU TMDb queries."""
+        import asyncio
+        import json
+
+        clean = (query or "").strip()
+        if len(clean) < 2 or clean.isdigit():
+            return []
+
+        q_hash = hashlib.sha256(clean.lower().encode("utf-8")).hexdigest()[:16]
+        cache_key = f"cache:tmdb:q_expand:v1:{q_hash}"
+        cached = await get_cache(cache_key)
+        if isinstance(cached, list):
+            return cached
+
+        candidates: list[str] = []
+        if self.api_key:
+            from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown
+
+            prompt = (
+                "Foydalanuvchi TMDb dan kino yoki serial qidirmoqda. "
+                "So'rovni (o'zbek lotin, o'zbek kirill yoki translit bo'lishi mumkin) "
+                "eng mashhur inglizcha ('en') va ruscha ('ru') asl film/serial nomiga o'gir. "
+                'FAQAT JSON qaytar: {"en": "...", "ru": "..."}. Izoh yozma.\n'
+                f"So'rov: {clean}"
+            )
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+            }
+            for model in GEMINI_MODELS[:3]:
+                for api_key in self._resolve_keys()[:2]:
+                    if is_key_model_cooled_down(api_key, model):
+                        continue
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    try:
+                        async with httpx.AsyncClient(timeout=5.0) as client:
+                            resp = await client.post(url, json=payload)
+                        if resp.status_code == 200:
+                            raw = extract_gemini_text(resp.json()).strip().strip("`")
+                            if raw.lower().startswith("json"):
+                                raw = raw[4:].strip()
+                            parsed = json.loads(raw)
+                            if isinstance(parsed, dict):
+                                for key in ("en", "ru"):
+                                    val = str(parsed.get(key) or "").strip()
+                                    if val and val.lower() != clean.lower() and val not in candidates:
+                                        candidates.append(val)
+                            if candidates:
+                                break
+                        elif resp.status_code in (401, 403, 404, 429, 503):
+                            mark_key_model_cooldown(api_key, model, resp.status_code)
+                    except Exception as e:
+                        logger.debug("Gemini query expand error (%s): %s", model, e)
+                if candidates:
+                    break
+
+        if not candidates:
+            en_res, ru_res = await asyncio.gather(
+                self._translate_query_via_gtx(clean, "en"),
+                self._translate_query_via_gtx(clean, "ru"),
+                return_exceptions=True,
+            )
+            for item in (en_res, ru_res):
+                if isinstance(item, str):
+                    val = item.strip()
+                    if val and val.lower() != clean.lower() and val not in candidates:
+                        candidates.append(val)
+
+        if candidates:
+            await set_cache(cache_key, candidates, ttl_seconds=2592000)
+        return candidates
+
 
 translator_service = TranslatorService()

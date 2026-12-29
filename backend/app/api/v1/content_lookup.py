@@ -12,12 +12,22 @@ logger = logging.getLogger(__name__)
 
 from app.api.deps import get_current_admin, get_db_session
 from app.api.limiter import limiter
+from app.core.cache import get_cache, set_cache
 from app.infrastructure.external.tmdb_client import tmdb_client
 from app.infrastructure.external.translator import translator_service
 from app.infrastructure.external.genre_mapper import map_tmdb_genres
 from app.infrastructure.db.models.category import CategoryModel
 
 router = APIRouter(prefix="/content-lookup", tags=["content-lookup"])
+
+
+def _looks_uzbek_query(q: str) -> bool:
+    """Detect Uzbek Latin apostrophes or Uzbek Cyrillic characters."""
+    if any(ch in "ўқғҳЎҚҒҲ" for ch in q):
+        return True
+    if any(ch in "'’‘ʻʼ" for ch in q):
+        return True
+    return False
 
 
 @router.get("/search")
@@ -30,7 +40,9 @@ async def search_content(
     content_type: str | None = Query(None, description="Type of content: movie, tv, series, anime, dorama, multfilm"),
     admin: dict = Depends(get_current_admin),
 ) -> list[dict[str, Any]]:
-    """Search for movies or TV series on TMDb."""
+    """Search for movies or TV series on TMDb (auto-translates UZ/Cyrillic queries when needed)."""
+    import asyncio
+
     if not tmdb_client.api_key:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -42,6 +54,22 @@ async def search_content(
         return []
     ctype = content_type or type or "movie"
     results = await tmdb_client.search(query=search_query, content_type=ctype)
+    if not search_query.isdigit() and (not results or (len(results) < 3 and _looks_uzbek_query(search_query))):
+        alt_queries = await translator_service.translate_search_queries_for_tmdb(search_query)
+        if alt_queries:
+            extra_batches = await asyncio.gather(
+                *(tmdb_client.search(query=aq, content_type=ctype) for aq in alt_queries[:2]),
+                return_exceptions=True,
+            )
+            seen = {(r.get("content_type"), r.get("tmdb_id") or r.get("id")) for r in results}
+            for batch in extra_batches:
+                if not isinstance(batch, list):
+                    continue
+                for item in batch:
+                    key = (item.get("content_type"), item.get("tmdb_id") or item.get("id"))
+                    if key not in seen:
+                        seen.add(key)
+                        results.append(item)
     return results
 
 
@@ -341,12 +369,19 @@ async def get_local_tmdb_recommendations(
     from app.infrastructure.db.models.series import SeriesModel
 
     model_cls = MovieModel if content_type == "movie" else SeriesModel
+    cache_key = f"cache:recs:{content_type}:{item_id}:{limit}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+
     item = await db.get(model_cls, item_id)
     if not item or not item.tmdb_id:
+        await set_cache(cache_key, [], ttl_seconds=300)
         return []
     recs = await tmdb_client.get_similar_items(int(item.tmdb_id), content_type=content_type)
     rec_tids = [int(r["tmdb_id"]) for r in recs if r.get("tmdb_id") and int(r["tmdb_id"]) != int(item.tmdb_id)]
     if not rec_tids:
+        await set_cache(cache_key, [], ttl_seconds=300)
         return []
     rows = (
         await db.execute(
@@ -379,6 +414,7 @@ async def get_local_tmdb_recommendations(
         })
         if len(out) >= limit:
             break
+    await set_cache(cache_key, out, ttl_seconds=600 if out else 300)
     return out
 
 

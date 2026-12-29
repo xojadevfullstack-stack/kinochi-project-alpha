@@ -9,6 +9,8 @@ import {
   mergeTmdbDetails,
   parseOptionalInt,
   parseOptionalFloat,
+  formatTmdbSearchDisplay,
+  checkTmdbTypeMismatch,
 } from "@/lib/tmdbFormHelpers.mjs";
 import { inferAutoTaxonomy } from "@/lib/operatorHelpers.mjs";
 
@@ -101,8 +103,12 @@ export default function SeriesFormModal({
       const data = await fetchApi(
         `/content-lookup/search?query=${encodeURIComponent(tmdbQuery.trim())}&content_type=tv`
       );
-      setTmdbResults(data || []);
+      const list = Array.isArray(data) ? data : [];
+      setTmdbResults(list);
       setShowTmdbResults(true);
+      if (list.length > 0 && list.every((it) => checkTmdbTypeMismatch(it, "series").mismatched)) {
+        setErrorMsg(checkTmdbTypeMismatch(list[0], "series").message);
+      }
     } catch (err: any) {
       setErrorMsg("TMDb qidiruvda xatolik: " + err.message);
     } finally {
@@ -111,6 +117,11 @@ export default function SeriesFormModal({
   };
 
   const handleSelectTmdbSeries = async (tvItem: any) => {
+    const mismatch = checkTmdbTypeMismatch(tvItem, "series");
+    if (mismatch.mismatched) {
+      setErrorMsg(mismatch.message);
+      return;
+    }
     setFetchingTmdb(true);
     setErrorMsg(null);
     setDuplicateWarning(null);
@@ -376,7 +387,7 @@ export default function SeriesFormModal({
                     handleTmdbSearch();
                   }
                 }}
-                placeholder="Serial nomi yoki TMDb ID (Breaking Bad, 1396)..."
+                placeholder="O'zbekcha, inglizcha, ruscha nomi yoki TMDb ID..."
                 className="flex-1 bg-surface-container-lowest border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:border-primary-container outline-none"
               />
               <button
@@ -398,16 +409,40 @@ export default function SeriesFormModal({
                 {tmdbResults.length === 0 ? (
                   <p className="text-center text-xs text-text-secondary py-2">Topilmadi</p>
                 ) : (
-                  tmdbResults.map((item) => (
-                    <div key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-white/5">
+                  tmdbResults.map((item) => {
+                    const display = formatTmdbSearchDisplay(item);
+                    const mismatch = checkTmdbTypeMismatch(item, "series");
+                    const typeBadge =
+                      mismatch.actualType === "movie"
+                        ? "Kino"
+                        : mismatch.actualType === "series"
+                        ? "Serial"
+                        : null;
+                    return (
+                    <div key={`${item.content_type || "series"}-${item.id}`} className="flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-white/5">
                       <div className="flex items-center gap-2 min-w-0">
                         {item.poster_url && (
-                          <img src={item.poster_url} alt="" className="w-8 h-11 object-cover rounded shrink-0" />
+                          <img src={item.poster_url} alt={display.primary} className="w-8 h-11 object-cover rounded shrink-0" />
                         )}
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-white truncate">{item.title}</div>
-                          <div className="text-[11px] text-text-secondary">
-                            {item.release_year || "?"} {item.vote_average ? `• ★ ${item.vote_average.toFixed(1)}` : ""}
+                          <div className="text-xs font-semibold text-white truncate">{display.primary}</div>
+                          {display.secondary && (
+                            <div className="text-[10px] text-text-secondary/80 truncate">{display.secondary}</div>
+                          )}
+                          <div className="text-[11px] text-text-secondary flex items-center gap-1.5 flex-wrap">
+                            <span>{item.release_year || "?"}</span>
+                            {item.vote_average ? <span>• ★ {item.vote_average.toFixed(1)}</span> : null}
+                            {typeBadge && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                  mismatch.mismatched
+                                    ? "bg-red-500/15 border-red-500/40 text-red-300"
+                                    : "bg-white/5 border-white/10 text-text-secondary"
+                                }`}
+                              >
+                                {typeBadge}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -415,12 +450,17 @@ export default function SeriesFormModal({
                         type="button"
                         onClick={() => handleSelectTmdbSeries(item)}
                         disabled={fetchingTmdb}
-                        className="px-3 py-1 rounded-lg bg-primary-container/20 hover:bg-primary-container text-white text-xs font-semibold shrink-0"
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold shrink-0 border transition-colors ${
+                          mismatch.mismatched
+                            ? "bg-red-500/10 border-red-500/40 text-red-300 hover:bg-red-500/20"
+                            : "bg-primary-container/20 border-transparent hover:bg-primary-container text-white"
+                        }`}
                       >
-                        {fetchingTmdb ? "..." : "Tanlash"}
+                        {fetchingTmdb ? "..." : mismatch.mismatched ? "Kino ekan" : "Tanlash"}
                       </button>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             )}

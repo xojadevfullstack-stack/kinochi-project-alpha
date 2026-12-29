@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, useTransition } from "react";
 import { fetchApi } from "@/lib/api";
+import { formatTmdbSearchDisplay } from "@/lib/tmdbFormHelpers.mjs";
 
 interface ProgressData {
   current: number;
@@ -2549,16 +2550,26 @@ export default function ScraperPage() {
                   <span className="text-[10px] text-zinc-400 uppercase font-bold tracking-wider">
                     Mos kelgan natijalar (Tanlash uchun bosing):
                   </span>
-                  {tmdbResults.map((res: any) => (
+                  {tmdbResults.map((res: any) => {
+                    const display = formatTmdbSearchDisplay(res);
+                    const posterSrc =
+                      res.poster_url ||
+                      (res.poster_path ? `https://image.tmdb.org/t/p/w200${res.poster_path}` : "");
+                    const yearText =
+                      res.release_year ||
+                      res.release_date?.slice(0, 4) ||
+                      res.first_air_date?.slice(0, 4) ||
+                      "Noma'lum";
+                    return (
                     <div
                       key={res.id}
                       onClick={() => handleSelectTmdbMovie(res)}
-                      className="p-2.5 rounded-xl bg-white/5 hover:bg-amber-500/10 border border-white/5 hover:border-amber-500/30 cursor-pointer flex items-center gap-3 transition-all"
+                      className="p-2.5 rounded-xl bg-white/5 hover:bg-primary-container/10 border border-white/5 hover:border-primary-container/40 cursor-pointer flex items-center gap-3 transition-all"
                     >
-                      {res.poster_path ? (
+                      {posterSrc ? (
                         <img
-                          src={`https://image.tmdb.org/t/p/w200${res.poster_path}`}
-                          alt=""
+                          src={posterSrc}
+                          alt={display.primary}
                           className="w-8 h-12 object-cover rounded shrink-0 border border-white/10"
                         />
                       ) : (
@@ -2568,20 +2579,24 @@ export default function ScraperPage() {
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-white truncate">{res.title || res.name}</span>
+                          <span className="text-xs font-bold text-white truncate">{display.primary}</span>
                           <span className="text-[11px] text-zinc-400 font-mono">
-                            ({res.release_date?.slice(0, 4) || res.first_air_date?.slice(0, 4) || "Noma'lum"})
+                            ({yearText})
                           </span>
                         </div>
+                        {display.secondary && (
+                          <p className="text-[10px] text-zinc-500 truncate">{display.secondary}</p>
+                        )}
                         <p className="text-[11px] text-zinc-400 line-clamp-1 mt-0.5">
                           {res.overview || "Tavsif mavjud emas"}
                         </p>
                       </div>
-                      <span className="text-xs font-bold text-amber-400 bg-amber-500/10 px-2 py-1 rounded border border-amber-500/20 shrink-0">
+                      <span className="text-xs font-bold text-primary-container bg-primary-container/10 px-2 py-1 rounded border border-primary-container/30 shrink-0">
                         Tanlash
                       </span>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

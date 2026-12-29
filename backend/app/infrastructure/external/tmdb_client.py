@@ -374,7 +374,7 @@ class TMDbClient:
         is_tv_pref = content_type in ("tv", "series", "anime", "dorama")
         endpoint_type = "tv" if is_tv_pref else "movie"
         other_endpoint = "movie" if is_tv_pref else "tv"
-        cache_key = f"cache:tmdb:search:v3:{endpoint_type}:{clean_query.lower()}"
+        cache_key = f"cache:tmdb:search:v5:{endpoint_type}:{clean_query.lower()}"
         cached = await get_cache(cache_key)
         if cached:
             return cached
@@ -386,7 +386,6 @@ class TMDbClient:
         if clean_query.isdigit():
             direct_id = int(clean_query)
             try:
-                import asyncio
                 results_direct = await asyncio.gather(
                     self.get_details(direct_id, kind=endpoint_type),
                     self.get_details(direct_id, kind=other_endpoint),
@@ -404,6 +403,7 @@ class TMDbClient:
                                 "tmdb_id": d_id,
                                 "content_type": d_ctype,
                                 "title": d["title"],
+                                "title_en": d.get("title_en"),
                                 "original_title": d.get("original_title"),
                                 "release_year": d.get("release_year"),
                                 "poster_url": d.get("poster_url"),
@@ -417,53 +417,59 @@ class TMDbClient:
             except Exception as e:
                 logger.warning(f"To'g'ridan-to'g'ri TMDb ID qidiruvi xatoligi ({clean_query}): {e}")
 
-        # Search in preferred endpoint first
-        data = await self._request_with_retry(
-            f"search/{endpoint_type}",
-            params={"query": clean_query, "language": "ru-RU", "include_adult": "true"},
+        # Search preferred endpoint in ru-RU and en-US in parallel so title_en is always populated
+        ru_raw, en_raw = await asyncio.gather(
+            self._request_with_retry(
+                f"search/{endpoint_type}",
+                params={"query": clean_query, "language": "ru-RU", "include_adult": "true"},
+            ),
+            self._request_with_retry(
+                f"search/{endpoint_type}",
+                params={"query": clean_query, "language": "en-US", "include_adult": "true"},
+            ),
+            return_exceptions=True,
         )
-        results = (data or {}).get("results", [])
+        data = ru_raw if isinstance(ru_raw, dict) else None
+        data_en = en_raw if isinstance(en_raw, dict) else None
+        results = list((data or {}).get("results", []))
         curr_endpoint = endpoint_type
 
         en_titles_by_id: dict[int, str] = {}
-        # Fallback / merge international en-US search if Russian returned empty or sparse (<3 hits)
-        if not results:
-            data_en = await self._request_with_retry(
-                f"search/{endpoint_type}",
-                params={"query": clean_query, "language": "en-US", "include_adult": "true"},
-            )
-            results = (data_en or {}).get("results", [])
-            for en_item in results:
-                en_name = en_item.get("title") if endpoint_type == "movie" else en_item.get("name")
-                if en_item.get("id") and en_name:
-                    en_titles_by_id[en_item["id"]] = en_name
-        elif len(results) < 3:
-            data_en = await self._request_with_retry(
-                f"search/{endpoint_type}",
-                params={"query": clean_query, "language": "en-US", "include_adult": "true"},
-            )
-            existing_ids = {r.get("id") for r in results}
-            for en_item in (data_en or {}).get("results", []):
-                en_name = en_item.get("title") if endpoint_type == "movie" else en_item.get("name")
-                if en_item.get("id") and en_name:
-                    en_titles_by_id[en_item["id"]] = en_name
-                if en_item.get("id") not in existing_ids:
-                    results.append(en_item)
-                    existing_ids.add(en_item.get("id"))
+        existing_ids = {r.get("id") for r in results}
+        for en_item in (data_en or {}).get("results", []):
+            en_id = en_item.get("id")
+            en_name = en_item.get("title") if endpoint_type == "movie" else en_item.get("name")
+            if en_id and en_name:
+                en_titles_by_id[en_id] = en_name
+            if en_id and en_id not in existing_ids:
+                results.append(en_item)
+                existing_ids.add(en_id)
 
         # Fallback to the other endpoint ONLY if content_type was not explicitly series/tv
         if not results and not is_tv_pref:
-            data_other = await self._request_with_retry(
-                f"search/{other_endpoint}",
-                params={"query": clean_query, "language": "ru-RU", "include_adult": "true"},
-            )
-            results = (data_other or {}).get("results", [])
-            if not results:
-                data_other_en = await self._request_with_retry(
+            o_ru_raw, o_en_raw = await asyncio.gather(
+                self._request_with_retry(
+                    f"search/{other_endpoint}",
+                    params={"query": clean_query, "language": "ru-RU", "include_adult": "true"},
+                ),
+                self._request_with_retry(
                     f"search/{other_endpoint}",
                     params={"query": clean_query, "language": "en-US", "include_adult": "true"},
-                )
-                results = (data_other_en or {}).get("results", [])
+                ),
+                return_exceptions=True,
+            )
+            o_ru = o_ru_raw if isinstance(o_ru_raw, dict) else None
+            o_en = o_en_raw if isinstance(o_en_raw, dict) else None
+            results = list((o_ru or {}).get("results", []))
+            o_existing = {r.get("id") for r in results}
+            for en_item in (o_en or {}).get("results", []):
+                en_id = en_item.get("id")
+                en_name = en_item.get("title") if other_endpoint == "movie" else en_item.get("name")
+                if en_id and en_name:
+                    en_titles_by_id[en_id] = en_name
+                if en_id and en_id not in o_existing:
+                    results.append(en_item)
+                    o_existing.add(en_id)
             if results:
                 curr_endpoint = other_endpoint
 
@@ -520,7 +526,7 @@ class TMDbClient:
 
         effective_kind = content_type or kind or "movie"
         endpoint_type = "tv" if effective_kind in ("tv", "series") else "movie"
-        cache_key = f"cache:tmdb:details:{endpoint_type}:{tmdb_id}"
+        cache_key = f"cache:tmdb:details:v3:{endpoint_type}:{tmdb_id}"
         cached = await get_cache(cache_key)
         if cached:
             return cached
@@ -661,6 +667,46 @@ class TMDbClient:
         imdb_id = ext_ids.get("imdb_id")
         tvdb_id = ext_ids.get("tvdb_id")
 
+        # Structured people & studio metadata for Variant A auto-collections (zero extra HTTP calls)
+        def _person_entry(c: dict[str, Any], use_lat: bool = False) -> dict[str, Any]:
+            nm = cyrillic_to_latin(c.get("name")) if use_lat else c.get("name")
+            return {
+                "id": c.get("id"),
+                "name": (nm or "").strip(),
+                "photo_url": f"{TMDB_IMAGE_BASE}{c['profile_path']}" if c.get("profile_path") else None,
+            }
+
+        cast_src = en_credits.get("cast") or data.get("credits", {}).get("cast") or []
+        use_lat_cast = not en_credits.get("cast")
+        cast_people = [_person_entry(c, use_lat_cast) for c in cast_src[:5] if c.get("id") and c.get("name")]
+
+        crew_src = en_crew or data.get("credits", {}).get("crew") or []
+        use_lat_crew = not en_crew
+        dir_src = [c for c in crew_src if c.get("job") == "Director" and c.get("id") and c.get("name")]
+        if not dir_src and endpoint_type == "tv":
+            dir_src = [c for c in ((en_data or data).get("created_by") or []) if c.get("id") and c.get("name")]
+        director_people = [_person_entry(c, use_lat_crew) for c in dir_src[:2]]
+        composers = [
+            _person_entry(c, use_lat_crew)
+            for c in crew_src
+            if c.get("job") in ("Original Music Composer", "Music") and c.get("id") and c.get("name")
+        ][:2]
+        writers = [
+            _person_entry(c, use_lat_crew)
+            for c in crew_src
+            if c.get("job") in ("Screenplay", "Writer") and c.get("id") and c.get("name")
+        ][:2]
+        pc_src = (en_data or {}).get("production_companies") or data.get("production_companies") or []
+        production_companies = [
+            {
+                "id": pc.get("id"),
+                "name": (pc.get("name") or "").strip(),
+                "logo_url": f"{TMDB_IMAGE_BASE}{pc['logo_path']}" if pc.get("logo_path") else None,
+            }
+            for pc in pc_src[:5]
+            if pc.get("id") and pc.get("name")
+        ]
+
         result = {
             "tmdb_id": tmdb_id,
             "content_type": "series" if endpoint_type == "tv" else "movie",
@@ -690,6 +736,11 @@ class TMDbClient:
             "tmdb_status": data.get("status"),
             "release_date": release_date,
             "belongs_to_collection": data.get("belongs_to_collection"),
+            "production_companies": production_companies,
+            "cast_people": cast_people,
+            "director_people": director_people,
+            "composers": composers,
+            "writers": writers,
         }
 
         # TV-specific metadata
@@ -1154,15 +1205,18 @@ class TMDbClient:
         """Fetch official TMDb collection metadata and parts sorted by release_date."""
         if not self.api_key or not collection_id:
             return None
-        cache_key = f"tmdb:collection:{collection_id}"
+        cache_key = f"tmdb:collection:v2:{collection_id}"
         cached = await get_cache(cache_key)
         if cached is not None:
             return cached
-        data = await self._request_with_retry(f"collection/{collection_id}", params={"language": "ru-RU"})
+        data = await self._request_with_retry(f"collection/{collection_id}", params={"language": "en-US"})
         if not data:
-            data = await self._request_with_retry(f"collection/{collection_id}", params={"language": "en-US"})
+            data = await self._request_with_retry(f"collection/{collection_id}", params={"language": "ru-RU"})
         if not data:
             return None
+        raw_name = (data.get("name") or "").strip()
+        clean_name = re.sub(r"\s*[-–:]?\s*\bCollection\b\s*$", "", raw_name, flags=re.IGNORECASE).strip()
+        clean_name = re.sub(r"^\s*Коллекция\s*[«\"]?|[»\"]?\s*$", "", clean_name, flags=re.IGNORECASE).strip() or raw_name
         parts = []
         for p in data.get("parts") or []:
             pid = p.get("id")
@@ -1182,7 +1236,7 @@ class TMDbClient:
         parts.sort(key=lambda x: (x.get("release_date") or "9999-99-99", x["tmdb_id"]))
         res = {
             "id": data.get("id"),
-            "name": data.get("name") or "",
+            "name": clean_name,
             "overview": data.get("overview") or "",
             "poster_url": f"{TMDB_IMAGE_BASE}{data['poster_path']}" if data.get("poster_path") else None,
             "banner_url": f"{TMDB_IMAGE_BASE}{data['backdrop_path']}" if data.get("backdrop_path") else None,

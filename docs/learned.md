@@ -635,3 +635,7 @@
 ## Channel Context Injection & Deadlock-Free Peek Cursor
 - Concept: **Prompt Context Injection + Zero-Forward Cursor Advance** — Telegram donor postlari ichida davlat/tur yozilmaganda `Kanal: <donor.title>` prefiksini Gemini'ga uzatish original nom aniqligini keskin oshiradi; `peeked` backfill `0` yuklab xatosiz tugasa `oldest_message_id` ni siljitish cheksiz qayta skan siklini yo'qotadi.
 - Analogy: Kitob sahifasida qaysi mamlakat asari ekani yozilmaganda javon yorlig'iga ("Turk seriallari") qarab izlash va bitta yaroqsiz quti ustida soatlab to'xtab qolmasdan keyingi qutiga o'tish.
+
+## Cross-Endpoint Numeric ID Type Guard
+- Tashqi qidiruv API (`tmdb_client.search`) raqamli ID bo'yicha ikkala endpointni (`movie` va `tv`) qaytarganda, modal o'z `expectedType` iga mos kelmaydigan yozuvni `/details/<wrong_type>/<id>` ga yubormasdan `checkTmdbTypeMismatch` bilan to'xtatib, foydalanuvchini to'g'ri bo'limga yo'naltirishi kerak.
+- Analogy: Kinozal eshigida chiptaning turini tekshirib, teatr chiptasi bilan kelgan odamga "404 tizim ishlamayapti" demasdan "Bu teatr chiptasi, qo'shni zalga kiring" deb aniq aytish.

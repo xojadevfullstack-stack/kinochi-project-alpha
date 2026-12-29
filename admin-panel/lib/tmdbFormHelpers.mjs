@@ -191,3 +191,56 @@ export function validateMovieFormClient(form) {
     firstError: keys.length > 0 ? errors[keys[0]] : null,
   };
 }
+
+/**
+ * Format a TMDb search hit for admin dropdowns so admins see English/Latin title first
+ * instead of Russian-only titles, keeping the Russian title as a muted secondary subtitle.
+ *
+ * @param {{ title?: string; name?: string; title_en?: string | null; original_title?: string | null }} item
+ * @returns {{ primary: string; secondary: string | null }}
+ */
+export function formatTmdbSearchDisplay(item) {
+  const title = String(item?.title || item?.name || "").trim();
+  const titleEn = String(item?.title_en || "").trim();
+  const orig = String(item?.original_title || "").trim();
+  const isLatin = (s) => /[A-Za-z]/.test(s) && !/[\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(s);
+
+  const primary =
+    titleEn || (orig && isLatin(orig) ? orig : "") || title || orig || "Noma'lum";
+
+  let secondary = null;
+  if (title && title.toLowerCase() !== primary.toLowerCase()) {
+    secondary = title;
+  } else if (orig && orig.toLowerCase() !== primary.toLowerCase()) {
+    secondary = orig;
+  }
+  return { primary, secondary };
+}
+
+/**
+ * Check whether a TMDb search item matches the modal's expected content type.
+ * Returns a clear Uzbek guidance message when e.g. a movie ID is searched in the Series modal.
+ *
+ * @param {{ id?: number; tmdb_id?: number; content_type?: string | null }} item
+ * @param {"movie" | "series" | "tv"} expectedType
+ * @returns {{ mismatched: boolean; actualType: "movie" | "series" | null; message: string | null }}
+ */
+export function checkTmdbTypeMismatch(item, expectedType) {
+  const norm = (t) => {
+    const v = String(t || "").trim().toLowerCase();
+    if (v === "tv" || v === "series") return "series";
+    if (v === "movie") return "movie";
+    return null;
+  };
+  const expected = norm(expectedType);
+  const actualType = norm(item?.content_type);
+  if (!expected || !actualType || expected === actualType) {
+    return { mismatched: false, actualType, message: null };
+  }
+  const tmdbId = item?.tmdb_id ?? item?.id ?? "";
+  const message =
+    actualType === "movie"
+      ? `Bu TMDb ID (${tmdbId}) kino ekan — Kinolar bo'limidan qo'shing.`
+      : `Bu TMDb ID (${tmdbId}) serial ekan — Seriallar bo'limidan qo'shing.`;
+  return { mismatched: true, actualType, message };
+}
