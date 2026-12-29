@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -262,12 +263,14 @@ async def collect_donor_2026_inventory(
     max_topics: int = 300,
     max_search: int = 1000,
     max_video_scan: int = 2000,
-    pacing_sec: float = 0.25,
+    pacing_sec: float = 0.15,
+    time_budget_sec: float = 120.0,
 ) -> dict[str, Any]:
     """Collect a structured, read-only 2026 inventory for one donor channel (forum or non-forum)."""
     from telethon.errors import FloodWaitError
     from telethon.tl.types import InputMessagesFilterVideo
 
+    started = time.monotonic()
     chat_id = _normalize_chat_id(entity)
     is_forum = bool(getattr(entity, "forum", False))
     forwards_allowed = not bool(getattr(entity, "noforwards", False))
@@ -278,39 +281,49 @@ async def collect_donor_2026_inventory(
     buckets: dict[Any, dict[str, Any]] = {}
     stats = {
         "topics_total": 0,
+        "topics_checked": 0,
         "search_2026_hits": 0,
         "video_msgs_checked": 0,
         "items_found": 0,
         "missing_in_db": 0,
         "flood_wait": False,
+        "partial_timeout": False,
     }
 
     try:
         if is_forum:
-            topics = await fetch_all_forum_topics(client, entity, max_topics=max_topics, pacing_sec=pacing_sec)
-            stats["topics_total"] = len(topics)
-            topic_map = {t["id"]: t["title"] for t in topics}
-            for t in topics:
-                tid, ttitle = t["id"], t["title"]
-                b = buckets.setdefault(tid, _new_bucket(chat_id, ch_ref, topic_id=tid, topic_title=ttitle))
-                if str(TARGET_YEAR) in ttitle:
-                    b["is_2026_hit"] = True
-                    b["year"] = TARGET_YEAR
-                async for m in client.iter_messages(entity, reply_to=tid, reverse=True, limit=3):
-                    _ingest_msg_into_bucket(b, m, hint)
-                async for m in client.iter_messages(entity, reply_to=tid, limit=5):
-                    _ingest_msg_into_bucket(b, m, hint)
-                if b["is_2026_hit"]:
-                    tot_res = await client.get_messages(entity, limit=0, reply_to=tid, filter=InputMessagesFilterVideo())
-                    b["episodes_count"] = int(getattr(tot_res, "total", 0) or 0)
-                if pacing_sec > 0:
-                    await asyncio.sleep(pacing_sec)
-
+            # 1) Fast server-side search across ALL topics first (1-5 RPCs)
             async for m in client.iter_messages(entity, search=str(TARGET_YEAR), limit=max_search):
                 stats["search_2026_hits"] += 1
                 tid = _extract_topic_id(m) or 0
-                b = buckets.setdefault(tid, _new_bucket(chat_id, ch_ref, topic_id=tid or None, topic_title=topic_map.get(tid)))
+                b = buckets.setdefault(tid, _new_bucket(chat_id, ch_ref, topic_id=tid or None))
                 _ingest_msg_into_bucket(b, m, hint)
+
+            # 2) Paginate topic titles and inspect inside each topic (latest first; skip pre-2026 dead topics)
+            topics = await fetch_all_forum_topics(client, entity, max_topics=max_topics, pacing_sec=pacing_sec)
+            stats["topics_total"] = len(topics)
+            for t in topics:
+                if time_budget_sec > 0 and (time.monotonic() - started) >= time_budget_sec:
+                    stats["partial_timeout"] = True
+                    break
+                tid, ttitle = t["id"], t["title"]
+                b = buckets.setdefault(tid, _new_bucket(chat_id, ch_ref, topic_id=tid, topic_title=ttitle))
+                b["topic_title"] = ttitle
+                if not b["title"]:
+                    b["title"] = ttitle
+                if str(TARGET_YEAR) in ttitle:
+                    b["is_2026_hit"] = True
+                    b["year"] = TARGET_YEAR
+                async for m in client.iter_messages(entity, reply_to=tid, limit=3):
+                    _ingest_msg_into_bucket(b, m, hint)
+                if b["is_2026_hit"]:
+                    async for m in client.iter_messages(entity, reply_to=tid, reverse=True, limit=2):
+                        _ingest_msg_into_bucket(b, m, hint)
+                    tot_res = await client.get_messages(entity, limit=0, reply_to=tid, filter=InputMessagesFilterVideo())
+                    b["episodes_count"] = int(getattr(tot_res, "total", 0) or 0)
+                stats["topics_checked"] += 1
+                if pacing_sec > 0:
+                    await asyncio.sleep(pacing_sec)
         else:
             def _non_forum_bucket(msg: Any) -> dict[str, Any]:
                 text = str(getattr(msg, "message", "") or "")
@@ -325,6 +338,9 @@ async def collect_donor_2026_inventory(
                 _ingest_msg_into_bucket(_non_forum_bucket(m), m, hint)
 
             async for m in client.iter_messages(entity, limit=max_video_scan, filter=InputMessagesFilterVideo()):
+                if time_budget_sec > 0 and (time.monotonic() - started) >= time_budget_sec:
+                    stats["partial_timeout"] = True
+                    break
                 stats["video_msgs_checked"] += 1
                 dt = getattr(m, "date", None)
                 if dt is not None:
@@ -358,8 +374,8 @@ async def collect_donor_2026_inventory(
 
 def format_inventory_summary(report: dict[str, Any]) -> str:
     st = report.get("stats") or {}
-    fw = " (FloodWait!)" if st.get("flood_wait") else ""
-    mode = f"Forum ({st.get('topics_total', 0)} topic)" if report.get("is_forum") else "Oddiy kanal"
+    fw = " (FloodWait!)" if st.get("flood_wait") else (" (qisman/vaqt chegarasi)" if st.get("partial_timeout") else "")
+    mode = f"Forum ({st.get('topics_checked', 0)}/{st.get('topics_total', 0)} topic)" if report.get("is_forum") else "Oddiy kanal"
     fwd = "Ha" if report.get("forwards_allowed") else "YO'Q"
     return (
         f"📋 2026 Donor Inventar: {report.get('channel_title')}\n"
