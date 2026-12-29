@@ -95,7 +95,18 @@ async def handle_show_season(callback: CallbackQuery):
         parts = callback.data.split("_")
         series_id = int(parts[2])
         season_id = int(parts[3])
-        
+        page = 1
+        is_page_turn = False
+        if len(parts) >= 5:
+            try:
+                parsed_page = int(parts[4])
+                if parsed_page >= 1:
+                    page = parsed_page
+                    is_page_turn = True
+            except ValueError:
+                page = 1
+                is_page_turn = False
+
         try:
             series = await api_client.get_series_by_id(series_id)
         except APIConnectionError:
@@ -105,19 +116,25 @@ async def handle_show_season(callback: CallbackQuery):
         if not series:
             await callback.message.answer("⚠️ Bu serial topilmadi.")
             return
-            
+
         seasons = series.get("seasons", [])
         target_season = next((s for s in seasons if s.get("id") == season_id), None)
-        
+
         if not target_season:
             await callback.message.answer("⚠️ Bu fasl topilmadi.")
             return
-            
+
         target_season["series_id"] = series_id # Inject series_id for the back button
-        
-        # We can delete the old series message and send the new one, or edit media.
-        # Because going from Series Poster to Season Poster involves editing media, let's just use send_season_info which handles editing if we pass edit_message_id.
-        success = await send_season_info(callback.bot, callback.from_user.id, target_season, edit_message_id=callback.message.message_id, series_poster=series.get("poster_url"))
+
+        success = await send_season_info(
+            callback.bot,
+            callback.from_user.id,
+            target_season,
+            edit_message_id=callback.message.message_id,
+            series_poster=series.get("poster_url"),
+            page=page,
+            is_page_turn=is_page_turn,
+        )
         if not success:
             await callback.message.answer("Xatolik yuz berdi.")
     finally:

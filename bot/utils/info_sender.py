@@ -327,54 +327,152 @@ async def send_series_info(bot: Bot, chat_id: int, series: dict, edit_message_id
         print(f"Error sending series info: {e}")
         return False
         
-async def send_season_info(bot: Bot, chat_id: int, season: dict, edit_message_id: Optional[int] = None, series_poster: str = None):
-    """Sends season info card with episodes buttons."""
+EPISODES_PER_PAGE = 40
+
+
+def build_season_episodes_markup(
+    series_id: int,
+    season_id: int,
+    episodes: list[dict],
+    page: int = 1,
+    page_size: int = EPISODES_PER_PAGE,
+) -> tuple[InlineKeyboardMarkup, int, int, list[dict]]:
+    """Build paginated episode inline keyboard safely under Telegram's 100-button limit."""
+    sorted_episodes = sorted(episodes, key=lambda e: e.get("episode_number", 0))
+    total = len(sorted_episodes)
+    safe_page_size = max(1, min(page_size, 80))
+    total_pages = max(1, (total + safe_page_size - 1) // safe_page_size)
+    page = max(1, min(page, total_pages))
+
+    start = (page - 1) * safe_page_size
+    page_eps = sorted_episodes[start : start + safe_page_size]
+
+    rows: list[list[InlineKeyboardButton]] = []
+    current_row: list[InlineKeyboardButton] = []
+    for e in page_eps:
+        e_num = e.get("episode_number")
+        e_code = e.get("code")
+        current_row.append(InlineKeyboardButton(text=f"{e_num}-qism", callback_data=f"watch_e_{e_code}"))
+        if len(current_row) == 4:
+            rows.append(current_row)
+            current_row = []
+    if current_row:
+        rows.append(current_row)
+
+    if total_pages > 1:
+        info_btn = InlineKeyboardButton(
+            text=f"📄 {page}/{total_pages}",
+            callback_data=f"cat_info:{page}:{total_pages}:{total}",
+        )
+        prev_btn = (
+            InlineKeyboardButton(
+                text="◀️ Oldingi" if total_pages == 2 else "◀️",
+                callback_data=f"show_season_{series_id}_{season_id}_{page - 1}",
+            )
+            if page > 1
+            else InlineKeyboardButton(text="▪️", callback_data="cat_noop")
+        )
+        next_btn = (
+            InlineKeyboardButton(
+                text="Keyingi ▶️" if total_pages == 2 else "▶️",
+                callback_data=f"show_season_{series_id}_{season_id}_{page + 1}",
+            )
+            if page < total_pages
+            else InlineKeyboardButton(text="▪️", callback_data="cat_noop")
+        )
+        if total_pages == 2:
+            rows.append([prev_btn, info_btn, next_btn])
+        else:
+            first_btn = (
+                InlineKeyboardButton(
+                    text="⏪",
+                    callback_data=f"show_season_{series_id}_{season_id}_1",
+                )
+                if page > 1
+                else InlineKeyboardButton(text="▪️", callback_data="cat_noop")
+            )
+            last_btn = (
+                InlineKeyboardButton(
+                    text="⏩",
+                    callback_data=f"show_season_{series_id}_{season_id}_{total_pages}",
+                )
+                if page < total_pages
+                else InlineKeyboardButton(text="▪️", callback_data="cat_noop")
+            )
+            rows.append([first_btn, prev_btn, info_btn, next_btn, last_btn])
+
+    rows.append([
+        InlineKeyboardButton(text="◀️ Serialga qaytish", callback_data=f"back_to_series:{series_id}"),
+        InlineKeyboardButton(text="📂 Katalog", callback_data="menu_catalog"),
+    ])
+    rows.append([
+        InlineKeyboardButton(text="❌ Yopish", callback_data="delete_msg"),
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=rows), page, total_pages, page_eps
+
+
+async def send_season_info(
+    bot: Bot,
+    chat_id: int,
+    season: dict,
+    edit_message_id: Optional[int] = None,
+    series_poster: str = None,
+    page: int = 1,
+    is_page_turn: bool = False,
+):
+    """Sends season info card with paginated episodes buttons."""
     s_num = season.get("season_number", 0)
     title = html.escape(season.get("title") or f"{s_num}-Mavsum")
     desc = html.escape(season.get("description") or "")
     poster_url = season.get("poster_url") or series_poster
     season_id = season.get("id")
     series_id = season.get("series_id")
-    
+
     episodes = season.get("episodes", [])
-    
+    keyboard, page, total_pages, page_eps = build_season_episodes_markup(
+        series_id=series_id,
+        season_id=season_id,
+        episodes=episodes,
+        page=page,
+    )
+
     caption = f"📚 <b>{title}</b>\n\n"
-    if desc: caption += f"📝 <i>{desc}</i>\n\n"
-    caption += "▶️ <b>Qismni tanlang:</b>"
-    
+    if desc:
+        caption += f"📝 <i>{desc}</i>\n\n"
+    if total_pages > 1 and page_eps:
+        first_num = page_eps[0].get("episode_number")
+        last_num = page_eps[-1].get("episode_number")
+        caption += f"▶️ <b>Qismni tanlang:</b> ({first_num}–{last_num} / Jami: {len(episodes)} ta, Sahifa {page}/{total_pages})"
+    else:
+        caption += "▶️ <b>Qismni tanlang:</b>"
+
     if len(caption) > 1000:
         caption = caption[:997] + "..."
-    
-    # Build episodes keyboard
-    rows = []
-    current_row = []
-    
-    # Sort episodes by number
-    episodes = sorted(episodes, key=lambda e: e.get("episode_number", 0))
-    
-    for e in episodes:
-        e_num = e.get("episode_number")
-        e_code = e.get("code")
-        current_row.append(InlineKeyboardButton(text=f"{e_num}-qism", callback_data=f"watch_e_{e_code}"))
-        if len(current_row) == 4: # 4 buttons per row for episodes
-            rows.append(current_row)
-            current_row = []
-            
-    if current_row:
-        rows.append(current_row)
-        
-    rows.append([
-        InlineKeyboardButton(text="◀️ Serialga qaytish", callback_data=f"back_to_series:{series_id}"),
-        InlineKeyboardButton(text="📂 Katalog", callback_data="menu_catalog")
-    ])
-    rows.append([
-        InlineKeyboardButton(text="❌ Yopish", callback_data="delete_msg")
-    ])
-        
-    keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
-    
+
     try:
         if edit_message_id:
+            if is_page_turn:
+                try:
+                    await bot.edit_message_caption(
+                        chat_id=chat_id,
+                        message_id=edit_message_id,
+                        caption=caption,
+                        parse_mode="HTML",
+                        reply_markup=keyboard,
+                    )
+                    return True
+                except TelegramBadRequest as exc:
+                    if "message is not modified" in str(exc).lower():
+                        return True
+                    await bot.edit_message_text(
+                        chat_id=chat_id,
+                        message_id=edit_message_id,
+                        text=caption,
+                        parse_mode="HTML",
+                        reply_markup=keyboard,
+                    )
+                    return True
             if poster_url:
                 try:
                     await bot.edit_message_media(
@@ -383,7 +481,9 @@ async def send_season_info(bot: Bot, chat_id: int, season: dict, edit_message_id
                         media=InputMediaPhoto(media=poster_url, caption=caption, parse_mode="HTML"),
                         reply_markup=keyboard
                     )
-                except TelegramBadRequest:
+                except TelegramBadRequest as exc:
+                    if "message is not modified" in str(exc).lower():
+                        return True
                     await bot.edit_message_text(
                         chat_id=chat_id,
                         message_id=edit_message_id,
