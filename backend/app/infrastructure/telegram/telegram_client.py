@@ -44,10 +44,25 @@ class TelegramClient:
         self._poster_cache: OrderedDict[str, Tuple[bytes, str]] = OrderedDict()
         self._poster_cache_bytes: int = 0
         self._poster_semaphores: dict[int, tuple[int, asyncio.Semaphore]] = {}
+        self._poster_http_clients: dict[int, httpx.AsyncClient] = {}
 
     def clear_poster_cache(self) -> None:
         self._poster_cache.clear()
         self._poster_cache_bytes = 0
+
+    def _get_poster_http_client(self) -> httpx.AsyncClient:
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = 0
+        client = self._poster_http_clients.get(loop_id)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                timeout=20.0,
+                limits=httpx.Limits(max_keepalive_connections=12, max_connections=24, keepalive_expiry=60.0),
+            )
+            self._poster_http_clients[loop_id] = client
+        return client
 
     def _get_poster_semaphore(self) -> asyncio.Semaphore:
         limit = max(1, int(os.getenv("TG_POSTER_MAX_CONCURRENT", "6") or "6"))
@@ -591,20 +606,37 @@ class TelegramClient:
         """
         safe_name = name.strip()[:128]
 
-        # 1. Bot API orqali urinib ko'rish
+        # 1. Bot API orqali urinib ko'rish (429 / vaqtinchalik timeout retry bilan)
         if self.bot_token:
             url = f"{self.base_url}/createForumTopic"
             payload = {"chat_id": chat_id, "name": safe_name}
-            try:
-                async with httpx.AsyncClient(timeout=8.0) as client:
-                    resp = await client.post(url, json=payload)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        if data.get("ok"):
-                            return data["result"]["message_thread_id"]
-                    logger.warning(f"Telegram Bot API orqali topic ochib bo'lmadi (HTTP {resp.status_code}: {resp.text}). Userbot'ga o'tilmoqda...")
-            except Exception as e:
-                logger.warning(f"Telegram Bot API so'rovida xatolik: {e}. Userbot'ga o'tilmoqda...")
+            for attempt in range(3):
+                try:
+                    async with httpx.AsyncClient(timeout=15.0) as client:
+                        resp = await client.post(url, json=payload)
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            if data.get("ok"):
+                                return data["result"]["message_thread_id"]
+                        if resp.status_code == 429 and attempt < 2:
+                            retry_after = 1.0
+                            try:
+                                retry_after = float(resp.json().get("parameters", {}).get("retry_after", 1))
+                            except Exception:
+                                pass
+                            await asyncio.sleep(min(10.0, max(0.0, retry_after)))
+                            continue
+                        logger.warning(f"Telegram Bot API orqali topic ochib bo'lmadi (HTTP {resp.status_code}: {resp.text}). Userbot'ga o'tilmoqda...")
+                        break
+                except (httpx.TimeoutException, httpx.ConnectError) as e:
+                    if attempt < 2:
+                        logger.warning(f"Telegram Bot API createForumTopic timeout ({attempt + 1}/3): {e}")
+                        await asyncio.sleep(1.0)
+                        continue
+                    logger.warning(f"Telegram Bot API so'rovida xatolik: {e}. Userbot'ga o'tilmoqda...")
+                except Exception as e:
+                    logger.warning(f"Telegram Bot API so'rovida xatolik: {e}. Userbot'ga o'tilmoqda...")
+                    break
 
         # 2. Userbot fallback
         userbot_tid = await self._create_topic_via_userbot(chat_id=chat_id, name=safe_name)
@@ -779,12 +811,12 @@ class TelegramClient:
                 cached_after_wait = self._get_poster_cache(file_id)
                 if cached_after_wait is not None:
                     return cached_after_wait
-                async with httpx.AsyncClient(timeout=20.0) as client:
-                    for tok in tokens:
-                        res = await self._download_bytes_with_token(client, tok, file_id)
-                        if res is not None:
-                            self._put_poster_cache(file_id, res)
-                            return res
+                client = self._get_poster_http_client()
+                for tok in tokens:
+                    res = await self._download_bytes_with_token(client, tok, file_id)
+                    if res is not None:
+                        self._put_poster_cache(file_id, res)
+                        return res
         except Exception as e:
             logger.warning(f"download_file_bytes error for {file_id}: {e}")
         return None

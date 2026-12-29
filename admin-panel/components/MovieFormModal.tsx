@@ -406,22 +406,66 @@ export default function MovieFormModal({
     >
       {createdStep ? (
         <div className="space-y-4 py-2">
-          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-start gap-3">
-            <span className="material-symbols-outlined text-emerald-400 text-2xl shrink-0">
-              check_circle
-            </span>
-            <div className="text-sm text-emerald-200 space-y-1">
-              <div className="font-bold">
-                {createdStep.title} — Kod: <code className="bg-black/40 px-2 py-0.5 rounded">#{createdStep.code}</code>
+          {(() => {
+            const topicFailed = Boolean(createdStep.topicNotice && createdStep.topicNotice.startsWith("Topic ochilmadi:"));
+            return (
+              <div
+                className={`p-4 rounded-2xl border flex items-start gap-3 ${
+                  topicFailed
+                    ? "bg-red-500/10 border-[#E50914]/40"
+                    : "bg-emerald-500/10 border-emerald-500/30"
+                }`}
+              >
+                <span
+                  className={`material-symbols-outlined text-2xl shrink-0 ${
+                    topicFailed ? "text-[#E50914]" : "text-emerald-400"
+                  }`}
+                >
+                  {topicFailed ? "error" : "check_circle"}
+                </span>
+                <div className={`text-sm space-y-2 flex-1 ${topicFailed ? "text-red-200" : "text-emerald-200"}`}>
+                  <div className="font-bold">
+                    {createdStep.title} — Kod: <code className="bg-black/40 px-2 py-0.5 rounded">#{createdStep.code}</code>
+                  </div>
+                  {createdStep.topicNotice && (
+                    <div className={`text-xs ${topicFailed ? "text-red-300" : "text-emerald-300/90"}`}>
+                      {createdStep.topicNotice}
+                    </div>
+                  )}
+                  {topicFailed && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={async () => {
+                        setSubmitting(true);
+                        try {
+                          const selectedSource = sources.find((s) => s.id === form.source_id);
+                          const openBody = selectedSource?.chat_id
+                            ? JSON.stringify({ chat_id: selectedSource.chat_id })
+                            : undefined;
+                          await fetchApi(`/movies/${createdStep.id}/open-topic`, {
+                            method: "POST",
+                            body: openBody,
+                          });
+                          setCreatedStep({ ...createdStep, topicNotice: "Telegram guruhida topic ochildi." });
+                        } catch (topicErr: any) {
+                          setCreatedStep({ ...createdStep, topicNotice: `Topic ochilmadi: ${topicErr.message}` });
+                        } finally {
+                          setSubmitting(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#E50914] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                    >
+                      {submitting ? "Ochilmoqda..." : "Topicni qayta ochish"}
+                    </button>
+                  )}
+                  <p className="text-xs text-text-secondary">
+                    Kino saytda chop etilishi uchun endi video fayl yuklang yoki Telegram storage xabar linkini ulang.
+                  </p>
+                </div>
               </div>
-              {createdStep.topicNotice && (
-                <div className="text-xs text-emerald-300/90">{createdStep.topicNotice}</div>
-              )}
-              <p className="text-xs text-text-secondary">
-                Kino saytda chop etilishi uchun endi video fayl yuklang yoki Telegram storage xabar linkini ulang.
-              </p>
-            </div>
-          </div>
+            );
+          })()}
         </div>
       ) : (
         <div className="space-y-5">

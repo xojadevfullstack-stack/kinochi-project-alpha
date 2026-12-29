@@ -1154,7 +1154,7 @@ async def open_movie_topic(
     else:
         try:
             from app.infrastructure.db.repositories.source_repository import SourceRepository
-            source_repo = SourceRepository(service.repository.session)
+            source_repo = SourceRepository(service.movie_repo.session)
             all_sources = await source_repo.get_all_sources()
             supergroup_sources = [s for s in all_sources if s.type == "superguruh" and s.chat_id]
             if supergroup_sources:
@@ -1177,20 +1177,7 @@ async def open_movie_topic(
     # 1. Create topic in Telegram
     thread_id = await telegram_client.create_forum_topic(chat_id=target_chat_id, name=topic_name)
 
-    # 2. Send intro message into topic
-    welcome_text = (
-        f"🎬 <b>{html.escape(movie.title)}</b>{year_str}\n"
-        f"🔑 <b>Kod:</b> <code>{movie.code}</code>\n\n"
-        f"⬇️ <i>Kino videosini shu yerga tashlang. Bot uni avtomatik saqlaydi va indekslaydi.</i>"
-    )
-    await telegram_client.send_topic_message(
-        chat_id=target_chat_id,
-        message_thread_id=thread_id,
-        text=welcome_text,
-        parse_mode="HTML",
-    )
-
-    # 3. Update movie source in DB
+    # 2. Persist movie source in DB BEFORE sending intro message so DB never loses thread_id
     updated_movie = await service.update_movie(
         movie_id=movie.id,
         source_chat_id=int(target_chat_id),
@@ -1199,7 +1186,7 @@ async def open_movie_topic(
 
     try:
         from app.infrastructure.db.repositories.source_repository import SourceRepository
-        source_repo = SourceRepository(service.repository.session)
+        source_repo = SourceRepository(service.movie_repo.session)
         existing_src = await source_repo.get_by_chat_and_topic(int(target_chat_id), thread_id)
         if not existing_src:
             await source_repo.create_source({
@@ -1208,9 +1195,25 @@ async def open_movie_topic(
                 "chat_id": int(target_chat_id),
                 "topic_id": thread_id,
             })
-            await service.repository.session.commit()
+        await service.movie_repo.session.commit()
     except Exception as e:
         logger.warning(f"Could not auto-register source record for movie: {e}")
+
+    # 3. Best-effort intro message into topic
+    welcome_text = (
+        f"🎬 <b>{html.escape(movie.title)}</b>{year_str}\n"
+        f"🔑 <b>Kod:</b> <code>{movie.code}</code>\n\n"
+        f"⬇️ <i>Kino videosini shu yerga tashlang. Bot uni avtomatik saqlaydi va indekslaydi.</i>"
+    )
+    try:
+        await telegram_client.send_topic_message(
+            chat_id=target_chat_id,
+            message_thread_id=thread_id,
+            text=welcome_text,
+            parse_mode="HTML",
+        )
+    except Exception as msg_err:
+        logger.warning("Intro message failed for movie %s topic %s: %s", movie.id, thread_id, msg_err)
 
     await delete_cache_pattern("cache:movies:*")
 
