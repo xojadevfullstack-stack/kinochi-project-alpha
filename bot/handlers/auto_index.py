@@ -15,6 +15,42 @@ from services.api_client import api_client
 
 router = Router()
 logger = logging.getLogger(__name__)
+_ACTIVE_FLUSH_TASKS: set[asyncio.Task] = set()
+
+
+def _register_flush_task(task: asyncio.Task) -> None:
+    _ACTIVE_FLUSH_TASKS.add(task)
+    task.add_done_callback(_ACTIVE_FLUSH_TASKS.discard)
+
+
+async def drain_active_flush_tasks(timeout: float = 15.0) -> None:
+    """Await in-flight auto_index batch tasks before shutting down the shared HTTP client."""
+    pending = [t for t in list(_ACTIVE_FLUSH_TASKS) if not t.done()]
+    if not pending:
+        return
+    try:
+        await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=timeout)
+    except asyncio.TimeoutError:
+        logger.warning("[AUTO_INDEX] Shutdown drain timed out after %.1fs with %d active task(s)", timeout, len(pending))
+
+
+async def _api_request_resilient(method: str, path: str, **kwargs):
+    """Call api_client.client, retrying once via a fresh httpx.AsyncClient if closed during shutdown."""
+    client = getattr(api_client, "client", None)
+    m_low = method.lower()
+    if client is not None and not getattr(client, "is_closed", False):
+        try:
+            return await getattr(client, m_low)(path, **kwargs)
+        except RuntimeError as exc:
+            if "client has been closed" not in str(exc).lower():
+                raise
+    base_url = str(getattr(client, "base_url", None) or getattr(api_client, "base_url", "") or settings.BACKEND_API_URL).rstrip("/")
+    raw_headers = getattr(client, "headers", None)
+    headers = dict(raw_headers) if raw_headers is not None else {}
+    if not headers and getattr(settings, "BOT_API_SECRET", ""):
+        headers["X-Bot-Secret"] = settings.BOT_API_SECRET
+    async with httpx.AsyncClient(base_url=base_url, timeout=25.0, headers=headers) as tmp_client:
+        return await getattr(tmp_client, m_low)(path, **kwargs)
 
 
 def _parse_int_list(val) -> list[int]:
@@ -463,7 +499,8 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
     )
     if should_precheck:
         try:
-            pre_resp = await api_client.client.post(
+            pre_resp = await _api_request_resilient(
+                "POST",
                 f"/movies/{movie['id']}/link-video",
                 params={"check_only": "true"},
                 json={
@@ -520,7 +557,7 @@ async def process_movie_message(message: Message, bot: Bot, movie: dict):
     # Link video to movie
     link_ok = False
     try:
-        resp = await api_client.client.post(f"/movies/{movie['id']}/link-video", json={
+        resp = await _api_request_resilient("POST", f"/movies/{movie['id']}/link-video", json={
             "message_id": storage_msg_id,
             "language": "O'zbekcha",
             "telegram_file_id": telegram_file_id,
@@ -622,7 +659,7 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
         season = next((s for s in seasons if s.get("season_number") == target_season_num), None)
         if not season:
             try:
-                resp = await api_client.client.post(f"/series/{series['id']}/seasons", json={
+                resp = await _api_request_resilient("POST", f"/series/{series['id']}/seasons", json={
                     "series_id": series['id'],
                     "season_number": target_season_num,
                     "title": f"Mavsum {target_season_num}",
@@ -648,7 +685,7 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
         else:
             # First season creation
             try:
-                resp = await api_client.client.post(f"/series/{series['id']}/seasons", json={
+                resp = await _api_request_resilient("POST", f"/series/{series['id']}/seasons", json={
                     "series_id": series['id'],
                     "season_number": 1,
                     "title": "Mavsum 1",
@@ -801,7 +838,7 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
         video_duration = getattr(msg.video, "duration", None) if msg.video else None
         ep_link_ok = False
         try:
-            resp = await api_client.client.post(f"/series/episodes/{ep_id}/link-video", json={
+            resp = await _api_request_resilient("POST", f"/series/episodes/{ep_id}/link-video", json={
                 "message_id": storage_msg_id,
                 "language": "O'zbekcha",
                 "telegram_file_id": telegram_file_id,
@@ -876,7 +913,7 @@ async def process_series_batch(messages: list[Message], bot: Bot, series: dict):
     expected_count = season.get("episode_count")
     if expected_count and len(reserved_episodes) >= expected_count and season.get("status") != "completed":
         try:
-            await api_client.client.put(f"/series/seasons/{season_id}", json={
+            await _api_request_resilient("PUT", f"/series/seasons/{season_id}", json={
                 "season_number": season.get("season_number"),
                 "title": season.get("title"),
                 "description": season.get("description"),
@@ -922,7 +959,7 @@ async def decide_topic(chat_id: int, topic_id: int) -> tuple[str, dict | None, s
     """
     async def _get(path: str):
         try:
-            return await api_client.client.get(f"{path}?chat_id={chat_id}&topic_id={topic_id}")
+            return await _api_request_resilient("GET", f"{path}?chat_id={chat_id}&topic_id={topic_id}")
         except Exception as e:
             logger.error(f"[AUTO_INDEX] by-source xatosi {path}: {e}")
             return None
@@ -1244,6 +1281,7 @@ async def enqueue_video_message(message: Message, bot: Bot):
         if batch.timer_task and not batch.timer_task.done():
             batch.timer_task.cancel()
         batch.timer_task = asyncio.create_task(flush_source_batch(source_key, bot, delay=0.0))
+        _register_flush_task(batch.timer_task)
     else:
         # Reset debounce timer
         if batch.timer_task and not batch.timer_task.done():
@@ -1252,6 +1290,7 @@ async def enqueue_video_message(message: Message, bot: Bot):
         debounce_idle = getattr(settings, "AUTO_INDEX_DEBOUNCE_SECONDS", DEBOUNCE_IDLE_SECONDS)
         delay = min(debounce_idle, remaining_max)
         batch.timer_task = asyncio.create_task(flush_source_batch(source_key, bot, delay=delay))
+        _register_flush_task(batch.timer_task)
 
 
 @router.message(F.video | F.document)

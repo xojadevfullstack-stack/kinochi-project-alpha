@@ -232,6 +232,11 @@ async def run_bot():
             set_bot_alive(False)
         except Exception:
             pass
+        try:
+            from handlers.auto_index import drain_active_flush_tasks
+            await drain_active_flush_tasks(timeout=15.0)
+        except Exception:
+            pass
         await api_client.close()
         await bot.session.close()
 
