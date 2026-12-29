@@ -2365,7 +2365,7 @@ async def process_donor_channel_requests() -> int:
         req_rows = (
             await db.execute(
                 sa_select(DonorChannelModel)
-                .where(DonorChannelModel.last_status.in_(("probe_requested", "scan_requested", "dry_run_requested", "restore_topic_requested")))
+                .where(DonorChannelModel.last_status.in_(("probe_requested", "scan_requested", "dry_run_requested", "restore_topic_requested", "inventory_requested")))
                 .order_by(DonorChannelModel.updated_at.asc())
                 .limit(2)
             )
@@ -2415,6 +2415,22 @@ async def process_donor_channel_requests() -> int:
                         d.last_status = "ready" if m_res["errors"] == 0 else "error"
                         d.last_error = m_res.get("last_error")
                         await db.commit()
+                    elif mode == "inventory_requested":
+                        from scraper.donor_inventory import collect_donor_2026_inventory, format_inventory_summary, load_db_match_index, send_inventory_report_to_admin
+
+                        ent = await _resolve_telethon_entity(client, d.channel_ref)
+                        db_idx = await load_db_match_index(db)
+                        inv = await collect_donor_2026_inventory(client, d, entity=ent, db_index=db_idx)
+                        sent = await send_inventory_report_to_admin(inv, db)
+                        d.telegram_chat_id = inv.get("telegram_chat_id") or d.telegram_chat_id
+                        d.forwards_allowed = inv.get("forwards_allowed")
+                        d.last_status = "ready"
+                        d.last_error = None if sent else "inventory_telegram_delivery_failed"
+                        await db.commit()
+                        await report_donor_live_activity(
+                            state="idle", donor=d, stage="2026 Inventar", progress_pct=0,
+                            last_summary=format_inventory_summary(inv).replace("\n", " | "),
+                        )
                     elif mode == "probe_requested":
                         ent = await _resolve_telethon_entity(client, d.channel_ref)
                         d.forwards_allowed = not bool(getattr(ent, "noforwards", False))
