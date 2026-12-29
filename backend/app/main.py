@@ -447,4 +447,6 @@ async def health_check(response: Response) -> dict:
         "bot_alive": is_bot_alive(),
         "auto_index": get_auto_index_diag(),
         "digest_loop": get_digest_loop_diag(),
+        "channel_announce_enabled": os.getenv("CHANNEL_ANNOUNCE_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"},
+        "channel_digest_enabled": os.getenv("CHANNEL_DIGEST_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"},
     }

@@ -884,6 +884,7 @@ async def _publish_forwarded_movie(
     from app.application.movies.service import MovieService
     from app.core.admission_gate import promote_to_published
     from app.core.cache import invalidate_media_cache
+    from app.core.channel_announcer import maybe_enqueue_channel_announcement
     from app.core.channel_digest import maybe_enqueue_channel_digest
     from app.infrastructure.db.models.movie import MovieModel
     from app.infrastructure.db.repositories.movie_repo import MovieRepositoryImpl
@@ -998,6 +999,7 @@ async def _publish_forwarded_movie(
         )
         if m_obj and not existing_movie_id:
             await promote_to_published(db, m_obj, source="donor_channel", source_key=f"{source_name}:{msg.id}")
+            await maybe_enqueue_channel_announcement(db, media_type="movie", media_id=movie_id)
             await maybe_enqueue_channel_digest(db, media_type="movie", media_id=movie_id)
         await db.commit()
         if allow_replace and old_storage_msg_id and int(old_storage_msg_id) != int(sent.id):
@@ -1075,6 +1077,7 @@ async def _publish_forwarded_series_episode(
     from app.application.series.series_service import SeriesService
     from app.core.admission_gate import promote_to_published
     from app.core.cache import invalidate_media_cache
+    from app.core.channel_announcer import maybe_enqueue_channel_announcement
     from app.core.channel_digest import maybe_enqueue_channel_digest
     from app.domain.series.entities import EpisodeCreate, SeasonCreate, SeriesCreate
     from app.infrastructure.db.models.series import EpisodeModel, SeasonModel, SeriesModel
@@ -1223,6 +1226,21 @@ async def _publish_forwarded_series_episode(
         if series_obj is not None and cascade_action == "create":
             await promote_to_published(db, series_obj, source="donor_channel", source_key=f"{source_name}:{msg.id}")
         if cascade_action == "create":
+            ep_row_ann = await db.get(EpisodeModel, ep_id)
+            ep_code_ann = str(getattr(ep_row_ann, "short_code", None) or getattr(ep_row_ann, "code", None) or f"s_{series_id}")
+            await maybe_enqueue_channel_announcement(
+                db,
+                media_type="series",
+                media_id=series_id,
+                season_number=s_num,
+                episode_number=ep_num,
+                episode_code=ep_code_ann,
+                tmdb_meta={
+                    "tmdb_status": meta.get("tmdb_status"),
+                    "in_production": bool(meta.get("in_production", False)),
+                    "last_air_date": meta.get("last_air_date"),
+                },
+            )
             await maybe_enqueue_channel_digest(
                 db, media_type="series", media_id=series_id, season_number=s_num, episode_number=ep_num
             )
