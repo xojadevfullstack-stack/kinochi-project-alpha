@@ -1630,6 +1630,7 @@ async def scan_donor_channel_with_client(
     meta_cache: dict[tuple[str, int | None, str], dict[str, Any]] = {}
     season_eps_cache: dict[tuple[str, int], set[int]] = {}
     seen_movie_tmdb_ids: set[int] = set()
+    seen_movie_ids: dict[int, int] = {}
     first_error_mid: int | None = None
     donor_key = int(getattr(donor, "id", 0) or 0)
     max_err_retries = max(1, int(os.getenv("DONOR_ERROR_MAX_RETRIES", "2") or "2"))
@@ -1786,9 +1787,25 @@ async def scan_donor_channel_with_client(
                 continue
 
         if tmdb_kind == "movie" and int(tmdb_id) in seen_movie_tmdb_ids:
-            skipped += 1
-            items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "already_exists_in_batch"})
-            continue
+            batch_mid = seen_movie_ids.get(int(tmdb_id))
+            batch_action = "skip_duplicate"
+            if db is not None and batch_mid:
+                from sqlalchemy import select as sa_select
+                from app.infrastructure.db.models.translation import MovieTranslationModel
+
+                ex_b_trs = (
+                    await db.execute(
+                        sa_select(MovieTranslationModel)
+                        .where(MovieTranslationModel.movie_id == int(batch_mid))
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalars().all()
+                batch_action, _, _ = _resolve_translation_cascade(list(ex_b_trs), parsed)
+            if batch_action not in ("upgrade_quality", "add_language"):
+                skipped += 1
+                items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "already_exists_in_batch"})
+                continue
+            meta = {**meta, "existing_movie_id": int(batch_mid), "cascade_action": batch_action}
 
         if tmdb_kind == "movie":
             rt_fit = classify_movie_runtime_fit(parsed.get("duration_minutes"), meta.get("runtime"))
@@ -1818,6 +1835,7 @@ async def scan_donor_channel_with_client(
             )
             if dup_size_id:
                 seen_movie_tmdb_ids.add(int(tmdb_id))
+                seen_movie_ids[int(tmdb_id)] = int(dup_size_id)
                 skipped += 1
                 items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": "already_exists"})
                 continue
@@ -1841,11 +1859,17 @@ async def scan_donor_channel_with_client(
                 from app.infrastructure.db.models.translation import MovieTranslationModel
 
                 ex_m_trs = (
-                    await db.execute(sa_select(MovieTranslationModel).where(MovieTranslationModel.movie_id == int(matched_mid)))
+                    await db.execute(
+                        sa_select(MovieTranslationModel)
+                        .where(MovieTranslationModel.movie_id == int(matched_mid))
+                        .execution_options(populate_existing=True)
+                    )
                 ).scalars().all()
                 movie_cascade_action, _, _ = _resolve_translation_cascade(list(ex_m_trs), parsed)
             if movie_cascade_action not in ("upgrade_quality", "add_language"):
                 seen_movie_tmdb_ids.add(int(tmdb_id))
+                if matched_mid:
+                    seen_movie_ids[int(tmdb_id)] = int(matched_mid)
                 skipped += 1
                 status_lbl = "lower_quality" if movie_cascade_action == "skip_lower_quality" else "already_exists"
                 items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "status": status_lbl})
@@ -1926,6 +1950,7 @@ async def scan_donor_channel_with_client(
             )
             _DONOR_MSG_FAIL_COUNTS.pop((donor_key, mid), None)
             seen_movie_tmdb_ids.add(int(tmdb_id))
+            seen_movie_ids[int(tmdb_id)] = int(movie_id)
             forwarded += 1
             donor.total_forwarded = int(donor.total_forwarded or 0) + 1
             items_out.append({"msg_id": mid, "title": meta.get("title") or parsed["title"], "movie_id": movie_id, "status": "forwarded"})
