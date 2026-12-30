@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.channel_announcer import _as_utc, detect_content_kind, format_episode_ranges
+from app.core.bot_failover import build_bot_redirect_url, get_backup_bot_token, should_retry_with_backup
 from app.core.config import settings
 from app.infrastructure.db.models.channel_digest import ChannelDigestEntryModel
 from app.infrastructure.db.models.movie import MovieModel
@@ -317,7 +318,7 @@ def build_digest_batches(
         body = "\n\n".join(_format_item_line(i, it) for i, it in group)
         text = f"{head}\n\n{body}{footer}"
         cols = resolve_digest_button_columns(len(group))
-        btns = [{"text": _build_button_text(i, it), "url": f"https://t.me/{clean_bot}?start={it.start_payload}"} for i, it in group]
+        btns = [{"text": _build_button_text(i, it), "url": build_bot_redirect_url(it.start_payload, bot_username=clean_bot)} for i, it in group]
         keyboard = [btns[i : i + cols] for i in range(0, len(btns), cols)]
         out.append((text, {"inline_keyboard": keyboard}, [it for _, it in group]))
     return out
@@ -543,6 +544,30 @@ async def _acquire_digest_advisory_lock(db: AsyncSession) -> bool:
         return True
 
 
+async def send_digest_with_failover(
+    *,
+    primary_token: str,
+    chat_id: str,
+    text: str,
+    reply_markup: dict[str, Any],
+    photo_bytes: Optional[bytes] = None,
+    poster_url: Optional[str] = None,
+) -> tuple[bool, Optional[int], Optional[str]]:
+    """Send channel digest with primary token, retrying with BACKUP_BOT_TOKEN on auth/ban errors."""
+    ok, msg_id, send_err = await _send_digest_telegram_message(
+        bot_token=primary_token, chat_id=chat_id, text=text, reply_markup=reply_markup, photo_bytes=photo_bytes, poster_url=poster_url,
+    )
+    if ok or not should_retry_with_backup(send_err):
+        return ok, msg_id, send_err
+    backup_tok = get_backup_bot_token()
+    if not backup_tok or backup_tok == primary_token:
+        return ok, msg_id, send_err
+    logger.warning("Channel digest primary bot failed (%s); retrying with BACKUP_BOT_TOKEN", send_err)
+    return await _send_digest_telegram_message(
+        bot_token=backup_tok, chat_id=chat_id, text=text, reply_markup=reply_markup, photo_bytes=photo_bytes, poster_url=poster_url,
+    )
+
+
 async def flush_due_channel_digest(
     db: AsyncSession, *, bot_token: Optional[str] = None, channel_id: Optional[str] = None, bot_username: Optional[str] = None,
     force: bool = False, now_utc: Optional[datetime] = None,
@@ -611,8 +636,8 @@ async def flush_due_channel_digest(
             subtitle=b_user,
         )
         first_url = next((v.poster_url for v in chunk_views if v.poster_url), None)
-        ok, msg_id, send_err = await _send_digest_telegram_message(
-            bot_token=tok,
+        ok, msg_id, send_err = await send_digest_with_failover(
+            primary_token=tok,
             chat_id=cid,
             text=text,
             reply_markup=markup,

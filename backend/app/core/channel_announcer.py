@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.bot_failover import build_bot_redirect_url, get_backup_bot_token, should_retry_with_backup
 from app.core.config import settings
 from app.infrastructure.db.models.channel_announcement import ChannelAnnouncementModel
 from app.infrastructure.db.models.movie import MovieModel
@@ -192,7 +193,8 @@ def build_channel_announcement_post(
     lines.append(footer)
 
     clean_bot = (bot_username or settings.BOT_USERNAME or "MediaPlusOfficialBot").strip().lstrip("@")
-    markup = {"inline_keyboard": [[{"text": "▶️ Tomosha qilish", "url": f"https://t.me/{clean_bot}?start={start_payload}"}]]}
+    watch_url = build_bot_redirect_url(start_payload, bot_username=clean_bot)
+    markup = {"inline_keyboard": [[{"text": "▶️ Tomosha qilish", "url": watch_url}]]}
     return "\n".join(lines), markup
 
 
@@ -425,6 +427,29 @@ async def _send_telegram_announcement(
         return False, None, f"HTTP {msg_resp.status_code}: {msg_resp.text[:180]}"
 
 
+async def send_announcement_with_failover(
+    *,
+    primary_token: str,
+    chat_id: str,
+    caption: str,
+    reply_markup: dict[str, Any],
+    poster_url: Optional[str] = None,
+) -> tuple[bool, Optional[int], Optional[str]]:
+    """Send channel announcement with primary token, retrying with BACKUP_BOT_TOKEN on auth/ban errors."""
+    ok, msg_id, err = await _send_telegram_announcement(
+        bot_token=primary_token, chat_id=chat_id, caption=caption, reply_markup=reply_markup, poster_url=poster_url,
+    )
+    if ok or not should_retry_with_backup(err):
+        return ok, msg_id, err
+    backup_tok = get_backup_bot_token()
+    if not backup_tok or backup_tok == primary_token:
+        return ok, msg_id, err
+    logger.warning("Channel announcement primary bot failed (%s); retrying with BACKUP_BOT_TOKEN", err)
+    return await _send_telegram_announcement(
+        bot_token=backup_tok, chat_id=chat_id, caption=caption, reply_markup=reply_markup, poster_url=poster_url,
+    )
+
+
 async def flush_due_channel_announcements(
     db: AsyncSession,
     *,
@@ -501,8 +526,8 @@ async def flush_due_channel_announcements(
             ann.status = "skipped"
             continue
 
-        ok, msg_id, err = await _send_telegram_announcement(
-            bot_token=tok, chat_id=cid, caption=caption, reply_markup=markup, poster_url=poster_url,
+        ok, msg_id, err = await send_announcement_with_failover(
+            primary_token=tok, chat_id=cid, caption=caption, reply_markup=markup, poster_url=poster_url,
         )
         if ok:
             ann.status = "sent"

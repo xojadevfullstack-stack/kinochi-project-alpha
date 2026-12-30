@@ -140,6 +140,9 @@ class Settings(BaseSettings):
 
     # ── Telegram (Phase 4+) ──────────────────────────────────────────
     BOT_TOKEN: str
+    BACKUP_BOT_TOKEN: str = ""
+    BACKUP_BOT_USERNAME: str = ""
+    CHANNEL_USE_REDIRECT_LINKS: bool = False
     STORAGE_CHANNEL_ID: str | int
     TELEGRAM_API_ID: int | None = None
     TELEGRAM_API_HASH: str = ""

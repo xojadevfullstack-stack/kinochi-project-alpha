@@ -14,6 +14,11 @@ from app.api.deps import get_db_session
 from app.api.v1.users import verify_bot_secret
 from app.infrastructure.db.models.user import UserModel
 from app.infrastructure.security.jwt_handler import create_access_token
+from app.core.bot_failover import (
+    get_all_bot_tokens,
+    is_backup_bot_configured,
+    resolve_active_bot,
+)
 from app.core.config import settings
 from app.api.limiter import limiter
 
@@ -115,12 +120,12 @@ def _resolve_social_links(bot_username: str) -> dict[str, str]:
 @router.get("/public-config")
 async def get_public_config():
     """Public non-secret bot and feature config consumed by the web frontend."""
-    raw_bot = (getattr(settings, "BOT_USERNAME", "") or "").strip().lstrip("@")
-    bot_username = "MediaPlusOfficialBot" if (not raw_bot or raw_bot.lower() == "kinochi_mvp_bot") else raw_bot
+    bot_username, _ = await resolve_active_bot()
     website_url = (getattr(settings, "WEBSITE_URL", "") or "https://kinochi-project-alpha.vercel.app").strip().rstrip("/")
     stream_enabled = bool(str(getattr(settings, "STREAM_SERVICE_URL", "") or "").strip())
     return {
         "bot_username": bot_username,
+        "backup_bot_configured": is_backup_bot_configured(),
         "website_url": website_url,
         "stream_enabled": stream_enabled,
         "social_links": _resolve_social_links(bot_username),
@@ -151,20 +156,25 @@ async def telegram_login_widget(
     sorted_items = sorted(data_dict.items(), key=lambda x: x[0])
     data_check_string = "\n".join([f"{k}={v}" for k, v in sorted_items])
 
-    # 3. Compute hash
-    bot_token = settings.BOT_TOKEN
-    if not bot_token:
+    # 3. Compute & verify hash against configured primary/backup bot tokens
+    bot_tokens = get_all_bot_tokens()
+    if not bot_tokens:
         raise HTTPException(status_code=500, detail="BOT_TOKEN not configured.")
-        
-    secret_key = hashlib.sha256(bot_token.encode('utf-8')).digest()
-    computed_hash = hmac.new(
-        secret_key, 
-        data_check_string.encode('utf-8'), 
-        hashlib.sha256
-    ).hexdigest()
+
+    hash_valid = any(
+        hmac.compare_digest(
+            hmac.new(
+                hashlib.sha256(tok.encode("utf-8")).digest(),
+                data_check_string.encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest(),
+            data.hash,
+        )
+        for tok in bot_tokens
+    )
 
     # 4. Compare hash securely
-    if not hmac.compare_digest(computed_hash, data.hash):
+    if not hash_valid:
         raise HTTPException(status_code=401, detail="Invalid hash.")
 
     # 5. Upsert user
@@ -225,25 +235,25 @@ async def telegram_webapp_initdata(
     sorted_items = sorted(parsed_data.items(), key=lambda x: x[0])
     data_check_string = "\n".join([f"{k}={v}" for k, v in sorted_items])
 
-    # 4. Compute hash
-    bot_token = settings.BOT_TOKEN
-    if not bot_token:
+    # 4. Compute & verify hash against configured primary/backup bot tokens
+    bot_tokens = get_all_bot_tokens()
+    if not bot_tokens:
         raise HTTPException(status_code=500, detail="BOT_TOKEN not configured.")
-        
-    secret_key = hmac.new(
-        "WebAppData".encode('utf-8'),
-        bot_token.encode('utf-8'),
-        hashlib.sha256
-    ).digest()
-    
-    computed_hash = hmac.new(
-        secret_key,
-        data_check_string.encode('utf-8'),
-        hashlib.sha256
-    ).hexdigest()
+
+    hash_valid = any(
+        hmac.compare_digest(
+            hmac.new(
+                hmac.new(b"WebAppData", tok.encode("utf-8"), hashlib.sha256).digest(),
+                data_check_string.encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest(),
+            received_hash,
+        )
+        for tok in bot_tokens
+    )
 
     # 5. Compare hash securely
-    if not hmac.compare_digest(computed_hash, received_hash):
+    if not hash_valid:
         raise HTTPException(status_code=401, detail="Invalid hash.")
 
     # 6. Extract user info and Upsert

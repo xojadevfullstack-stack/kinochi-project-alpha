@@ -7,6 +7,8 @@ BOT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 class Settings(BaseSettings):
     BOT_TOKEN: str = ""
+    BACKUP_BOT_TOKEN: str = ""
+    BACKUP_BOT_USERNAME: str = ""
     LEGACY_BOT_TOKEN: str = ""
     REDIRECT_CHANNEL_URL: str = ""
     BACKEND_API_URL: str = "http://127.0.0.1:8000/api/v1"
