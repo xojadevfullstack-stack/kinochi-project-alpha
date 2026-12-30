@@ -733,6 +733,12 @@ class TMDbClient:
             "tvdb_id": tvdb_id,
             "external_ids": ext_ids,
             "original_language": data.get("original_language"),
+            "origin_country": [str(c).upper() for c in (data.get("origin_country") or []) if c],
+            "production_country_codes": [
+                str(c.get("iso_3166_1")).upper()
+                for c in (data.get("production_countries") or [])
+                if isinstance(c, dict) and c.get("iso_3166_1")
+            ],
             "tmdb_status": data.get("status"),
             "release_date": release_date,
             "belongs_to_collection": data.get("belongs_to_collection"),

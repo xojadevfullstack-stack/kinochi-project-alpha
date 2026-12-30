@@ -51,9 +51,20 @@ export function inferAutoTaxonomy(details, categories = [], pages = [], mediaKin
   );
 
   const origLang = String(details?.original_language || "").trim().toLowerCase();
+  const countryCodes = new Set(
+    [
+      ...(Array.isArray(details?.production_country_codes) ? details.production_country_codes : []),
+      ...(Array.isArray(details?.origin_country) ? details.origin_country : []),
+    ]
+      .filter(Boolean)
+      .map((c) => String(c).trim().toUpperCase())
+  );
   const genreIds = Array.isArray(details?.tmdb_genre_ids) ? details.tmdb_genre_ids.map(Number) : [];
   const genresText = String(details?.genres || "").toLowerCase();
   const isAnim = genreIds.includes(16) || genresText.includes("animat") || genresText.includes("mult");
+  const isTurkish = origLang === "tr" || countryCodes.has("TR");
+  const indianLangs = new Set(["hi", "ta", "te", "ml", "kn", "pa", "bn", "mr", "ur"]);
+  const isIndian = indianLangs.has(origLang) || countryCodes.has("IN");
 
   const pageIds = new Set();
   let reason = "";
@@ -71,13 +82,27 @@ export function inferAutoTaxonomy(details, categories = [], pages = [], mediaKin
       _findByKeyword(pages, "title", ["multfilm"]) || _findByKeyword(pages, "slug", ["mult", "cartoon"]);
     if (cartoonPage) pageIds.add(cartoonPage);
     reason = "Multfilm / Animatsiya";
-  } else if (origLang === "ko") {
+  } else if (origLang === "ko" || countryCodes.has("KR")) {
     const doramaCat = _findByKeyword(categories, "name", ["dorama", "koreya"]);
     if (doramaCat) catIds.add(doramaCat);
     const doramaPage =
       _findByKeyword(pages, "title", ["dorama"]) || _findByKeyword(pages, "slug", ["dorama"]);
     if (doramaPage) pageIds.add(doramaPage);
     reason = "Dorama (Koreya)";
+  } else if (isTurkish) {
+    if (mediaKind === "tv") {
+      const turkSeriesCat = _findByKeyword(categories, "name", ["turk serial"]);
+      if (turkSeriesCat) catIds.add(turkSeriesCat);
+      reason = "Turk seriali";
+    } else {
+      const turkMovieCat = _findByKeyword(categories, "name", ["turk kino"]);
+      if (turkMovieCat) catIds.add(turkMovieCat);
+      reason = "Turk kinosi";
+    }
+  } else if (isIndian && mediaKind !== "tv") {
+    const hindMovieCat = _findByKeyword(categories, "name", ["hind kino"]);
+    if (hindMovieCat) catIds.add(hindMovieCat);
+    reason = "Hind kinosi";
   } else if (mediaKind === "tv") {
     const seriesPage =
       _findByKeyword(pages, "title", ["serial"]) || _findByKeyword(pages, "slug", ["series", "serial"]);

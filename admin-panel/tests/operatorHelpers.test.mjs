@@ -102,6 +102,46 @@ test("inferAutoTaxonomy selects anime/cartoon/dorama page and matching categorie
   );
   assert.equal(doramaRes.category_ids.includes(40), true);
   assert.deepEqual(doramaRes.page_ids, [9]);
+
+  const extCategories = [
+    ...categories,
+    { id: 37, name: "Hind kinolari" },
+    { id: 38, name: "Turk kinolari" },
+    { id: 39, name: "Turk seriallari" },
+  ];
+  const trMovie = inferAutoTaxonomy(
+    { original_language: "tr", tmdb_genre_ids: [18], genres: "Drama", suggested_category_ids: [] },
+    extCategories,
+    pages,
+    "movie"
+  );
+  assert.equal(trMovie.category_ids.includes(38), true);
+  assert.equal(trMovie.category_ids.includes(39), false);
+
+  const trSeries = inferAutoTaxonomy(
+    { original_language: "tr", tmdb_genre_ids: [18], genres: "Drama", suggested_category_ids: [] },
+    extCategories,
+    pages,
+    "tv"
+  );
+  assert.equal(trSeries.category_ids.includes(39), true);
+  assert.equal(trSeries.category_ids.includes(38), false);
+
+  const inMovie = inferAutoTaxonomy(
+    { original_language: "hi", tmdb_genre_ids: [28], genres: "Action", suggested_category_ids: [] },
+    extCategories,
+    pages,
+    "movie"
+  );
+  assert.equal(inMovie.category_ids.includes(37), true);
+
+  const inCountryMovie = inferAutoTaxonomy(
+    { original_language: "en", production_country_codes: ["IN"], genres: "Drama", suggested_category_ids: [] },
+    extCategories,
+    pages,
+    "movie"
+  );
+  assert.equal(inCountryMovie.category_ids.includes(37), true);
 });
 
 test("resolveMovieNextStep highlights missing video or missing topic clearly", () => {

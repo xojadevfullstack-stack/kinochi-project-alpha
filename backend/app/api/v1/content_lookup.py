@@ -141,20 +141,50 @@ async def get_content_details(
         details["release_year"] = current_year
     details["year"] = details["release_year"]
 
-    # 6. Match category IDs from database
+    # 6. Match category IDs from database (TMDb genres + origin language/country)
     suggested_category_ids: list[int] = []
+    orig_lang = str(details.get("original_language") or "").strip().lower()
+    country_codes = {
+        str(c).strip().upper()
+        for c in (details.get("production_country_codes") or []) + (details.get("origin_country") or [])
+        if c
+    }
+    is_tv = content_type in ("tv", "series")
     is_anime_content = content_type == "anime" or "anime" in (details.get("title") or "").lower() or "anime" in (details.get("original_title") or "").lower()
-    if uz_genres or is_anime_content:
+    is_turk_content = orig_lang == "tr" or "TR" in country_codes
+    is_indian_content = orig_lang in ("hi", "ta", "te", "ml", "kn", "pa", "bn", "mr", "ur") or "IN" in country_codes
+    is_korean_content = orig_lang == "ko" or "KR" in country_codes
+
+    if uz_genres or is_anime_content or is_turk_content or is_indian_content or is_korean_content:
         try:
-            stmt = select(CategoryModel.id, CategoryModel.name)
+            stmt = select(CategoryModel.id, CategoryModel.name, CategoryModel.slug)
             res = await db.execute(stmt)
-            for cat_id, cat_name in res.all():
+            rows = res.all()
+            by_slug = {(sl or "").strip().lower(): cid for cid, _nm, sl in rows}
+            by_name = {(nm or "").strip().lower(): cid for cid, nm, _sl in rows}
+            for cat_id, cat_name, _cat_slug in rows:
                 if is_anime_content and cat_name in ("Animatsiya", "Multfilm"):
                     continue
-                if cat_name in uz_genres:
+                if cat_name in uz_genres and cat_id not in suggested_category_ids:
                     suggested_category_ids.append(cat_id)
                 if is_anime_content and cat_name.lower() == "anime" and cat_id not in suggested_category_ids:
                     suggested_category_ids.append(cat_id)
+            if is_turk_content:
+                turk_id = (
+                    (by_slug.get("turk-seriallari") or by_name.get("turk seriallari"))
+                    if is_tv
+                    else (by_slug.get("turk-kinolari") or by_name.get("turk kinolari"))
+                )
+                if turk_id and turk_id not in suggested_category_ids:
+                    suggested_category_ids.append(turk_id)
+            if is_indian_content and not is_tv:
+                hind_id = by_slug.get("hind-kinolari") or by_name.get("hind kinolari")
+                if hind_id and hind_id not in suggested_category_ids:
+                    suggested_category_ids.append(hind_id)
+            if is_korean_content and is_tv and not is_anime_content:
+                dorama_id = by_slug.get("doramalar") or by_name.get("doramalar")
+                if dorama_id and dorama_id not in suggested_category_ids:
+                    suggested_category_ids.append(dorama_id)
         except Exception as e:
             logger.warning(f"Kategoriyalarni qidirishda xatolik: {e}")
     details["suggested_category_ids"] = suggested_category_ids

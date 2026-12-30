@@ -1404,7 +1404,22 @@ async def _build_tmdb_collection_preview(
             content_type=payload.content_type,
             pages=4,
         )
-        suggested_name = payload.country or str(payload.year or "TMDb saralash")
+        cc = (payload.country or "").strip().upper()
+        _country_names = {
+            ("TR", "movie"): "Turk kinolari",
+            ("TR", "series"): "Turk seriallari",
+            ("TR", "both"): "Turkiya kino va seriallari",
+            ("IN", "movie"): "Hind kinolari",
+            ("IN", "series"): "Hind seriallari",
+            ("IN", "both"): "Hind kino va seriallari",
+            ("KR", "movie"): "Koreya kinolari",
+            ("KR", "series"): "Doramalar",
+            ("KR", "both"): "Doramalar (Koreya)",
+            ("JP", "movie"): "Yaponiya kinolari",
+            ("JP", "series"): "Yaponiya seriallari",
+            ("JP", "both"): "Yaponiya kino va seriallari",
+        }
+        suggested_name = _country_names.get((cc, payload.content_type)) or payload.country or str(payload.year or "TMDb saralash")
         description, poster_url, banner_url = None, None, None
         category_type, is_franchise = "theme", False
 
@@ -1432,6 +1447,87 @@ async def _build_tmdb_collection_preview(
 
     matched_items, missing_items = [], []
     seen_local: set[tuple[str, int]] = set()
+    # For country mode, include local DB items already tagged with matching country categories
+    # because TMDb discover(pages=4) only returns ~80 globally popular titles (~20% DB overlap).
+    if payload.mode == "country" and payload.country:
+        from app.infrastructure.db.models.category import CategoryModel
+
+        cc = payload.country.strip().upper()
+        local_cat_slugs: list[str] = []
+        if cc == "TR":
+            if payload.content_type in ("movie", "both"):
+                local_cat_slugs.append("turk-kinolari")
+            if payload.content_type in ("series", "both"):
+                local_cat_slugs.append("turk-seriallari")
+        elif cc == "IN":
+            if payload.content_type in ("movie", "both"):
+                local_cat_slugs.append("hind-kinolari")
+        elif cc == "KR":
+            if payload.content_type in ("series", "both"):
+                local_cat_slugs.append("doramalar")
+        if local_cat_slugs:
+            if payload.content_type in ("movie", "both") and ("turk-kinolari" in local_cat_slugs or "hind-kinolari" in local_cat_slugs):
+                m_slugs = [s for s in local_cat_slugs if s in ("turk-kinolari", "hind-kinolari")]
+                m_q = (
+                    select(MovieModel)
+                    .join(MovieModel.categories)
+                    .where(CategoryModel.slug.in_(m_slugs))
+                    .distinct()
+                )
+                if payload.year:
+                    m_q = m_q.where(MovieModel.release_year == payload.year)
+                if payload.min_rating is not None:
+                    m_q = m_q.where(MovieModel.imdb_rating >= payload.min_rating)
+                for lm in (await db.execute(m_q)).scalars().all():
+                    if ("movie", lm.id) in seen_local:
+                        continue
+                    seen_local.add(("movie", lm.id))
+                    matched_items.append({
+                        "kind": "movie",
+                        "movie_id": lm.id,
+                        "series_id": None,
+                        "tmdb_id": lm.tmdb_id,
+                        "title": lm.title,
+                        "code": getattr(lm, "code", None),
+                        "release_year": lm.release_year,
+                        "poster_url": lm.poster_url,
+                        "publish_status": lm.publish_status,
+                        "role": "Category",
+                        "chronological_order": len(matched_items) + 1,
+                        "release_order": len(matched_items) + 1,
+                        "already_in_collection": lm.id in existing_movies,
+                    })
+            if payload.content_type in ("series", "both") and ("turk-seriallari" in local_cat_slugs or "doramalar" in local_cat_slugs):
+                s_slugs = [s for s in local_cat_slugs if s in ("turk-seriallari", "doramalar")]
+                s_q = (
+                    select(SeriesModel)
+                    .join(SeriesModel.categories)
+                    .where(CategoryModel.slug.in_(s_slugs))
+                    .distinct()
+                )
+                if payload.year:
+                    s_q = s_q.where(SeriesModel.release_year == payload.year)
+                if payload.min_rating is not None:
+                    s_q = s_q.where(SeriesModel.imdb_rating >= payload.min_rating)
+                for ls in (await db.execute(s_q)).scalars().all():
+                    if ("series", ls.id) in seen_local:
+                        continue
+                    seen_local.add(("series", ls.id))
+                    matched_items.append({
+                        "kind": "series",
+                        "movie_id": None,
+                        "series_id": ls.id,
+                        "tmdb_id": ls.tmdb_id,
+                        "title": ls.title,
+                        "code": f"s_{ls.id}",
+                        "release_year": ls.release_year,
+                        "poster_url": ls.poster_url,
+                        "publish_status": ls.publish_status,
+                        "role": "Category",
+                        "chronological_order": len(matched_items) + 1,
+                        "release_order": len(matched_items) + 1,
+                        "already_in_collection": ls.id in existing_series,
+                    })
     for idx, entry in enumerate(raw_items, start=1):
         tid = int(entry["tmdb_id"])
         ctype = entry.get("content_type", "movie")
