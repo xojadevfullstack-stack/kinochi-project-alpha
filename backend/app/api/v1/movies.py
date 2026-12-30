@@ -448,9 +448,13 @@ async def get_movie_by_source(
     res_m = await db.execute(stmt_movies)
     movie_models = list(res_m.scalars().all())
 
-    # 2. Ushbu chat_id va topic_id ga biriktirilgan seriallar bormi-yo'qligini tekshiramiz
+    # 2. Ushbu chat_id va topic_id ga biriktirilgan REAL seriallar bormi-yo'qligini tekshiramiz
+    #    (open-topic kinolar uchun ham series_sources yozuvi yaratadi, shu sababli SeriesModel bilan join qilamiz)
+    from app.infrastructure.db.models.series import SeriesModel
+
     stmt_series = (
-        select(SourceModel)
+        select(SeriesModel)
+        .join(SourceModel, SeriesModel.source_id == SourceModel.id)
         .where(
             SourceModel.chat_id == chat_id,
             SourceModel.topic_id == topic_id,
