@@ -13,6 +13,7 @@ import { getPublicConfig, DEFAULT_SOCIAL_LINKS, PublicConfig } from "@/lib/api";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
 import TopRouteLoader from "@/components/TopRouteLoader";
 import WinterAtmosphere from "@/components/WinterAtmosphere";
+import YearReviewGate from "@/components/year-review/YearReviewGate";
 import Script from "next/script";
 
 const inter = Inter({ subsets: ["latin", "cyrillic"], variable: '--font-inter' });
@@ -78,6 +79,7 @@ export default async function RootLayout({
         <AuthProvider initialBotUsername={publicConfig.bot_username} initialStreamEnabled={publicConfig.stream_enabled}>
           <BreadcrumbProvider>
             <WinterAtmosphere />
+            <YearReviewGate />
             <TopRouteLoader />
             <TelegramInit />
             <Navbar pages={[]} socialLinks={publicConfig.social_links} />

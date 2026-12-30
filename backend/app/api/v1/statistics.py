@@ -6,11 +6,18 @@ from pydantic import BaseModel
 from sqlalchemy import select, func, desc, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db_session, get_current_admin
+from app.api.deps import get_db_session, get_current_admin, get_current_user_optional
 from app.api.v1.donor_channels import DonorLiveActivityResponse, get_donor_live_activity
 from app.api.limiter import limiter
 from app.core.analytics import get_analytics_overview, record_media_view
 from app.core.cache import get_cache, set_cache
+from app.core.year_review import (
+    TASHKENT_TZ,
+    get_personal_year_review,
+    get_platform_year_review,
+    get_year_review_window,
+    is_year_review_open,
+)
 from app.infrastructure.db.models.content_request import ContentRequestModel
 from app.infrastructure.db.models.donor_channel import DonorChannelModel
 from app.infrastructure.db.models.ingest_item import IngestItemModel
@@ -440,4 +447,59 @@ async def get_action_center(
             }
             for r in missed_rows
         ],
+    }
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@router.get("/year-review/{year}")
+async def get_year_review(
+    year: int,
+    preview: bool = Query(False),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: dict | None = Depends(get_current_user_optional),
+) -> dict[str, Any]:
+    """Return Year-End Review ('2026-yil sarhisobi') gated strictly to after New Year (Tashkent UTC+5)."""
+    now_utc = _utcnow()
+    unlock_at, window_end = get_year_review_window(year)
+    now_tk = (now_utc if now_utc.tzinfo else now_utc.replace(tzinfo=timezone.utc)).astimezone(TASHKENT_TZ)
+
+    preview_allowed = False
+    if preview and current_user and current_user.get("user_id"):
+        is_adm = (
+            await session.execute(
+                select(UserModel.is_admin).where(UserModel.id == int(current_user["user_id"]))
+            )
+        ).scalar_one_or_none()
+        preview_allowed = bool(is_adm)
+
+    if now_tk < unlock_at and not preview_allowed:
+        return {
+            "year": year,
+            "unlocked": False,
+            "auto_open": False,
+            "mode": "locked",
+            "unlock_at": unlock_at.isoformat(),
+            "window_end": window_end.isoformat(),
+            "platform": None,
+            "personal": None,
+        }
+
+    auto_open = is_year_review_open(year, now_utc) or preview_allowed
+    platform = await get_platform_year_review(session, year)
+    personal = None
+    if current_user and current_user.get("user_id"):
+        personal = await get_personal_year_review(session, int(current_user["user_id"]), year)
+
+    return {
+        "year": year,
+        "unlocked": True,
+        "auto_open": auto_open,
+        "mode": "personal" if personal and personal.get("total_items", 0) > 0 else "guest",
+        "unlock_at": unlock_at.isoformat(),
+        "window_end": window_end.isoformat(),
+        "platform": platform,
+        "personal": personal,
     }
