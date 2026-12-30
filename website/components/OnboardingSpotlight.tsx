@@ -35,7 +35,7 @@ const TOUR_STEPS: TourStep[] = [
   },
   {
     badge: "Bo'limlar",
-    title: "Barcha kategoriyalar bitta menyuda",
+    title: "Barcha janrlar bitta menyuda",
     description:
       "Menyu orqali Kinolar, Seriallar, To'plamlar, Premyeralar hamda film buyurtma berish bo'limiga o'ting.",
     selectors: ['button[aria-label="Menyuni ochish"]'],

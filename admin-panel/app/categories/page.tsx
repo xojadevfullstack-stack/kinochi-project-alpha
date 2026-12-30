@@ -28,7 +28,7 @@ export default function CategoriesPage() {
       setErrorMsg(null);
     } catch (e: any) {
       console.error("Xato:", e);
-      setErrorMsg(e.message || "Kategoriyalarni yuklashda xatolik yuz berdi");
+      setErrorMsg(e.message || "Janrlarni yuklashda xatolik yuz berdi");
     } finally {
       setLoading(false);
     }
@@ -79,8 +79,8 @@ export default function CategoriesPage() {
       {/* Title */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-text-primary tracking-tight">Kategoriyalar</h1>
-          <p className="text-xs sm:text-sm text-text-secondary mt-1">Janrlar va toifalarni boshqarish</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-text-primary tracking-tight">Janrlar</h1>
+          <p className="text-xs sm:text-sm text-text-secondary mt-1">Janrlar va yo&apos;nalishlarni boshqarish</p>
         </div>
       </div>
       
@@ -90,7 +90,7 @@ export default function CategoriesPage() {
           <span className="material-symbols-outlined text-primary-container">
             {editingId ? "edit" : "add_circle"}
           </span>
-          {editingId ? "Kategoriyani tahrirlash" : "Yangi Kategoriya qo'shish"}
+          {editingId ? "Janrni tahrirlash" : "Yangi Janr qo'shish"}
         </h2>
 
         <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 items-end">
@@ -126,7 +126,7 @@ export default function CategoriesPage() {
                 checked={form.is_active} 
                 onChange={e => setForm({...form, is_active: e.target.checked})} 
               />
-              Faol kategoriya
+              Faol janr
             </label>
           </div>
 
@@ -153,7 +153,7 @@ export default function CategoriesPage() {
       {/* Categories Table */}
       <div className="metric-card rounded-2xl overflow-hidden shadow-xl">
         <div className="p-4 sm:p-5 border-b border-white/5 bg-[#1a0908]/80 flex items-center justify-between">
-          <h3 className="font-display font-bold text-base sm:text-lg text-text-primary">Kategoriyalar ro'yxati ({categories.length})</h3>
+          <h3 className="font-display font-bold text-base sm:text-lg text-text-primary">Janrlar ro'yxati ({categories.length})</h3>
         </div>
 
         <div className="overflow-x-auto custom-scrollbar">
@@ -192,7 +192,7 @@ export default function CategoriesPage() {
               ))}
               {categories.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-6 py-8 text-center text-text-secondary">Hech qanday kategoriya topilmadi</td>
+                  <td colSpan={5} className="px-6 py-8 text-center text-text-secondary">Hech qanday janr topilmadi</td>
                 </tr>
               )}
             </tbody>

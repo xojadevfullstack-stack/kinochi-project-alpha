@@ -70,7 +70,7 @@ const ISSUE_FILTERS = [
   { id: "missing_video", label: "Videosi yo'q", icon: "videocam_off", color: "text-rose-400 border-rose-500/30 bg-rose-500/10" },
   { id: "missing_poster", label: "Posteri yo'q / xato", icon: "broken_image", color: "text-red-400 border-red-500/30 bg-red-500/10" },
   { id: "missing_description", label: "Tasnifi yo'q / qisqa", icon: "description", color: "text-amber-300 border-amber-500/30 bg-amber-500/10" },
-  { id: "missing_categories", label: "Kategoriya yo'q", icon: "category", color: "text-purple-400 border-purple-500/30 bg-purple-500/10" },
+  { id: "missing_categories", label: "Janr yo'q", icon: "category", color: "text-purple-400 border-purple-500/30 bg-purple-500/10" },
   { id: "missing_genres", label: "Janrlari yo'q", icon: "theater_comedy", color: "text-pink-400 border-pink-500/30 bg-pink-500/10" },
   { id: "missing_trailer", label: "Treyler yo'q", icon: "movie", color: "text-sky-400 border-sky-500/30 bg-sky-500/10" },
   { id: "missing_tmdb", label: "TMDb ulanmagan", icon: "sync_problem", color: "text-blue-400 border-blue-500/30 bg-blue-500/10" },
@@ -750,7 +750,7 @@ export default function AuditPage() {
             }`}
           >
             <div className="flex items-center justify-between text-purple-400 mb-1">
-              <span className="text-xs font-semibold">Kategoriya yo'q</span>
+              <span className="text-xs font-semibold">Janr yo'q</span>
               <span className="material-symbols-outlined text-base">category</span>
             </div>
             <div className="text-xl sm:text-2xl font-black font-mono text-text-primary">
@@ -948,7 +948,7 @@ export default function AuditPage() {
                               • {item.categories.map((c) => c.name).join(", ")}
                             </span>
                           ) : (
-                            <span className="text-rose-400 font-semibold">• Kategoriya belgilanmagan</span>
+                            <span className="text-rose-400 font-semibold">• Janr belgilanmagan</span>
                           )}
                         </div>
 
@@ -1659,7 +1659,7 @@ export default function AuditPage() {
               {/* Categories Checkboxes */}
               <div>
                 <label className="block text-xs font-semibold text-text-secondary mb-1">
-                  Kategoriyalar
+                  Janrlar
                 </label>
                 <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto custom-scrollbar p-2 bg-surface-container-high rounded-xl border border-white/5">
                   {categories.map((c) => {

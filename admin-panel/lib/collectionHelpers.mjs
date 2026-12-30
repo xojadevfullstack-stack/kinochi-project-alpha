@@ -104,3 +104,34 @@ export function filterCollectionItemsByQuery(items, query) {
     return title.includes(q) || code.includes(q) || note.includes(q);
   });
 }
+
+/**
+ * Toggle a collection ID in a selected ID list without mutating the input.
+ * @param {number[]} ids
+ * @param {number} targetId
+ * @returns {number[]}
+ */
+export function toggleCollectionId(ids, targetId) {
+  const list = Array.isArray(ids) ? ids : [];
+  return list.includes(targetId)
+    ? list.filter((x) => x !== targetId)
+    : [...list, targetId];
+}
+
+/**
+ * Filter collections by name or slug case-insensitively.
+ * @template {{ name?: string | null, slug?: string | null }} T
+ * @param {T[]} collections
+ * @param {string} query
+ * @returns {T[]}
+ */
+export function filterCollectionsByQuery(collections, query) {
+  if (!Array.isArray(collections)) return [];
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return collections;
+  return collections.filter((col) => {
+    const name = String(col?.name || "").toLowerCase();
+    const slug = String(col?.slug || "").toLowerCase();
+    return name.includes(q) || slug.includes(q);
+  });
+}

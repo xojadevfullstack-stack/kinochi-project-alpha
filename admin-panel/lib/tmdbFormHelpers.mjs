@@ -175,7 +175,7 @@ export function validateMovieFormClient(form) {
   const genres = String(form?.genres || "").trim();
   const catCount = Array.isArray(form?.category_ids) ? form.category_ids.length : 0;
   if (!genres && catCount === 0) {
-    errors.genres = "Kamida bitta janr yozing yoki kategoriya tanlang.";
+    errors.genres = "Kamida bitta janr yozing yoki ro'yxatdan tanlang.";
   }
 
   const maxYear = new Date().getFullYear() + 5;

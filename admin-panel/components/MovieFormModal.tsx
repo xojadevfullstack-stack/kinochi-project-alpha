@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import DraggableModal from "@/components/DraggableModal";
+import CollectionPickerField from "@/components/CollectionPickerField";
 import { fetchApi, fetchApiUpload } from "@/lib/api";
 import {
   normalizeTmdbId,
@@ -94,6 +95,8 @@ export default function MovieFormModal({
   const [posterDragOver, setPosterDragOver] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [autoTaxonomyHint, setAutoTaxonomyHint] = useState<string | null>(null);
+  const [selectedCollectionIds, setSelectedCollectionIds] = useState<number[]>([]);
+  const [collectionsDirty, setCollectionsDirty] = useState(false);
   const posterInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -110,6 +113,25 @@ export default function MovieFormModal({
       setFillEmptyOnly(false);
       setShowAdvanced(false);
       setAutoTaxonomyHint(null);
+      setSelectedCollectionIds([]);
+      setCollectionsDirty(false);
+      if (editingId) {
+        let active = true;
+        fetchApi(`/collections/admin/memberships?movie_id=${editingId}`)
+          .then((res) => {
+            if (active && Array.isArray(res?.collection_ids)) {
+              setSelectedCollectionIds(res.collection_ids);
+            }
+          })
+          .catch((err: any) => {
+            if (active) {
+              setErrorMsg(err?.message || "Mavjud to'plamlarni yuklashda xatolik.");
+            }
+          });
+        return () => {
+          active = false;
+        };
+      }
     }
   }, [isOpen, editingId, initialState]);
 
@@ -293,6 +315,15 @@ export default function MovieFormModal({
           method: "PUT",
           body: JSON.stringify(payload),
         });
+        if (collectionsDirty) {
+          await fetchApi("/collections/admin/memberships", {
+            method: "PUT",
+            body: JSON.stringify({
+              movie_id: editingId,
+              collection_ids: selectedCollectionIds,
+            }),
+          });
+        }
         onSaved(updated, false);
         onClose();
       } else {
@@ -300,6 +331,20 @@ export default function MovieFormModal({
           method: "POST",
           body: JSON.stringify(payload),
         });
+        let collectionNotice = "";
+        if (created?.id && selectedCollectionIds.length > 0) {
+          try {
+            await fetchApi("/collections/admin/memberships", {
+              method: "PUT",
+              body: JSON.stringify({
+                movie_id: created.id,
+                collection_ids: selectedCollectionIds,
+              }),
+            });
+          } catch (colErr: any) {
+            collectionNotice = `To'plamga biriktirilmadi: ${colErr.message}`;
+          }
+        }
         let topicNotice = "";
         if (autoOpenTopic && created?.id) {
           try {
@@ -316,12 +361,13 @@ export default function MovieFormModal({
             topicNotice = `Topic ochilmadi: ${topicErr.message}`;
           }
         }
-        onSaved(created, true, topicNotice);
+        const combinedNotice = [topicNotice, collectionNotice].filter(Boolean).join(" ");
+        onSaved(created, true, combinedNotice);
         setCreatedStep({
           id: created.id,
           code: created.code,
           title: created.title,
-          topicNotice,
+          topicNotice: combinedNotice,
         });
       }
     } catch (err: any) {
@@ -407,28 +453,36 @@ export default function MovieFormModal({
       {createdStep ? (
         <div className="space-y-4 py-2">
           {(() => {
-            const topicFailed = Boolean(createdStep.topicNotice && createdStep.topicNotice.startsWith("Topic ochilmadi:"));
+            const topicFailed = Boolean(
+              createdStep.topicNotice &&
+              createdStep.topicNotice.includes("Topic ochilmadi:")
+            );
+            const collectionFailed = Boolean(
+              createdStep.topicNotice &&
+              createdStep.topicNotice.includes("To'plamga biriktirilmadi:")
+            );
+            const hasWarning = topicFailed || collectionFailed;
             return (
               <div
                 className={`p-4 rounded-2xl border flex items-start gap-3 ${
-                  topicFailed
+                  hasWarning
                     ? "bg-red-500/10 border-[#E50914]/40"
                     : "bg-emerald-500/10 border-emerald-500/30"
                 }`}
               >
                 <span
                   className={`material-symbols-outlined text-2xl shrink-0 ${
-                    topicFailed ? "text-[#E50914]" : "text-emerald-400"
+                    hasWarning ? "text-[#E50914]" : "text-emerald-400"
                   }`}
                 >
-                  {topicFailed ? "error" : "check_circle"}
+                  {hasWarning ? "error" : "check_circle"}
                 </span>
-                <div className={`text-sm space-y-2 flex-1 ${topicFailed ? "text-red-200" : "text-emerald-200"}`}>
+                <div className={`text-sm space-y-2 flex-1 ${hasWarning ? "text-red-200" : "text-emerald-200"}`}>
                   <div className="font-bold">
                     {createdStep.title} — Kod: <code className="bg-black/40 px-2 py-0.5 rounded">#{createdStep.code}</code>
                   </div>
                   {createdStep.topicNotice && (
-                    <div className={`text-xs ${topicFailed ? "text-red-300" : "text-emerald-300/90"}`}>
+                    <div className={`text-xs ${hasWarning ? "text-red-300" : "text-emerald-300/90"}`}>
                       {createdStep.topicNotice}
                     </div>
                   )}
@@ -767,7 +821,7 @@ export default function MovieFormModal({
             {/* Trailer + Genres */}
             <div>
               <label className="block text-xs font-medium text-text-secondary mb-1">
-                Janrlar *
+                Janrlar (matn) *
               </label>
               <input
                 type="text"
@@ -947,10 +1001,10 @@ export default function MovieFormModal({
               </div>
             )}
 
-            {/* Categories */}
+            {/* Genres */}
             <div className="md:col-span-2">
               <label className="block text-xs font-medium text-text-secondary mb-1.5">
-                Kategoriyalar
+                Janrlar
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {categories.map((c) => {
@@ -979,6 +1033,16 @@ export default function MovieFormModal({
                 })}
               </div>
             </div>
+
+            {/* Collections */}
+            <CollectionPickerField
+              selectedIds={selectedCollectionIds}
+              onChange={(nextIds) => {
+                setSelectedCollectionIds(nextIds);
+                setCollectionsDirty(true);
+              }}
+              disabled={submitting}
+            />
 
             {/* Pages */}
             <div className="md:col-span-2">

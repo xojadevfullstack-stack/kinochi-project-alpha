@@ -233,7 +233,7 @@ def evaluate_movie_issues(movie: MovieModel) -> tuple[dict[str, bool], list[Issu
     if not has_genres:
         issues.append(IssueBadge(code="missing_genres", label="Janrlari yo'q", severity="warning"))
     if not has_categories:
-        issues.append(IssueBadge(code="missing_categories", label="Kategoriya yo'q", severity="warning"))
+        issues.append(IssueBadge(code="missing_categories", label="Janr yo'q", severity="warning"))
     if not has_trailer:
         issues.append(IssueBadge(code="missing_trailer", label="Treyler yo'q", severity="info"))
     if not has_tmdb:
@@ -294,7 +294,7 @@ def evaluate_series_issues(s: SeriesModel) -> tuple[dict[str, bool], list[IssueB
     if not has_desc:
         issues.append(IssueBadge(code="missing_description", label="Tasnifi yo'q / qisqa", severity="warning"))
     if not has_categories:
-        issues.append(IssueBadge(code="missing_categories", label="Kategoriya yo'q", severity="warning"))
+        issues.append(IssueBadge(code="missing_categories", label="Janr yo'q", severity="warning"))
     if not has_trailer:
         issues.append(IssueBadge(code="missing_trailer", label="Treyler yo'q", severity="info"))
     if not has_tmdb:
@@ -644,7 +644,7 @@ async def autofix_item_from_tmdb(
                         break
             if matched:
                 movie.categories = matched
-                fixed_fields.append("Kategoriyalar")
+                fixed_fields.append("Janrlar")
 
         await db.commit()
         if "Poster" in fixed_fields or "TMDb ID" in fixed_fields:
@@ -735,7 +735,7 @@ async def autofix_item_from_tmdb(
                         break
             if matched:
                 series.categories = matched
-                fixed_fields.append("Kategoriyalar")
+                fixed_fields.append("Janrlar")
 
         await db.commit()
         if "Poster" in fixed_fields or "TMDb ID" in fixed_fields:

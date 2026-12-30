@@ -470,7 +470,7 @@ function MoviesPageContent() {
               onChange={(e) => setSelectedCategory(e.target.value)}
               className="bg-surface-container-lowest border border-white/10 rounded-xl px-3 py-2 text-xs text-text-primary focus:border-primary-container focus:outline-none min-h-[38px]"
             >
-              <option value="">Barcha kategoriyalar</option>
+              <option value="">Barcha janrlar</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}

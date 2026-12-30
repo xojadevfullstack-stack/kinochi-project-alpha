@@ -693,7 +693,7 @@ export default function SeriesFormModal({
             )}
 
             <div className="md:col-span-2">
-              <label className="block text-xs text-text-secondary mb-1.5">Kategoriyalar</label>
+              <label className="block text-xs text-text-secondary mb-1.5">Janrlar</label>
               <div className="flex flex-wrap gap-1.5">
                 {categories.map((c) => {
                   const checked = form.category_ids.includes(c.id);

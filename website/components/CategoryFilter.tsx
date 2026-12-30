@@ -135,7 +135,7 @@ export default function CategoryFilter({ categories, currentCategory, baseUrl }:
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-[22px] text-slate-600 dark:text-text-secondary">tune</span>
                 <h3 className="font-extrabold text-lg sm:text-xl text-slate-900 dark:text-text-primary">
-                  Janrlar va kategoriyalar
+                  Barcha janrlar
                 </h3>
               </div>
               <button 
@@ -217,7 +217,7 @@ export default function CategoryFilter({ categories, currentCategory, baseUrl }:
 
             {/* Modal Footer */}
             <div className="pt-3 mt-2 border-t border-slate-200 dark:border-white/10 flex items-center justify-between text-xs text-slate-500 dark:text-text-secondary shrink-0">
-              <span>Jami {categories.length} ta kategoriya</span>
+              <span>Jami {categories.length} ta janr</span>
             </div>
           </div>
         </div>

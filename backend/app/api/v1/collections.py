@@ -176,6 +176,12 @@ class BatchCollectionItemsRequest(BaseModel):
     items: list[BatchCollectionItemEntry]
 
 
+class SyncCollectionMembershipsRequest(BaseModel):
+    movie_id: int | None = None
+    series_id: int | None = None
+    collection_ids: list[int] = []
+
+
 def normalize_collection_category(
     category_type: str | None,
     is_franchise: bool | None = None,
@@ -357,6 +363,117 @@ async def list_collections_admin(
         category_type=category_type,
         published_items_only=False,
     )
+
+
+@router.get("/admin/memberships")
+async def get_item_collection_memberships_admin(
+    movie_id: int | None = Query(None),
+    series_id: int | None = Query(None),
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Return all collection IDs containing the given movie or series (Admin only)."""
+    if (movie_id is None) == (series_id is None):
+        raise HTTPException(
+            status_code=400,
+            detail="movie_id yoki series_id dan faqat bittasi ko'rsatilishi kerak",
+        )
+    col_filter = (
+        CollectionItemModel.movie_id == movie_id
+        if movie_id is not None
+        else CollectionItemModel.series_id == series_id
+    )
+    rows = (
+        await db.execute(
+            select(CollectionItemModel.id, CollectionItemModel.collection_id)
+            .where(col_filter)
+            .order_by(CollectionItemModel.collection_id.asc(), CollectionItemModel.id.asc())
+        )
+    ).all()
+    return {
+        "collection_ids": [row.collection_id for row in rows],
+        "items": [{"id": row.id, "collection_id": row.collection_id} for row in rows],
+    }
+
+
+@router.put("/admin/memberships")
+async def sync_item_collection_memberships_admin(
+    payload: SyncCollectionMembershipsRequest,
+    db: AsyncSession = Depends(get_db_session),
+    admin: dict = Depends(get_current_admin),
+):
+    """Sync which collections contain a movie or series in one transaction (Admin only)."""
+    if (payload.movie_id is None) == (payload.series_id is None):
+        raise HTTPException(
+            status_code=400,
+            detail="movie_id yoki series_id dan faqat bittasi ko'rsatilishi kerak",
+        )
+
+    if payload.movie_id is not None:
+        if not await db.get(MovieModel, payload.movie_id):
+            raise HTTPException(status_code=404, detail="Kino topilmadi")
+        col_filter = CollectionItemModel.movie_id == payload.movie_id
+    else:
+        if not await db.get(SeriesModel, payload.series_id):
+            raise HTTPException(status_code=404, detail="Serial topilmadi")
+        col_filter = CollectionItemModel.series_id == payload.series_id
+
+    target_ids = list(dict.fromkeys(int(cid) for cid in payload.collection_ids))
+    valid_target_ids: set[int] = set()
+    if target_ids:
+        found = (
+            await db.execute(select(CollectionModel.id).where(CollectionModel.id.in_(target_ids)))
+        ).scalars().all()
+        valid_target_ids = set(found)
+
+    existing_rows = (
+        await db.execute(select(CollectionItemModel).where(col_filter))
+    ).scalars().all()
+    existing_by_col = {r.collection_id: r for r in existing_rows}
+
+    to_remove = [r for cid, r in existing_by_col.items() if cid not in valid_target_ids]
+    for row in to_remove:
+        await db.delete(row)
+
+    to_add_ids = [cid for cid in target_ids if cid in valid_target_ids and cid not in existing_by_col]
+    added = 0
+    if to_add_ids:
+        max_rows = (
+            await db.execute(
+                select(
+                    CollectionItemModel.collection_id,
+                    func.coalesce(func.max(CollectionItemModel.chronological_order), 0),
+                    func.coalesce(func.max(CollectionItemModel.release_order), 0),
+                )
+                .where(CollectionItemModel.collection_id.in_(to_add_ids))
+                .group_by(CollectionItemModel.collection_id)
+            )
+        ).all()
+        order_map = {r[0]: (int(r[1]), int(r[2])) for r in max_rows}
+        for cid in to_add_ids:
+            max_c, max_r = order_map.get(cid, (0, 0))
+            db.add(
+                CollectionItemModel(
+                    collection_id=cid,
+                    movie_id=payload.movie_id,
+                    series_id=payload.series_id,
+                    chronological_order=max_c + 1,
+                    release_order=max_r + 1,
+                    is_locked=True,
+                )
+            )
+            added += 1
+
+    await db.commit()
+    await delete_cache_pattern("cache:collections:*")
+    await delete_cache_pattern("cache:pages:*")
+    final_ids = sorted((set(existing_by_col.keys()) - {r.collection_id for r in to_remove}) | set(to_add_ids))
+    return {
+        "success": True,
+        "added": added,
+        "removed": len(to_remove),
+        "collection_ids": final_ids,
+    }
 
 
 @router.get("/admin/{collection_id}/detail", response_model=CollectionDetailResponse)

@@ -71,7 +71,7 @@ export default function Sidebar({ isOpen = false, onClose, onOpenQuickSearch }: 
         { name: "Kinolar", href: "/movies", icon: "movie" },
         { name: "Seriallar", href: "/series", icon: "live_tv" },
         { name: "To'plam & Xrono", href: "/collections", icon: "auto_awesome_motion" },
-        { name: "Kategoriyalar", href: "/categories", icon: "category" },
+        { name: "Janrlar", href: "/categories", icon: "category" },
         { name: "Sahifalar", href: "/pages", icon: "pages" },
         { name: "Kino So'rovlari", href: "/requests", icon: "add_to_queue" },
       ],

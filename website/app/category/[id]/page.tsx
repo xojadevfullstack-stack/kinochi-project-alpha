@@ -31,8 +31,8 @@ export async function generateMetadata({ params }: { params: { id: string } }): 
   }
   
   return {
-    title: "Kategoriya - MediaPlus",
-    description: "MediaPlus - Kategoriya bo'yicha kinolar",
+    title: "Janr - MediaPlus",
+    description: "MediaPlus - Janr bo'yicha kinolar",
   };
 }
 
@@ -46,7 +46,7 @@ export default async function CategoryPage({
   let movies: CatalogItem[] = [];
   let total = 0;
   let categories: Category[] = [];
-  let categoryName = "Kategoriya";
+  let categoryName = "Janr";
   const pageSize = 36;
   
   try {
@@ -130,7 +130,7 @@ export default async function CategoryPage({
           sort={searchParams.sort}
           excludeAnime={params.id !== "2"}
           pageSize={pageSize}
-          emptyMessage="Ushbu kategoriyada hozircha kinolar mavjud emas."
+          emptyMessage="Ushbu janrda hozircha kinolar mavjud emas."
         />
         
       </div>
