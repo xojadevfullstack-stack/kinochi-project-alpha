@@ -1404,8 +1404,9 @@ def normalize_series_episode_number(
 
 
 async def _resolve_existing_series_tmdb_and_seasons(db: Any, series_id: int) -> tuple[int | None, dict[int, int]]:
-    """Fetch real SeriesModel.tmdb_id and TMDb (or DB fallback) season episode counts."""
+    """Fetch real SeriesModel.tmdb_id and TMDb (or non-ongoing DB fallback) season episode counts."""
     real_tmdb_id: int | None = None
+    is_ongoing: bool = False
     db_counts: dict[int, int] = {}
     try:
         from sqlalchemy import func as sa_func, select as sa_select
@@ -1413,10 +1414,13 @@ async def _resolve_existing_series_tmdb_and_seasons(db: Any, series_id: int) -> 
         from app.infrastructure.db.session import async_session_factory
 
         async def _load(sess: Any) -> None:
-            nonlocal real_tmdb_id
+            nonlocal real_tmdb_id, is_ongoing
             row = await sess.get(SeriesModel, int(series_id))
-            if row and getattr(row, "tmdb_id", None):
-                real_tmdb_id = int(row.tmdb_id)
+            if row:
+                if getattr(row, "tmdb_id", None):
+                    real_tmdb_id = int(row.tmdb_id)
+                if (getattr(row, "status", None) or "").strip().lower() in ("ongoing", "returning series"):
+                    is_ongoing = True
             ep_rows = (
                 await sess.execute(
                     sa_select(SeasonModel.season_number, sa_func.max(EpisodeModel.episode_number))
@@ -1446,7 +1450,7 @@ async def _resolve_existing_series_tmdb_and_seasons(db: Any, series_id: int) -> 
             tmdb_counts = _build_season_counts_map((details or {}).get("seasons"))
         except Exception:
             pass
-    return real_tmdb_id, (tmdb_counts or db_counts)
+    return real_tmdb_id, (tmdb_counts if is_ongoing else (tmdb_counts or db_counts))
 
 
 async def _get_existing_season_episodes(db: Any, title: str, season_number: int) -> set[int]:
@@ -1754,7 +1758,9 @@ async def scan_donor_channel_with_client(
                 parsed_yr = parsed.get("year")
                 matched_yr = getattr(pre_dup, "matched_year", None)
                 yr_compatible = not (parsed_yr and matched_yr and abs(int(parsed_yr) - int(matched_yr)) > 1)
-                if yr_compatible and getattr(pre_dup, "is_duplicate", False) and matched_id and getattr(pre_dup, "match_type", None) in ("tmdb_id", "exact_slug"):
+                pre_matched = bool(getattr(pre_dup, "is_duplicate", False) or getattr(pre_dup, "is_incomplete", False))
+                pre_is_not_movie = getattr(pre_dup, "matched_type", None) != "movie"
+                if yr_compatible and pre_matched and pre_is_not_movie and matched_id and getattr(pre_dup, "match_type", None) in ("tmdb_id", "exact_slug"):
                     real_tid, s_counts = await _resolve_existing_series_tmdb_and_seasons(db, int(matched_id))
                     meta = {
                         "existing_series_id": int(matched_id),

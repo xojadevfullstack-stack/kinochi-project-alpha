@@ -448,7 +448,7 @@ class DuplicateChecker:
 
         # Qaysi ro'yxatlarni tekshiramiz? media_type berilgan bo'lsa, qat'iy o'z turi bo'yicha tekshiriladi
         is_candidate_series = (
-            media_type in ("series", "serial")
+            media_type in ("series", "serial", "tv")
             or (episodes_count is not None and episodes_count > 1)
             or bool(re.search(r"\b(s\d+|fasl|mavsum|sezon|series)\b", title, re.IGNORECASE))
         )
