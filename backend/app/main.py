@@ -135,8 +135,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                         "CREATE INDEX IF NOT EXISTS ix_movies_release_date ON movies (release_date)",
                         "ALTER TABLE series ADD COLUMN IF NOT EXISTS release_date DATE",
                         "CREATE INDEX IF NOT EXISTS ix_series_release_date ON series (release_date)",
+                        "ALTER TABLE movie_translations ADD COLUMN IF NOT EXISTS external_stream_url VARCHAR(1024)",
+                        "ALTER TABLE episode_translations ADD COLUMN IF NOT EXISTS external_stream_url VARCHAR(1024)",
                     ):
                         await conn.execute(text(ddl))
+                    try:
+                        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+                        for tbl in ("movies", "series"):
+                            for col in ("title", "original_title", "title_ru", "title_en", "search_aliases"):
+                                await conn.execute(
+                                    text(
+                                        f"CREATE INDEX IF NOT EXISTS ix_{tbl}_{col}_trgm "
+                                        f"ON {tbl} USING gin ({col} gin_trgm_ops)"
+                                    )
+                                )
+                    except Exception as trgm_err:
+                        logging.warning(f"pg_trgm index setup skipped: {trgm_err}")
             except Exception as e:
                 logging.warning(f'Auto-create tables info: {e}')
         logging.info("CHECKPOINT 8c: DB test so'rovi tugadi (ulandi)")
