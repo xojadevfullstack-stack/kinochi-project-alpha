@@ -150,7 +150,8 @@ _TRASH_TITLE_RE = re.compile(
     r"step\s+daughter|stepsister|stepmom|naughty\s+america|brazzers|"
     r"official\s+podcast|podcast|making\s+of|how\s+.+\s+was\s+made|"
     r"behind\s+the\s+scenes|vip\s+challenge|table\s+read|blooper|bloopers|"
-    r"gag\s+reel|featurette|promo\s+special)\b|как\s+создавался|как\s+создавалась|фильм\s+о\s+фильме)",
+    r"gag\s+reel|featurette|promo\s+special|fireplace|yule\s+log|in\s+conversation)\b|"
+    r"как\s+создавался|как\s+создавалась|фильм\s+о\s+фильме|за\s+кадром|о\s+сериале|камин|벽난로|이야기)",
     re.IGNORECASE,
 )
 
@@ -174,6 +175,7 @@ def _normalize_tmdb_item(item: dict, default_type: Literal["movie", "series"]) -
         "original_title": item.get("original_title"),
         "media_type": m_type,
         "release_year": item.get("release_year"),
+        "release_date": item.get("release_date") or "",
         "poster_url": item.get("poster_url"),
         "overview": item.get("overview"),
         "vote_average": item.get("vote_average"),
@@ -183,17 +185,21 @@ def _normalize_tmdb_item(item: dict, default_type: Literal["movie", "series"]) -
     }
 
 
-def _is_trash_external_item(item: dict, query_lower: str) -> bool:
-    """Drop adult content, podcasts/making-of fluff, and no-poster 0-vote ghost entries."""
+def _is_trash_external_item(item: dict, query_lower: str, strict_poster: bool = False) -> bool:
+    """Drop adult content, podcasts/making-of/fireplace fluff, junk ratings, and posterless obscure entries."""
     if item.get("adult"):
         return True
     combined = f"{item.get('title') or ''} {item.get('original_title') or ''}".strip()
     if combined and _TRASH_TITLE_RE.search(combined):
-        if not any(kw in query_lower for kw in ("podcast", "making", "behind", "parody", "xxx", "porn")):
+        if not any(kw in query_lower for kw in ("podcast", "making", "behind", "parody", "xxx", "porn", "fireplace")):
             return True
     vote_avg = float(item.get("vote_average") or 0.0)
     vote_cnt = int(item.get("vote_count") or 0)
     if not item.get("poster_url") and vote_avg == 0.0 and vote_cnt == 0:
+        return True
+    if strict_poster and not item.get("poster_url") and vote_cnt < 10:
+        return True
+    if 0.0 < vote_avg < 3.0 and vote_cnt < 25:
         return True
     return False
 
@@ -258,7 +264,7 @@ async def external_search(
     if not clean_q:
         return ExternalSearchResponse(query=q, total=0, results=[])
 
-    cache_key = f"cache:ext_search:v4:{media_type}:{clean_q.lower()}:{limit}"
+    cache_key = f"cache:ext_search:v6:{media_type}:{clean_q.lower()}:{limit}"
     cached = await get_cache(cache_key)
     if cached:
         return cached
@@ -335,18 +341,74 @@ async def external_search(
         _dedupe_append(raw_results, _interleave(direct_movies, direct_tv), seen_raw)
         _dedupe_append(raw_results, _interleave(alt_movies, alt_tv), seen_raw)
 
-    # Drop adult, podcast/making-of fluff, and ghost no-poster 0-vote trash items
+    # Drop adult, podcast/making-of/fireplace fluff, junk ratings, and posterless obscure items
     q_lower = clean_q.lower()
-    raw_results = [r for r in raw_results if not _is_trash_external_item(r, q_lower)]
+    has_rich_poster_or_votes = any(r.get("poster_url") or (r.get("vote_count") or 0) >= 10 for r in raw_results)
+    raw_results = [
+        r for r in raw_results if not _is_trash_external_item(r, q_lower, strict_poster=has_rich_poster_or_votes)
+    ]
 
     # Rank by relevance & popularity when TMDB popularity/vote signals exist
-    if any((r.get("vote_count") or 0) > 0 or (r.get("popularity") or 0.0) > 0.0 for r in raw_results):
+    has_real_signals = any((r.get("vote_count") or 0) > 0 or (r.get("popularity") or 0.0) > 0.0 for r in raw_results)
+    if has_real_signals:
         query_terms = [clean_q, *alt_queries[:2]]
         current_year = datetime.datetime.now().year
         raw_results.sort(
             key=lambda r: _score_external_item(r, query_terms, current_year),
             reverse=True,
         )
+
+        # Expand official TMDB franchise collections for top matching movies (e.g. Boyka -> Undisputed 1-4)
+        if media_type in ("all", "movie"):
+            top_movie_ids = [
+                r["tmdb_id"] for r in raw_results if r["media_type"] == "movie" and r.get("tmdb_id")
+            ][:2]
+            if top_movie_ids:
+                details_list = await asyncio.gather(
+                    *(tmdb.get_details(mid, kind="movie") for mid in top_movie_ids),
+                    return_exceptions=True,
+                )
+                collection_ids: list[int] = []
+                for det in details_list:
+                    if isinstance(det, dict):
+                        btc = det.get("belongs_to_collection")
+                        cid = btc.get("id") if isinstance(btc, dict) else None
+                        if cid and cid not in collection_ids:
+                            collection_ids.append(cid)
+                if collection_ids:
+                    col_list = await asyncio.gather(
+                        *(tmdb.get_collection_details(cid) for cid in collection_ids[:2]),
+                        return_exceptions=True,
+                    )
+                    franchise_parts: list[dict] = []
+                    for col in col_list:
+                        if not isinstance(col, dict):
+                            continue
+                        for part in col.get("parts") or []:
+                            norm = _normalize_tmdb_item(part, "movie")
+                            if not _is_trash_external_item(norm, q_lower, strict_poster=has_rich_poster_or_votes):
+                                franchise_parts.append(norm)
+                    if franchise_parts:
+                        franchise_ids = {fp["tmdb_id"] for fp in franchise_parts if fp.get("tmdb_id")}
+                        _dedupe_append(raw_results, franchise_parts, seen_raw)
+                        raw_results.sort(
+                            key=lambda r: _score_external_item(r, query_terms, current_year)
+                            + (300.0 if r["media_type"] == "movie" and r.get("tmdb_id") in franchise_ids else 0.0),
+                            reverse=True,
+                        )
+
+        # Keep the top relevant `limit` items, then present them newest -> oldest
+        selected_raw = raw_results[:limit]
+        selected_raw.sort(
+            key=lambda r: (
+                int(r.get("release_year") or 0),
+                r.get("release_date") or "",
+                float(r.get("popularity") or 0.0),
+                int(r.get("vote_count") or 0),
+            ),
+            reverse=True,
+        )
+        raw_results = selected_raw
 
     # 2. Kinopoisk Search if needed
     if len(raw_results) < 5:
@@ -475,7 +537,7 @@ async def external_search(
                     continue
                 k = f"{it.media_type}:{it.tmdb_id or it.kinopoisk_id or idx}"
                 uz_title = uz_map.get(k)
-                if uz_title:
+                if uz_title and "{" not in uz_title and "}" not in uz_title:
                     if not it.original_title:
                         it.original_title = it.title
                     it.title = uz_title

@@ -1211,7 +1211,7 @@ class TMDbClient:
         """Fetch official TMDb collection metadata and parts sorted by release_date."""
         if not self.api_key or not collection_id:
             return None
-        cache_key = f"tmdb:collection:v2:{collection_id}"
+        cache_key = f"tmdb:collection:v3:{collection_id}"
         cached = await get_cache(cache_key)
         if cached is not None:
             return cached
@@ -1238,6 +1238,10 @@ class TMDbClient:
                 "release_year": yr,
                 "release_date": rel,
                 "poster_url": f"{TMDB_IMAGE_BASE}{p['poster_path']}" if p.get("poster_path") else None,
+                "vote_average": round(float(p.get("vote_average") or 0.0), 1),
+                "vote_count": int(p.get("vote_count") or 0),
+                "popularity": float(p.get("popularity") or 0.0),
+                "adult": bool(p.get("adult", False)),
             })
         parts.sort(key=lambda x: (x.get("release_date") or "9999-99-99", x["tmdb_id"]))
         res = {

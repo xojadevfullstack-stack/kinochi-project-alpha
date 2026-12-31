@@ -544,8 +544,29 @@ class TranslatorService:
 
     async def translate_titles_batch_to_uzbek(self, items: list[dict]) -> dict[str, str]:
         """Translate a batch of TMDB movie/series titles into natural Uzbek (Latin) in one Gemini call."""
+        import ast
         import asyncio
         import json
+
+        def _unwrap_title(raw_val: object) -> str:
+            if isinstance(raw_val, dict):
+                raw_val = raw_val.get("title") or raw_val.get("uz") or raw_val.get("name") or ""
+            text = str(raw_val or "").strip()
+            if text.startswith("{") and text.endswith("}"):
+                parsed_obj = None
+                try:
+                    parsed_obj = json.loads(text)
+                except Exception:
+                    try:
+                        parsed_obj = ast.literal_eval(text)
+                    except Exception:
+                        return ""
+                if isinstance(parsed_obj, dict):
+                    return _unwrap_title(parsed_obj)
+                return ""
+            if "{" in text or "}" in text:
+                return ""
+            return text
 
         if not items:
             return {}
@@ -564,9 +585,10 @@ class TranslatorService:
             ck = self._get_title_cache_key(target, orig)
             cache_keys[key] = ck
             cached = await get_cache(ck)
-            if isinstance(cached, str) and cached.strip():
+            cached_clean = _unwrap_title(cached) if isinstance(cached, str) else ""
+            if cached_clean and not (cached.strip().startswith("{") and cached.strip().endswith("}")):
                 results[key] = normalize_uzbek_title_orthography(
-                    clean_translated_title_output(cached, fallback=orig or title)
+                    clean_translated_title_output(cached_clean, fallback=orig or title)
                 )
             else:
                 pending.append({"key": key, "title": target, "orig": orig})
@@ -574,15 +596,15 @@ class TranslatorService:
         if not pending:
             return results
 
-        # 1. Single batch Gemini JSON call for all uncached titles
+        # 1. Single batch Gemini JSON call using a flat {key: title} string map
         if self.api_key:
             from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown
 
             payload_map = {
                 p["key"]: (
-                    {"title": p["title"], "orig": p["orig"]}
+                    f"{p['title']} ({p['orig']})"
                     if p["orig"] and p["orig"] != p["title"]
-                    else {"title": p["title"]}
+                    else p["title"]
                 )
                 for p in pending
             }
@@ -596,7 +618,7 @@ class TranslatorService:
                 "'Форсаж' / 'Fast & Furious' -> 'Forsaj'. "
                 "Xos ism/brend nomlarini (Avatar, Naruto, Batman) lotincha asl holda qoldir. "
                 "Kirill harflari mutlaqo bo'lmasin. "
-                'FAQAT JSON obyekt qaytar: {"<key>": "<o\'zbekcha nom>", ...}. Izoh yozma.\n'
+                'FAQAT oddiy JSON obyekt qaytar (ichma-ich obyekt ISHLATMA): {"<key>": "<o\'zbekcha nom>", ...}.\n'
                 f"{json.dumps(payload_map, ensure_ascii=False)}"
             )
             payload = {
@@ -619,7 +641,7 @@ class TranslatorService:
                             if isinstance(parsed, dict):
                                 for p in pending:
                                     k = p["key"]
-                                    val = str(parsed.get(k) or "").strip()
+                                    val = _unwrap_title(parsed.get(k))
                                     if not val:
                                         continue
                                     if any("\u0400" <= c <= "\u04FF" for c in val):
@@ -627,7 +649,7 @@ class TranslatorService:
                                     cleaned = normalize_uzbek_title_orthography(
                                         clean_translated_title_output(val, fallback=p["orig"] or p["title"])
                                     )
-                                    if cleaned:
+                                    if cleaned and "{" not in cleaned and "}" not in cleaned:
                                         results[k] = cleaned
                                         await set_cache(cache_keys[k], cleaned, ttl_seconds=2592000)
                                 break
@@ -650,11 +672,13 @@ class TranslatorService:
             )
             for p, raw in zip(missing, gtx_outs):
                 if isinstance(raw, str) and raw.strip():
-                    val = raw.strip().strip('\'"`* .').strip()
+                    val = _unwrap_title(raw.strip().strip('\'"`* .').strip())
+                    if not val:
+                        continue
                     if any("\u0400" <= c <= "\u04FF" for c in val):
                         val = cyrillic_to_latin(val)
                     cleaned = normalize_uzbek_title_orthography(val)
-                    if cleaned:
+                    if cleaned and "{" not in cleaned and "}" not in cleaned:
                         results[p["key"]] = cleaned
                         await set_cache(cache_keys[p["key"]], cleaned, ttl_seconds=300)
 
