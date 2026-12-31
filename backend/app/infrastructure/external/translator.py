@@ -451,13 +451,13 @@ class TranslatorService:
 
         return clean_text, False
 
-    async def _translate_query_via_gtx(self, text: str, target_lang: str) -> str | None:
+    async def _translate_query_via_gtx(self, text: str, target_lang: str, source_lang: str = "auto") -> str | None:
         """Translate a short search query using free Google Translate GTX endpoint."""
         clean = (text or "").strip()
         if not clean:
             return None
         try:
-            url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target_lang}&dt=t"
+            url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl={source_lang}&tl={target_lang}&dt=t"
             async with httpx.AsyncClient(timeout=5.0, headers={"User-Agent": "Mozilla/5.0"}) as client:
                 resp = await client.post(url, data={"q": clean})
                 if resp.status_code == 200:
@@ -465,7 +465,7 @@ class TranslatorService:
                     res = "".join(item[0] for item in data[0] if item and item[0]).strip()
                     return res or None
         except Exception as e:
-            logger.debug("GTX query translation error (%s): %s", target_lang, e)
+            logger.debug("GTX query translation error (%s->%s): %s", source_lang, target_lang, e)
         return None
 
     async def translate_search_queries_for_tmdb(self, query: str) -> list[str]:
@@ -478,7 +478,7 @@ class TranslatorService:
             return []
 
         q_hash = hashlib.sha256(clean.lower().encode("utf-8")).hexdigest()[:16]
-        cache_key = f"cache:tmdb:q_expand:v1:{q_hash}"
+        cache_key = f"cache:tmdb:q_expand:v2:{q_hash}"
         cached = await get_cache(cache_key)
         if isinstance(cached, list):
             return cached
@@ -526,9 +526,10 @@ class TranslatorService:
                     break
 
         if not candidates:
+            src_lang = "uz" if any(ch in "ўқғҳЎҚҒҲ'’‘ʻʼ" for ch in clean) else "auto"
             en_res, ru_res = await asyncio.gather(
-                self._translate_query_via_gtx(clean, "en"),
-                self._translate_query_via_gtx(clean, "ru"),
+                self._translate_query_via_gtx(clean, "en", source_lang=src_lang),
+                self._translate_query_via_gtx(clean, "ru", source_lang=src_lang),
                 return_exceptions=True,
             )
             for item in (en_res, ru_res):

@@ -3,6 +3,7 @@ API v1 — Content Requests & External Movie/Series Search.
 Allows users to search TMDB & Kinopoisk for movies/series not currently in the platform,
 and submit requests (buyurtmalar) for admins to add them.
 """
+import asyncio
 import logging
 from typing import Literal
 import httpx
@@ -19,6 +20,7 @@ from app.infrastructure.db.models.content_request import ContentRequestModel
 from app.infrastructure.db.models.movie import MovieModel
 from app.infrastructure.db.models.series import SeriesModel
 from app.infrastructure.external.tmdb_client import TMDbClient
+from app.infrastructure.external.translator import translator_service
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +142,39 @@ async def search_kinopoisk(query: str, limit: int = 5) -> list[dict]:
 
 # ── Endpoints ─────────────────────────────────────────────────────────
 
+def _looks_uzbek_query(q: str) -> bool:
+    """Detect Uzbek Latin apostrophes or Uzbek Cyrillic characters."""
+    return any(ch in "ўқғҳЎҚҒҲ'’‘ʻʼ" for ch in q)
+
+
+def _normalize_tmdb_item(item: dict, default_type: Literal["movie", "series"]) -> dict:
+    raw_ct = item.get("content_type")
+    if raw_ct in ("series", "tv"):
+        m_type: Literal["movie", "series"] = "series"
+    elif raw_ct == "movie":
+        m_type = "movie"
+    else:
+        m_type = default_type
+    return {
+        "tmdb_id": item.get("tmdb_id") or item.get("id"),
+        "title": item.get("title") or "Nomsiz",
+        "original_title": item.get("original_title"),
+        "media_type": m_type,
+        "release_year": item.get("release_year"),
+        "poster_url": item.get("poster_url"),
+        "overview": item.get("overview"),
+        "vote_average": item.get("vote_average"),
+    }
+
+
+def _dedupe_append(target: list[dict], items: list[dict], seen: set[tuple[str, int | str]]) -> None:
+    for it in items:
+        key = (it["media_type"], it.get("tmdb_id") or it["title"].lower())
+        if key not in seen:
+            seen.add(key)
+            target.append(it)
+
+
 @router.get("/external-search", response_model=ExternalSearchResponse)
 @limiter.limit("60/minute")
 async def external_search(
@@ -151,6 +186,7 @@ async def external_search(
 ):
     """
     Search TMDB & Kinopoisk databases for movies/series.
+    Supports Uzbek queries by expanding via EN/RU translation when direct hits are scarce.
     Cross-checks with local database to see if already present in library,
     and returns vote/request status so users can request missing ones.
     """
@@ -158,58 +194,81 @@ async def external_search(
     if not clean_q:
         return ExternalSearchResponse(query=q, total=0, results=[])
 
-    cache_key = f"cache:ext_search:v2:{media_type}:{clean_q.lower()}:{limit}"
+    cache_key = f"cache:ext_search:v3:{media_type}:{clean_q.lower()}:{limit}"
     cached = await get_cache(cache_key)
     if cached:
         return cached
 
     tmdb = TMDbClient()
     raw_results: list[dict] = []
-    movie_raw: list[dict] = []
-    tv_raw: list[dict] = []
+    seen_raw: set[tuple[str, int | str]] = set()
 
-    # 1. TMDB Search
-    try:
+    async def _fetch_tmdb_pair(search_q: str) -> tuple[list[dict], list[dict]]:
+        tasks = []
+        kinds: list[Literal["movie", "series"]] = []
         if media_type in ("all", "movie"):
-            movie_res = await tmdb.search(clean_q, content_type="movie")
-            for m in movie_res[:limit]:
-                movie_raw.append({
-                    "tmdb_id": m.get("tmdb_id") or m.get("id"),
-                    "title": m.get("title") or "Nomsiz",
-                    "original_title": m.get("original_title"),
-                    "media_type": "movie",
-                    "release_year": m.get("release_year"),
-                    "poster_url": m.get("poster_url"),
-                    "overview": m.get("overview"),
-                    "vote_average": m.get("vote_average"),
-                })
-
+            tasks.append(tmdb.search(search_q, content_type="movie"))
+            kinds.append("movie")
         if media_type in ("all", "series"):
-            tv_res = await tmdb.search(clean_q, content_type="tv")
-            for t in tv_res[:limit]:
-                tv_raw.append({
-                    "tmdb_id": t.get("tmdb_id") or t.get("id"),
-                    "title": t.get("title") or "Nomsiz",
-                    "original_title": t.get("original_title"),
-                    "media_type": "series",
-                    "release_year": t.get("release_year"),
-                    "poster_url": t.get("poster_url"),
-                    "overview": t.get("overview"),
-                    "vote_average": t.get("vote_average"),
-                })
-    except Exception as e:
-        logger.error(f"Error querying TMDB for external search: {e}", exc_info=True)
+            tasks.append(tmdb.search(search_q, content_type="tv"))
+            kinds.append("series")
+        batches = await asyncio.gather(*tasks, return_exceptions=True)
+        movies_out: list[dict] = []
+        tv_out: list[dict] = []
+        for kind, batch in zip(kinds, batches):
+            if isinstance(batch, BaseException):
+                logger.error(f"Error querying TMDB ({kind}) for '{search_q}': {batch}")
+                continue
+            for item in batch[:limit]:
+                norm = _normalize_tmdb_item(item, kind)
+                if norm["media_type"] == "series":
+                    tv_out.append(norm)
+                else:
+                    movies_out.append(norm)
+        return movies_out, tv_out
 
-    # Interleave movies and series so movies never starve series under [:limit]
-    if media_type == "all":
-        for i in range(max(len(movie_raw), len(tv_raw))):
-            if i < len(movie_raw):
-                raw_results.append(movie_raw[i])
-            if i < len(tv_raw):
-                raw_results.append(tv_raw[i])
+    def _interleave(movies_list: list[dict], tv_list: list[dict]) -> list[dict]:
+        if media_type != "all":
+            return [*movies_list, *tv_list]
+        out: list[dict] = []
+        for idx in range(max(len(movies_list), len(tv_list))):
+            if idx < len(movies_list):
+                out.append(movies_list[idx])
+            if idx < len(tv_list):
+                out.append(tv_list[idx])
+        return out
+
+    # 1. Direct TMDB search (movie & tv in parallel)
+    direct_movies, direct_tv = await _fetch_tmdb_pair(clean_q)
+    is_uz_query = _looks_uzbek_query(clean_q)
+
+    # 1b. Expand Uzbek/Cyrillic/translit queries into EN/RU when direct hits are scarce or Uzbek
+    alt_movies: list[dict] = []
+    alt_tv: list[dict] = []
+    if not clean_q.isdigit() and (len(direct_movies) + len(direct_tv) < 5 or is_uz_query):
+        try:
+            alt_queries = await translator_service.translate_search_queries_for_tmdb(clean_q)
+        except Exception as e:
+            logger.warning(f"Query translation failed for '{clean_q}': {e}")
+            alt_queries = []
+        if alt_queries:
+            alt_pairs = await asyncio.gather(
+                *(_fetch_tmdb_pair(aq) for aq in alt_queries[:2]),
+                return_exceptions=True,
+            )
+            for pair in alt_pairs:
+                if isinstance(pair, tuple):
+                    alt_movies.extend(pair[0])
+                    alt_tv.extend(pair[1])
+
+    # Interleave movies and series so movies never starve series under [:limit],
+    # and keep translated hits ahead of stray direct matches for Uzbek queries.
+    if is_uz_query or not (direct_movies or direct_tv):
+        _dedupe_append(raw_results, _interleave(alt_movies, alt_tv), seen_raw)
+        _dedupe_append(raw_results, _interleave(direct_movies, direct_tv), seen_raw)
     else:
-        raw_results.extend(movie_raw)
-        raw_results.extend(tv_raw)
+        _dedupe_append(raw_results, _interleave(direct_movies, direct_tv), seen_raw)
+        _dedupe_append(raw_results, _interleave(alt_movies, alt_tv), seen_raw)
 
     # 2. Kinopoisk Search if needed
     if len(raw_results) < 5:

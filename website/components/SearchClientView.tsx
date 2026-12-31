@@ -186,7 +186,7 @@ export default function SearchClientView({
             }).catch(() => {});
           }
         }}
-        className="group relative aspect-[2/3] rounded-xl overflow-hidden cursor-pointer bg-surface-container hover:scale-105 transition-transform duration-300 shadow-lg ring-1 ring-white/10 hover:ring-white/25"
+        className="preserve-white group relative aspect-[2/3] rounded-xl overflow-hidden cursor-pointer bg-surface-container hover:scale-105 transition-transform duration-300 shadow-lg ring-1 ring-slate-900/10 dark:ring-white/10 hover:ring-[#E50914]"
       >
         {item.poster_url ? (
           <Image
@@ -197,16 +197,16 @@ export default function SearchClientView({
             className="object-cover"
           />
         ) : (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-surface-container-high text-gray-500 border border-white/5">
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-900 text-white/60 border border-white/5">
             <span className="material-symbols-outlined text-4xl mb-2 opacity-30">
               {isSeries ? "tv" : "movie"}
             </span>
           </div>
         )}
 
-        <div className="absolute inset-0 bg-gradient-to-t from-background-obsidian via-background-obsidian/50 to-transparent opacity-80 group-hover:opacity-100 transition-opacity"></div>
+        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent opacity-85 group-hover:opacity-95 transition-opacity pointer-events-none"></div>
 
-        <div className="absolute top-2 right-2 px-2 py-1 bg-black/60 backdrop-blur-sm rounded text-rating-gold flex items-center gap-1 border border-white/10 font-bold text-xs">
+        <div className="absolute top-2 right-2 px-2 py-1 bg-black/70 backdrop-blur-sm rounded text-rating-gold flex items-center gap-1 border border-white/10 font-bold text-xs">
           <span
             className="material-symbols-outlined text-[14px]"
             style={{ fontVariationSettings: "'FILL' 1" }}
@@ -218,16 +218,16 @@ export default function SearchClientView({
 
         <div className="absolute bottom-0 left-0 w-full p-3 sm:p-4 transform translate-y-1 group-hover:translate-y-0 transition-transform">
           <div className="flex gap-1 mb-1 flex-wrap">
-            <span className="px-1.5 py-0.5 bg-white/10 backdrop-blur-sm rounded text-[10px] font-bold text-text-secondary uppercase tracking-wider">
+            <span className="px-1.5 py-0.5 bg-black/60 backdrop-blur-sm border border-white/15 rounded text-[10px] font-bold text-white uppercase tracking-wider">
               {isSeries ? item.categories?.[0]?.name || "Serial" : item.genres?.split(",")[0] || "Kino"}
             </span>
             {item.release_year && (
-              <span className="px-1.5 py-0.5 bg-white/10 backdrop-blur-sm rounded text-[10px] font-bold text-text-secondary uppercase tracking-wider">
+              <span className="px-1.5 py-0.5 bg-black/60 backdrop-blur-sm border border-white/15 rounded text-[10px] font-bold text-white uppercase tracking-wider">
                 {item.release_year}
               </span>
             )}
           </div>
-          <h3 className="font-body-lg text-sm sm:text-base text-text-primary font-bold line-clamp-2 drop-shadow-md">
+          <h3 className="font-body-lg text-sm sm:text-base text-white font-bold line-clamp-2 drop-shadow-md">
             {item.title}
           </h3>
         </div>

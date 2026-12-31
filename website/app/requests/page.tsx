@@ -377,7 +377,7 @@ export default function RequestsPage() {
                       key={`res-${item.tmdb_id || idx}`}
                       className="group relative flex flex-col rounded-2xl overflow-hidden bg-surface-container border border-white/10 hover:border-cyan-500/40 transition-all shadow-lg"
                     >
-                      <div className="relative aspect-[2/3] w-full overflow-hidden bg-surface-container-high">
+                      <div className="preserve-white relative aspect-[2/3] w-full overflow-hidden bg-surface-container-high">
                         {item.poster_url ? (
                           <Image
                             src={item.poster_url}
@@ -387,12 +387,12 @@ export default function RequestsPage() {
                             className="object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                         ) : (
-                          <div className="w-full h-full flex flex-col items-center justify-center text-text-secondary">
-                            <span className="material-symbols-outlined text-4xl mb-1 opacity-30">movie</span>
+                          <div className="w-full h-full flex flex-col items-center justify-center text-white/70 bg-zinc-900">
+                            <span className="material-symbols-outlined text-4xl mb-1 opacity-40">movie</span>
                             <span className="text-[10px]">Poster yo&apos;q</span>
                           </div>
                         )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-background-obsidian via-background-obsidian/30 to-transparent opacity-85 group-hover:opacity-90 transition-opacity"></div>
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-90 group-hover:opacity-95 transition-opacity pointer-events-none"></div>
 
                         {item.vote_average ? (
                           <div className="absolute top-2 right-2 px-2 py-0.5 bg-black/70 backdrop-blur-sm rounded text-rating-gold flex items-center gap-1 border border-white/10 font-bold text-[11px]">
@@ -406,24 +406,24 @@ export default function RequestsPage() {
                               Bazada bor
                             </span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-black/60 text-text-secondary border border-white/10">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-black/70 text-slate-200 border border-white/15 backdrop-blur-sm">
                               Bazada yo&apos;q
                             </span>
                           )}
                         </div>
 
                         <div className="absolute bottom-0 left-0 w-full p-3">
-                          <div className="flex gap-1 mb-1 items-center">
-                            <span className="px-1.5 py-0.5 bg-white/10 backdrop-blur-sm rounded text-[9px] font-bold text-text-secondary uppercase">
+                          <div className="flex gap-1.5 mb-1 items-center">
+                            <span className="px-1.5 py-0.5 bg-black/60 backdrop-blur-sm border border-white/15 rounded text-[9px] font-bold text-white uppercase">
                               {item.media_type === "series" ? "Serial" : "Kino"}
                             </span>
                             {item.release_year && (
-                              <span className="text-[10px] font-bold text-text-secondary">
+                              <span className="text-[10px] font-bold text-slate-200 drop-shadow">
                                 {item.release_year}
                               </span>
                             )}
                           </div>
-                          <h4 className="font-bold text-xs sm:text-sm text-white line-clamp-2">
+                          <h4 className="font-bold text-xs sm:text-sm text-white line-clamp-2 drop-shadow-md">
                             {item.title}
                           </h4>
                         </div>

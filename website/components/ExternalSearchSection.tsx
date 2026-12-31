@@ -145,7 +145,7 @@ export default function ExternalSearchSection({
               className="group relative flex flex-col rounded-2xl overflow-hidden bg-surface-container border border-white/10 hover:border-cyan-500/40 transition-all duration-300 shadow-lg hover:shadow-cyan-500/10"
             >
               {/* Poster Aspect Ratio Container */}
-              <div className="relative aspect-[2/3] w-full overflow-hidden bg-surface-container-high">
+              <div className="preserve-white relative aspect-[2/3] w-full overflow-hidden bg-surface-container-high">
                 {item.poster_url ? (
                   <Image
                     src={item.poster_url}
@@ -155,13 +155,13 @@ export default function ExternalSearchSection({
                     className="object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                 ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center text-text-secondary">
-                    <span className="material-symbols-outlined text-4xl mb-1 opacity-30">movie</span>
-                    <span className="text-[10px] text-text-secondary">Poster yo&apos;q</span>
+                  <div className="w-full h-full flex flex-col items-center justify-center text-white/70 bg-zinc-900">
+                    <span className="material-symbols-outlined text-4xl mb-1 opacity-40">movie</span>
+                    <span className="text-[10px]">Poster yo&apos;q</span>
                   </div>
                 )}
 
-                <div className="absolute inset-0 bg-gradient-to-t from-background-obsidian via-background-obsidian/30 to-transparent opacity-80 group-hover:opacity-90 transition-opacity"></div>
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-90 group-hover:opacity-95 transition-opacity pointer-events-none"></div>
 
                 {/* Rating badge */}
                 {item.vote_average ? (
@@ -174,7 +174,7 @@ export default function ExternalSearchSection({
                 {/* Status Badge */}
                 <div className="absolute top-2 left-2">
                   {item.in_library ? (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/80 text-white backdrop-blur-sm shadow flex items-center gap-1">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/90 text-white backdrop-blur-sm shadow flex items-center gap-1">
                       <span className="material-symbols-outlined text-[12px]">check</span>
                       <span>Mavjud</span>
                     </span>
@@ -183,7 +183,7 @@ export default function ExternalSearchSection({
                       <span>🔥 {currentCount} so&apos;rov</span>
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-black/60 text-text-secondary backdrop-blur-sm border border-white/10">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-black/70 text-slate-200 backdrop-blur-sm border border-white/15">
                       Bazada yo&apos;q
                     </span>
                   )}
@@ -191,17 +191,17 @@ export default function ExternalSearchSection({
 
                 {/* Bottom title inside poster */}
                 <div className="absolute bottom-0 left-0 w-full p-3">
-                  <div className="flex gap-1 mb-1 items-center">
-                    <span className="px-1.5 py-0.5 bg-white/10 backdrop-blur-sm rounded text-[9px] font-bold text-text-secondary uppercase">
+                  <div className="flex gap-1.5 mb-1 items-center">
+                    <span className="px-1.5 py-0.5 bg-black/60 backdrop-blur-sm border border-white/15 rounded text-[9px] font-bold text-white uppercase">
                       {item.media_type === "series" ? "Serial" : "Kino"}
                     </span>
                     {item.release_year && (
-                      <span className="text-[10px] font-bold text-text-secondary">
+                      <span className="text-[10px] font-bold text-slate-200 drop-shadow">
                         {item.release_year}
                       </span>
                     )}
                   </div>
-                  <h4 className="font-bold text-xs sm:text-sm text-white line-clamp-2 drop-shadow">
+                  <h4 className="font-bold text-xs sm:text-sm text-white line-clamp-2 drop-shadow-md">
                     {item.title}
                   </h4>
                 </div>

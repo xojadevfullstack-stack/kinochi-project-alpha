@@ -105,3 +105,30 @@ test("Interactive cards, skeletons, tabs, and error fallbacks handle Light Mode"
     "HistoryTabs active tab must use Cinematic Red for clear Light/Dark contrast"
   );
 });
+
+test("TMDB and search poster overlays preserve white text and dark gradient in Light Mode", () => {
+  const posterCardFiles = [
+    "app/requests/page.tsx",
+    "components/ExternalSearchSection.tsx",
+    "components/SearchClientView.tsx",
+  ];
+
+  for (const file of posterCardFiles) {
+    const src = readRel(file);
+    assert.match(
+      src,
+      /preserve-white[^>]*aspect-\[2\/3\]|aspect-\[2\/3\][^>]*preserve-white/,
+      `${file} poster card container must include preserve-white so titles stay white in Light Mode`
+    );
+    assert.doesNotMatch(
+      src,
+      /bg-gradient-to-t\s+from-background-obsidian\s+via-background-obsidian/,
+      `${file} poster gradient must use from-black/* so globals.css Light Mode does not strip it`
+    );
+    assert.match(
+      src,
+      /bg-gradient-to-t\s+from-black\/(?:80|85|90)/,
+      `${file} poster overlay must keep a dark bottom gradient (from-black/80|85|90)`
+    );
+  }
+});
