@@ -137,3 +137,83 @@ async def test_popular_preset_and_anticipated_endpoints(db_session: AsyncSession
                 assert len(ms2.json()["items"]) >= 1
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_anticipated_premieres_translates_titles_to_uzbek_and_uses_db_title(db_session: AsyncSession):
+    m_lib = MovieModel(
+        title="Qasoskorlar: Qiyomat kuni",
+        original_title="Avengers: Doomsday",
+        code="ANT001",
+        tmdb_id=1003596,
+        release_year=2026,
+        publish_status="published",
+    )
+    db_session.add(m_lib)
+    await db_session.commit()
+
+    fake_movies = [
+        {
+            "id": 1003596,
+            "title": "Мстители: Судный день",
+            "original_title": "Avengers: Doomsday",
+            "release_date": "2026-12-18",
+            "poster_path": "/doomsday.jpg",
+            "popularity": 1200.0,
+        },
+        {
+            "id": 1003597,
+            "title": "Мстители: Секретные войны",
+            "original_title": "Avengers: Secret Wars",
+            "release_date": "2027-12-15",
+            "poster_path": "/secret.jpg",
+            "popularity": 1100.0,
+        },
+    ]
+    fake_tv = [
+        {
+            "id": 999111,
+            "title": "현혹",
+            "original_title": "현혹",
+            "release_date": "2027-01-04",
+            "poster_path": "/ko.jpg",
+            "popularity": 950.0,
+        }
+    ]
+
+    captured_batch: list[dict] = []
+
+    async def _fake_batch(items):
+        captured_batch.extend(items)
+        return {
+            "movie:1003597": "Qasoskorlar: Maxfiy urushlar",
+            "series:999111": "Vasvasa",
+        }
+
+    async def _override_db():
+        yield db_session
+
+    app.dependency_overrides[get_db_session] = _override_db
+    clear_memory_cache()
+    try:
+        with (
+            patch("app.infrastructure.external.tmdb_client.TMDbClient.get_anticipated_movies", new=AsyncMock(return_value=fake_movies)),
+            patch("app.infrastructure.external.tmdb_client.TMDbClient.get_anticipated_tv", new=AsyncMock(return_value=fake_tv)),
+            patch(
+                "app.infrastructure.external.translator.translator_service.translate_titles_batch_to_uzbek",
+                new=_fake_batch,
+            ),
+        ):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                resp = await client.get("/api/v1/featured/anticipated?limit=12")
+                assert resp.status_code == 200, resp.text
+                items = resp.json()["items"]
+    finally:
+        app.dependency_overrides.clear()
+
+    by_id = {it["tmdb_id"]: it for it in items}
+    assert by_id[1003596]["title"] == "Qasoskorlar: Qiyomat kuni"
+    assert by_id[1003597]["title"] == "Qasoskorlar: Maxfiy urushlar"
+    assert by_id[1003597]["original_title"] == "Avengers: Secret Wars"
+    assert by_id[999111]["title"] == "Vasvasa"
+    assert {x["key"] for x in captured_batch} == {"movie:1003597", "series:999111"}

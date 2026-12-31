@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { API_URL } from "@/lib/api";
+import HomeCarouselRow from "./HomeCarouselRow";
 
 export interface AnticipatedPremiereItem {
   tmdb_id: number;
@@ -88,27 +89,18 @@ export default function AnticipatedPremieresSection({
   };
 
   return (
-    <section className="max-w-container-max mx-auto px-gutter mb-12 sm:mb-16 mt-4">
-      {/* Minimal header matching Image 6 ("Premyeralar va yangiliklar | Barchasi ->") */}
-      <div className="flex items-center justify-between mb-4 gap-2">
-        <h2 className="font-headline-md text-base sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold whitespace-nowrap">
-          <span className="w-1 h-5 bg-[#E50914] rounded-full block shrink-0" />
-          <span>{title}</span>
-        </h2>
-
-        {!hideViewAll && (
-          <Link
-            href="/premieres"
-            className="text-xs sm:text-sm font-semibold text-text-secondary hover:text-[#E50914] transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
-          >
-            <span>Barchasi</span>
-            <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
-          </Link>
-        )}
-      </div>
-
-      <div className="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1">
-        {items.map((item) => {
+    <HomeCarouselRow
+      title={title}
+      rightHref={hideViewAll ? undefined : "/premieres"}
+      rightLabel="Barchasi"
+      rightIcon="arrow_forward"
+      showArrows
+      sectionClassName="max-w-container-max mx-auto px-gutter mb-12 sm:mb-16 mt-4"
+      headerClassName="flex items-center justify-between mb-4 gap-2"
+      titleClassName="font-headline-md text-base sm:text-xl md:text-2xl text-text-primary flex items-center gap-2 font-bold whitespace-nowrap"
+      trackClassName="flex gap-2 sm:gap-4 overflow-x-auto snap-x hide-scrollbar pb-4 pt-1"
+    >
+      {items.map((item) => {
           const mtype = item.media_type === "series" ? "series" : "movie";
           const key = `${mtype}:${item.tmdb_id}`;
           const isWaiting = Boolean(requestedMap[key]);
@@ -188,8 +180,7 @@ export default function AnticipatedPremieresSection({
               ) : null}
             </div>
           );
-        })}
-      </div>
-    </section>
+      })}
+    </HomeCarouselRow>
   );
 }

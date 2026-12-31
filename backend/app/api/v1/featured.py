@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -28,6 +30,7 @@ from app.infrastructure.db.query_filters import (
     published_only,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/featured", tags=["featured"])
 
 
@@ -68,21 +71,39 @@ async def _invalidate_featured_caches() -> None:
     await delete_cache_pattern("cache:search:popular:*")
 
 
+_FEATURED_LOCKS: dict[str, asyncio.Lock] = {}
+_FEATURED_CACHE_TTL = 300
+
+
+async def _get_or_resolve_featured_bundle(
+    session: AsyncSession,
+    *,
+    include_adult: bool,
+) -> dict:
+    """Single-flight cached resolver for /featured/resolved and /featured/{section}/{category}."""
+    cache_key = f"cache:featured:resolved:{include_adult}"
+    cached = await get_cache(cache_key)
+    if cached is not None:
+        return cached
+    lock = _FEATURED_LOCKS.setdefault(cache_key, asyncio.Lock())
+    async with lock:
+        cached = await get_cache(cache_key)
+        if cached is not None:
+            return cached
+        bundle = await resolve_featured_bundle(
+            session, include_adult=include_adult, publish_status="published"
+        )
+        await set_cache(cache_key, bundle, _FEATURED_CACHE_TTL)
+        return bundle
+
+
 @router.get("/resolved")
 async def get_resolved_featured(
     include_adult: bool = Query(True),
     session: AsyncSession = Depends(get_db_session),
 ):
     """Return smartly merged Hero & Top 10 slots across all 6 categories."""
-    cache_key = f"cache:featured:resolved:{include_adult}"
-    cached = await get_cache(cache_key)
-    if cached is not None:
-        return cached
-    bundle = await resolve_featured_bundle(
-        session, include_adult=include_adult, publish_status="published"
-    )
-    await set_cache(cache_key, bundle, 60)
-    return bundle
+    return await _get_or_resolve_featured_bundle(session, include_adult=include_adult)
 
 
 @router.get("/presets/popular")
@@ -215,7 +236,7 @@ async def get_anticipated_premieres(
     from app.infrastructure.external.tmdb_client import TMDB_IMAGE_BASE, TMDbClient
 
     clean_q = q.strip().lower()
-    cache_key = f"cache:featured:anticipated:{page}:{limit}:{include_tv}:{clean_q}"
+    cache_key = f"cache:featured:anticipated:v2:{page}:{limit}:{include_tv}:{clean_q}"
     cached = await get_cache(cache_key)
     if cached is not None:
         return cached
@@ -263,33 +284,39 @@ async def get_anticipated_premieres(
     movie_tids = [int(r["id"]) for r in raw if r.get("id") and r.get("media_type") != "series"]
     tv_tids = [int(r["id"]) for r in raw if r.get("id") and r.get("media_type") == "series"]
 
-    movie_map: dict[int, tuple[int, str | None]] = {}
-    series_map: dict[int, int] = {}
+    movie_map: dict[int, tuple[int, str | None, str | None]] = {}
+    series_map: dict[int, tuple[int, str | None]] = {}
     req_map: dict[tuple[str, int], int] = {}
 
     if movie_tids:
         for r in (
             await session.execute(
-                select(MovieModel.tmdb_id, MovieModel.id, MovieModel.short_code, MovieModel.code).where(
+                select(
+                    MovieModel.tmdb_id,
+                    MovieModel.id,
+                    MovieModel.short_code,
+                    MovieModel.code,
+                    MovieModel.title,
+                ).where(
                     MovieModel.tmdb_id.in_(movie_tids),
                     MovieModel.publish_status == "published",
                 )
             )
         ).all():
             if r.tmdb_id is not None:
-                movie_map[int(r.tmdb_id)] = (r.id, r.short_code or r.code)
+                movie_map[int(r.tmdb_id)] = (r.id, r.short_code or r.code, r.title)
 
     if tv_tids:
         for r in (
             await session.execute(
-                select(SeriesModel.tmdb_id, SeriesModel.id).where(
+                select(SeriesModel.tmdb_id, SeriesModel.id, SeriesModel.title).where(
                     SeriesModel.tmdb_id.in_(tv_tids),
                     SeriesModel.publish_status == "published",
                 )
             )
         ).all():
             if r.tmdb_id is not None:
-                series_map[int(r.tmdb_id)] = r.id
+                series_map[int(r.tmdb_id)] = (r.id, r.title)
 
     all_tids = list({*movie_tids, *tv_tids})
     if all_tids:
@@ -312,21 +339,26 @@ async def get_anticipated_premieres(
         release_date = r.get("release_date") or None
         release_year = int(release_date[:4]) if release_date and len(release_date) >= 4 and release_date[:4].isdigit() else None
         poster_path = r.get("poster_path")
+        display_title = r.get("title") or r.get("original_title") or "Noma'lum"
         if mtype == "series":
-            s_id = series_map.get(tid)
-            in_lib = s_id is not None
-            lib_id = s_id
-            lib_code = f"s_{s_id}" if s_id else None
+            s_info = series_map.get(tid)
+            in_lib = s_info is not None
+            lib_id = s_info[0] if s_info else None
+            lib_code = f"s_{lib_id}" if lib_id else None
+            if s_info and s_info[1]:
+                display_title = s_info[1]
         else:
             lib_info = movie_map.get(tid)
             in_lib = lib_info is not None
             lib_id = lib_info[0] if lib_info else None
             lib_code = lib_info[1] if lib_info else None
+            if lib_info and lib_info[2]:
+                display_title = lib_info[2]
         items.append(
             {
                 "tmdb_id": tid,
                 "media_type": mtype,
-                "title": r.get("title") or r.get("original_title") or "Noma'lum",
+                "title": display_title,
                 "original_title": r.get("original_title"),
                 "release_date": release_date,
                 "release_year": release_year,
@@ -341,6 +373,33 @@ async def get_anticipated_premieres(
                 "request_count": req_map.get((mtype, tid), 0),
             }
         )
+
+    # Batch-translate titles for upcoming premieres not yet in our Uzbek DB
+    to_translate = [
+        {
+            "key": f"{it['media_type']}:{it['tmdb_id']}",
+            "title": it["title"],
+            "original_title": it.get("original_title"),
+        }
+        for it in items
+        if not it["in_library"]
+    ]
+    if to_translate:
+        try:
+            from app.infrastructure.external.translator import translator_service
+
+            uz_map = await translator_service.translate_titles_batch_to_uzbek(to_translate)
+            for it in items:
+                if it["in_library"]:
+                    continue
+                k = f"{it['media_type']}:{it['tmdb_id']}"
+                uz_title = uz_map.get(k)
+                if uz_title and "{" not in uz_title and "}" not in uz_title:
+                    if not it.get("original_title"):
+                        it["original_title"] = it["title"]
+                    it["title"] = uz_title
+        except Exception as e:
+            logger.warning("Anticipated premieres Uzbek batch translation skipped: %s", e)
 
     has_more = (not clean_q) and len(raw) >= min(limit, 12) and page < 6
     payload = {"items": items, "total": len(items), "page": page, "has_more": has_more}
@@ -357,13 +416,7 @@ async def get_single_featured_section(
 ):
     """Return smartly merged slots for a single section/category (used by dedicated website pages)."""
     sec, cat = _validate_section_category(section, category)
-    cache_key = f"cache:featured:resolved:{include_adult}"
-    bundle = await get_cache(cache_key)
-    if bundle is None:
-        bundle = await resolve_featured_bundle(
-            session, include_adult=include_adult, publish_status="published"
-        )
-        await set_cache(cache_key, bundle, 60)
+    bundle = await _get_or_resolve_featured_bundle(session, include_adult=include_adult)
     return {"section": sec, "category": cat, "items": bundle.get(sec, {}).get(cat, [])}
 
 
