@@ -5,7 +5,7 @@ import logging
 import asyncio
 import os
 import tempfile
-from datetime import datetime
+from datetime import date, datetime
 from pydantic import BaseModel, Field, computed_field, model_validator
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,7 @@ class MovieCreate(BaseModel):
     cast: str | None = None
     director: str | None = None
     release_year: int | None = None
+    release_date: date | None = None
     year: int | None = None
     runtime: int | None = None
     duration_minutes: int | None = None
@@ -113,6 +114,7 @@ class MovieUpdate(BaseModel):
     cast: str | None = None
     director: str | None = None
     release_year: int | None = None
+    release_date: date | None = None
     year: int | None = None
     runtime: int | None = None
     duration_minutes: int | None = None
@@ -181,6 +183,7 @@ class MovieResponse(BaseModel):
     cast: str | None = None
     director: str | None = None
     release_year: int | None = None
+    release_date: date | None = None
     runtime: int | None = None
     poster_url: str | None = None
     logo_url: str | None = None

@@ -26,5 +26,9 @@ export function buildCatalogListQuery(
     excludeAnime?: boolean;
   }
 ): string;
+export function formatReleaseDateUz(
+  rawDate?: string | null,
+  fallbackYear?: number | string | null
+): string;
 export function dedupeCatalogItems<T = any>(items: T[]): T[];
 export function sortCombinedCatalogItems<T = any>(items: T[], sort?: string): T[];

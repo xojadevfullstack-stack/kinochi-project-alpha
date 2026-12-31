@@ -1,8 +1,8 @@
 """
 Series ORM models.
 """
-from datetime import datetime
-from sqlalchemy import String, Integer, Float, Text, ForeignKey, Column, Table, func, BigInteger, UniqueConstraint, Boolean, Index, text
+from datetime import date, datetime
+from sqlalchemy import String, Integer, Float, Text, ForeignKey, Column, Table, func, BigInteger, UniqueConstraint, Boolean, Date, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.db.session import Base
@@ -47,6 +47,7 @@ class SeriesModel(Base):
     kinochi_rating: Mapped[float | None] = mapped_column(Float, nullable=True)
     kinochi_votes_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     release_year: Mapped[int | None] = mapped_column(Integer, index=True)
+    release_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     director: Mapped[str | None] = mapped_column(String(255))
     cast: Mapped[str | None] = mapped_column(Text)
     

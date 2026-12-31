@@ -1,7 +1,7 @@
 """
 Series domain entities.
 """
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 from app.domain.categories.entities import Category
@@ -97,6 +97,7 @@ class SeriesBase(BaseModel):
     kinochi_rating: float | None = None
     kinochi_votes_count: int = 0
     release_year: int | None = None
+    release_date: date | None = None
     year: int | None = None
     director: str | None = None
     cast: str | None = None
@@ -150,6 +151,7 @@ class SeriesUpdate(BaseModel):
     imdb_rating: float | None = Field(None, ge=0, le=10)
     tmdb_id: int | None = None
     release_year: int | None = None
+    release_date: date | None = None
     year: int | None = None
     director: str | None = None
     cast: str | None = None

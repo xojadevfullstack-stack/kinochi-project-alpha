@@ -370,6 +370,16 @@ async def _enrich_single_model(model: Any, ctype: str) -> dict[str, Any]:
         model.digital_release_date = cert["digital_release_date"]
     if ext.get("imdb_id"):
         model.imdb_id = ext["imdb_id"]
+    from app.core.tmdb_auto_enrich import parse_tmdb_release_date
+
+    details = None
+    if getattr(model, "release_date", None) is None:
+        details = await tmdb_client.get_details(int(tid), kind="tv" if ctype in ("tv", "series") else "movie")
+    parsed_rd = parse_tmdb_release_date((details or {}).get("release_date") or (details or {}).get("first_air_date"))
+    if parsed_rd is not None:
+        model.release_date = parsed_rd
+        if not getattr(model, "release_year", None):
+            model.release_year = parsed_rd.year
     if alts:
         model.search_aliases = _merge_aliases(getattr(model, "search_aliases", None), alts)
     return {
@@ -380,6 +390,7 @@ async def _enrich_single_model(model: Any, ctype: str) -> dict[str, Any]:
         "backdrop_url": getattr(model, "backdrop_url", None),
         "age_rating": getattr(model, "age_rating", None),
         "digital_release_date": getattr(model, "digital_release_date", None),
+        "release_date": model.release_date.isoformat() if getattr(model, "release_date", None) else None,
         "imdb_id": getattr(model, "imdb_id", None),
         "search_aliases": getattr(model, "search_aliases", None),
     }

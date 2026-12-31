@@ -17,6 +17,7 @@ export type CatalogItem = {
   tmdb_rating?: number | null;
   genres?: string | null;
   release_year?: number | null;
+  release_date?: string | null;
   poster_url?: string | null;
   trailer_url?: string | null;
   is_series?: boolean;

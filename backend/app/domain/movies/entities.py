@@ -1,7 +1,7 @@
 """
 Movie domain entity.
 """
-from datetime import datetime
+from datetime import date, datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.categories.entities import Category
@@ -25,6 +25,7 @@ class Movie(BaseModel):
     cast: str | None = None
     director: str | None = None
     release_year: int | None = None
+    release_date: date | None = None
     runtime: int | None = None # In minutes
     poster_url: str | None = None
     logo_url: str | None = None

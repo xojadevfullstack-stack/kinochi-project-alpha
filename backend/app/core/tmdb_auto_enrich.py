@@ -1,6 +1,7 @@
 """Automatic, fail-open TMDb extension enrichment for new uploads and background catalog backfill."""
 import asyncio
 import logging
+from datetime import date
 from typing import Any
 
 from sqlalchemy import and_, inspect as sa_inspect, or_, select
@@ -23,6 +24,20 @@ def clear_attempted_cache() -> None:
     """Clear in-memory attempted enrichment cache (used in tests and manual resets)."""
     _ATTEMPTED_KEYS.clear()
 
+
+def parse_tmdb_release_date(raw: Any) -> date | None:
+    """Parse an ISO YYYY-MM-DD prefix from TMDb release_date/first_air_date safely."""
+    if isinstance(raw, date):
+        return raw
+    if not raw:
+        return None
+    s = str(raw).strip()[:10]
+    if len(s) != 10:
+        return None
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
 
 def _merge_aliases(existing: str | None, extras: list[str]) -> str:
     seen: set[str] = set()
@@ -61,10 +76,16 @@ async def enrich_model_tmdb_extensions_safe(
         need_trailer = not (getattr(model, "trailer_url", None) or "").strip()
         need_genres = ctype == "movie" and not (getattr(model, "genres", None) or "").strip()
         need_cats = can_touch_cats and not (getattr(model, "categories", None) or [])
+        need_release_date = getattr(model, "release_date", None) is None
 
         details: dict[str, Any] | None = None
-        if need_trailer or need_genres or need_cats:
+        if need_trailer or need_genres or need_cats or need_release_date:
             details = await tmdb_client.get_details(int(tid), kind="tv" if ctype == "series" else "movie")
+
+        parsed_release_date: date | None = None
+        if need_release_date and details:
+            raw_rel = details.get("release_date") or details.get("first_air_date")
+            parsed_release_date = parse_tmdb_release_date(raw_rel)
 
         mapped_genres: list[str] = []
         if details:
@@ -123,6 +144,11 @@ async def enrich_model_tmdb_extensions_safe(
             if need_cats and matched_cats:
                 model.categories = matched_cats
                 changed = True
+            if parsed_release_date is not None and getattr(model, "release_date", None) is None:
+                model.release_date = parsed_release_date
+                if not getattr(model, "release_year", None):
+                    model.release_year = parsed_release_date.year
+                changed = True
             if changed:
                 await session.flush()
     except Exception as exc:
@@ -150,6 +176,7 @@ async def run_auto_enrich_backfill_tick(
                 model_cls.logo_url.is_(None),
                 model_cls.age_rating.is_(None),
                 model_cls.imdb_id.is_(None),
+                model_cls.release_date.is_(None),
                 model_cls.trailer_url.is_(None),
                 model_cls.trailer_url == "",
                 ~model_cls.categories.any(),

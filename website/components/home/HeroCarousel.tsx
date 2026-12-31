@@ -8,6 +8,7 @@ import ShareButton from "@/components/ShareButton";
 import { WinterHeroFrost } from "@/components/WinterAtmosphere";
 import { isAdultContent } from "@/lib/adult";
 import { isLowEndDevice } from "@/lib/lowEnd";
+import { formatReleaseDateUz } from "@/lib/catalogIsolationHelpers.mjs";
 
 interface HeroCarouselProps {
   items: any[];
@@ -118,10 +119,12 @@ export default function HeroCarousel({ items, botUsername }: HeroCarouselProps) 
                 {rating ? (
                   <span className="text-rating-gold font-bold shrink-0">★ {rating}</span>
                 ) : null}
-                {current.release_year && (
+                {formatReleaseDateUz(current.release_date, current.release_year) && (
                   <>
                     <span className="text-gray-400 shrink-0">•</span>
-                    <span className="text-gray-300 font-medium shrink-0">{current.release_year}</span>
+                    <span className="text-gray-300 font-medium shrink-0">
+                      {formatReleaseDateUz(current.release_date, current.release_year)}
+                    </span>
                   </>
                 )}
                 <span className="text-gray-400 shrink-0">•</span>

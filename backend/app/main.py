@@ -131,6 +131,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                         "ALTER TABLE series ADD COLUMN IF NOT EXISTS age_rating VARCHAR(16)",
                         "ALTER TABLE series ADD COLUMN IF NOT EXISTS digital_release_date VARCHAR(32)",
                         "ALTER TABLE series ADD COLUMN IF NOT EXISTS imdb_id VARCHAR(32)",
+                        "ALTER TABLE movies ADD COLUMN IF NOT EXISTS release_date DATE",
+                        "CREATE INDEX IF NOT EXISTS ix_movies_release_date ON movies (release_date)",
+                        "ALTER TABLE series ADD COLUMN IF NOT EXISTS release_date DATE",
+                        "CREATE INDEX IF NOT EXISTS ix_series_release_date ON series (release_date)",
                     ):
                         await conn.execute(text(ddl))
             except Exception as e:

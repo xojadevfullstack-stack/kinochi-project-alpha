@@ -219,6 +219,64 @@ export function dedupeCatalogItems(items) {
   return out;
 }
 
+const UZ_MONTHS_SHORT = [
+  "yan",
+  "fev",
+  "mar",
+  "apr",
+  "may",
+  "iyn",
+  "iyl",
+  "avg",
+  "sen",
+  "okt",
+  "noy",
+  "dek",
+];
+
+function normalizeIsoDatePrefix(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const prefix = raw.trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(prefix) ? prefix : "";
+}
+
+/**
+ * @param {string | null | undefined} rawDate
+ * @param {number | string | null | undefined} [fallbackYear]
+ * @returns {string}
+ */
+export function formatReleaseDateUz(rawDate, fallbackYear = null) {
+  const iso = normalizeIsoDatePrefix(rawDate);
+  if (iso) {
+    const [year, monthStr, dayStr] = iso.split("-");
+    const monthIdx = Number(monthStr) - 1;
+    const day = Number(dayStr);
+    if (
+      Number.isInteger(monthIdx) &&
+      monthIdx >= 0 &&
+      monthIdx <= 11 &&
+      Number.isInteger(day) &&
+      day >= 1 &&
+      day <= 31
+    ) {
+      return `${day} ${UZ_MONTHS_SHORT[monthIdx]} ${year}`;
+    }
+  }
+  if (fallbackYear !== null && fallbackYear !== undefined && String(fallbackYear).trim() !== "" && Number(fallbackYear) > 0) {
+    return String(fallbackYear);
+  }
+  return "";
+}
+
+function compareReleaseDateDesc(a, b) {
+  const dA = normalizeIsoDatePrefix(a?.release_date);
+  const dB = normalizeIsoDatePrefix(b?.release_date);
+  if (dA === dB) return 0;
+  if (!dA) return 1;
+  if (!dB) return -1;
+  return dB.localeCompare(dA);
+}
+
 export function sortCombinedCatalogItems(items, sort) {
   const list = Array.isArray(items) ? [...items] : [];
   if (sort === "rating" || sort === "imdb") {
@@ -229,6 +287,8 @@ export function sortCombinedCatalogItems(items, sort) {
       const yA = Number(a?.release_year ?? 0);
       const yB = Number(b?.release_year ?? 0);
       if (yB !== yA) return yB - yA;
+      const dCmp = compareReleaseDateDesc(a, b);
+      if (dCmp !== 0) return dCmp;
       return Number(b?.id || 0) - Number(a?.id || 0);
     });
   }
@@ -244,6 +304,8 @@ export function sortCombinedCatalogItems(items, sort) {
     const yA = Number(a?.release_year || 0);
     const yB = Number(b?.release_year || 0);
     if (yB !== yA) return yB - yA;
+    const dCmp = compareReleaseDateDesc(a, b);
+    if (dCmp !== 0) return dCmp;
     const tA = new Date(a?.updated_at || a?.created_at || 0).getTime();
     const tB = new Date(b?.updated_at || b?.created_at || 0).getTime();
     if (tB !== tA) return tB - tA;

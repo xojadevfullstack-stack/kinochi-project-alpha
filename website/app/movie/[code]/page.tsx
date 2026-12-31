@@ -22,6 +22,7 @@ import WebPlayerComingSoonNotice from "@/components/media/WebPlayerComingSoonNot
 import MediaViewTracker from "@/components/media/MediaViewTracker";
 import TmdbSimilarSection from "@/components/media/TmdbSimilarSection";
 import { getStreamableTranslations } from "@/lib/streamHelpers.mjs";
+import { formatReleaseDateUz } from "@/lib/catalogIsolationHelpers.mjs";
 
 type Props = {
   params: { code: string };
@@ -204,7 +205,7 @@ export default async function MovieDetailsPage({ params }: Props) {
 
               <div className="inline-flex items-center gap-1.5 h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/10 text-white/90 text-xs font-medium shadow-sm">
                 <span className="material-symbols-outlined text-[13px] text-white/40">calendar_today</span>
-                <span>{movie.release_year || "2024"}</span>
+                <span>{formatReleaseDateUz(movie.release_date, movie.release_year) || "2024"}</span>
               </div>
 
               <div className="inline-flex items-center gap-1.5 h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg bg-white/[0.08] backdrop-blur-md border border-white/15 text-white text-[11px] font-bold tracking-wider uppercase shadow-sm">

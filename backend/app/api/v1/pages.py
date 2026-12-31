@@ -187,6 +187,7 @@ _HOME_SLIM_FIELDS = (
     "code",
     "short_code",
     "release_year",
+    "release_date",
     "imdb_rating",
     "tmdb_rating",
     "genres",

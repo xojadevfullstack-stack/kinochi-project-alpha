@@ -1,8 +1,8 @@
 """
 Movie ORM model and association tables.
 """
-from datetime import datetime
-from sqlalchemy import String, Integer, Float, Text, ForeignKey, Column, Table, func, BigInteger, Boolean, Index, text
+from datetime import date, datetime
+from sqlalchemy import String, Integer, Float, Text, ForeignKey, Column, Table, func, BigInteger, Boolean, Date, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.db.session import Base
@@ -42,6 +42,7 @@ class MovieModel(Base):
     director: Mapped[str | None] = mapped_column(String(255))
     
     release_year: Mapped[int | None] = mapped_column(Integer, index=True)
+    release_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     runtime: Mapped[int | None] = mapped_column(Integer)
     
     poster_url: Mapped[str | None] = mapped_column(String(1024))

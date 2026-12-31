@@ -7,6 +7,7 @@ import { isAdultContent } from "@/lib/adult";
 import AdultPoster from "@/components/AdultPoster";
 import { isLowEndDevice } from "@/lib/lowEnd";
 import { summarizeMediaLanguages } from "@/lib/mediaLanguage.mjs";
+import { formatReleaseDateUz } from "@/lib/catalogIsolationHelpers.mjs";
 
 export default function MovieCard({
   item,
@@ -31,6 +32,7 @@ export default function MovieCard({
   const href = customHref || defaultHref;
 
   const primaryGenre = item.genres?.split(",")[0]?.trim() || (isSeries ? "Serial" : "Kino");
+  const releaseLabel = formatReleaseDateUz(item.release_date, item.release_year);
   const rawRating = item.imdb_rating || item.tmdb_rating;
   const displayRating = rawRating && Number(rawRating) > 0 ? Number(rawRating).toFixed(1) : null;
   const langInfo = summarizeMediaLanguages(item.translations);
@@ -250,9 +252,9 @@ export default function MovieCard({
 
         {/* Always-visible on mobile/touch, hover-reveal on desktop with soft gradient fade (no sharp blur line) */}
         <div className="absolute inset-x-0 bottom-0 pt-12 px-2.5 pb-2.5 sm:px-3 sm:pb-3 bg-gradient-to-t from-black/95 via-black/65 to-transparent opacity-100 translate-y-0 lg:opacity-0 lg:translate-y-1.5 lg:group-hover:opacity-100 lg:group-hover:translate-y-0 [@media(hover:none)]:opacity-100 [@media(hover:none)]:translate-y-0 transition-all duration-300 z-20 flex flex-col justify-end pointer-events-none">
-          {/* Metadata line: Real Year and Genre only */}
+          {/* Metadata line: Real release date/year and genre */}
           <div className="text-[10px] sm:text-[11px] font-medium text-white/90 truncate mb-0.5 sm:mb-1 drop-shadow">
-            {item.release_year ? `${item.release_year} • ` : ""}{primaryGenre}
+            {releaseLabel ? `${releaseLabel} • ` : ""}{primaryGenre}
           </div>
 
           {/* Ratings row: Unified IMDb score */}
