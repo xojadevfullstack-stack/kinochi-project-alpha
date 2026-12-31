@@ -163,6 +163,7 @@ class MovieTranslationResponse(BaseModel):
     part_number: int | None = None
     telegram_file_id: str | None = None
     storage_channel_message_id: int | None = None
+    external_stream_url: str | None = None
     
     model_config = {"from_attributes": True}
 

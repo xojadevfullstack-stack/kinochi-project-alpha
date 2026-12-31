@@ -123,3 +123,28 @@ test("playback progress persists, ignores <5s, clears near end, and caps at 100 
   assert.equal(Object.keys(raw).length, 100);
   assert.equal(getPlaybackProgress("movie:105", fakeStorage), 30);
 });
+
+test("getStreamableTranslations supports Cloudflare R2 external_stream_url even when allowVps is false", () => {
+  const input = [
+    { id: 1, language: "O'zbekcha", storage_channel_message_id: null, external_stream_url: "https://pub-demo.r2.dev/movies/a.mp4" },
+    { id: 2, language: "Ruscha", storage_channel_message_id: 500, external_stream_url: null },
+    { id: 3, language: "Bad HTTP", storage_channel_message_id: null, external_stream_url: "http://pub-demo.r2.dev/b.mp4" },
+  ];
+
+  // When VPS stream service is disabled, only HTTPS external_stream_url (R2) items pass
+  const r2Only = getStreamableTranslations(input, { allowVps: false });
+  assert.deepEqual(r2Only, [
+    {
+      id: 1,
+      language: "O'zbekcha",
+      storage_channel_message_id: null,
+      external_stream_url: "https://pub-demo.r2.dev/movies/a.mp4",
+    },
+  ]);
+
+  // When VPS stream service is enabled, both R2 and Telegram storage_channel_message_id items pass
+  const both = getStreamableTranslations(input, { allowVps: true });
+  assert.equal(both.length, 2);
+  assert.equal(both[0].id, 1);
+  assert.equal(both[1].id, 2);
+});

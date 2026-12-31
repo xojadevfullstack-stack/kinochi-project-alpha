@@ -32,7 +32,7 @@ export const revalidate = 60; // 60s ISR kesh: Vercel CDN orqali Render trafigin
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   try {
-    const movie = await fetchApi(`/movies/code/${params.code}`);
+    const movie = await fetchApi(`/movies/code/${params.code}`, { next: { revalidate: 60 } });
     
     return {
       title: `${movie.title} - MediaPlus`,
@@ -61,10 +61,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function MovieDetailsPage({ params }: Props) {
   const fetchMovieData = async () => {
     try {
-      return await fetchApi(`/movies/code/${params.code}`);
+      return await fetchApi(`/movies/code/${params.code}`, { next: { revalidate: 60 } });
     } catch {
       try {
-        return await fetchApi(`/movies/${params.code}`);
+        return await fetchApi(`/movies/${params.code}`, { next: { revalidate: 60 } });
       } catch {
         return null;
       }
@@ -73,9 +73,9 @@ export default async function MovieDetailsPage({ params }: Props) {
 
   const [movie, franchiseContext, publicConfig, prefetchedCredits] = await Promise.all([
     fetchMovieData(),
-    fetchApi(`/collections/movie-context/${params.code}`).catch(() => null),
+    fetchApi(`/collections/movie-context/${params.code}`, { next: { revalidate: 60 } }).catch(() => null),
     getPublicConfig(),
-    fetchApi(`/movies/${params.code}/credits`).catch(() => null),
+    fetchApi(`/movies/${params.code}/credits`, { next: { revalidate: 300 } }).catch(() => null),
   ]);
 
   if (!movie) {
@@ -83,16 +83,16 @@ export default async function MovieDetailsPage({ params }: Props) {
   }
 
   const [prefetchedSimilar, creditsFallback] = await Promise.all([
-    fetchApi(`/content-lookup/recommendations/movie/${movie.id}?limit=12`).catch(() => []),
-    prefetchedCredits ? Promise.resolve(prefetchedCredits) : fetchApi(`/movies/${movie.code || movie.id}/credits`).catch(() => null),
+    fetchApi(`/content-lookup/recommendations/movie/${movie.id}?limit=12`, { next: { revalidate: 300 } }).catch(() => []),
+    prefetchedCredits ? Promise.resolve(prefetchedCredits) : fetchApi(`/movies/${movie.code || movie.id}/credits`, { next: { revalidate: 300 } }).catch(() => null),
   ]);
   const creditsData: any = creditsFallback;
 
   const { bot_username: botUsername, stream_enabled: streamEnabled } = publicConfig;
   const telegramDeepLink = `https://t.me/${botUsername}?start=${movie.code}`;
   const is18Plus = isAdultContent(movie);
-  const streamableTranslations = getStreamableTranslations(movie.translations);
-  const canStream = streamEnabled && streamableTranslations.length > 0;
+  const streamableTranslations = getStreamableTranslations(movie.translations, { allowVps: streamEnabled });
+  const canStream = streamableTranslations.length > 0;
 
   // Sifat matnli yorlig'i (Quality badge)
   const qualityList = (movie.translations || [])
@@ -377,7 +377,7 @@ export default async function MovieDetailsPage({ params }: Props) {
         </HeroTrailerBackdrop>
     </section>
 
-      {!streamEnabled && (
+      {!streamEnabled && !canStream && (
         <WebPlayerComingSoonNotice
           title={movie.title}
           posterUrl={movie.backdrop_url || movie.poster_url || ""}

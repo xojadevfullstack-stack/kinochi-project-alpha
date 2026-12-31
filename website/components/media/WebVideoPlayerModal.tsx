@@ -21,7 +21,8 @@ import {
 export interface StreamTranslationItem {
   id: number;
   language: string;
-  storage_channel_message_id: number;
+  storage_channel_message_id?: number | null;
+  external_stream_url?: string | null;
 }
 
 interface WebVideoPlayerModalProps {

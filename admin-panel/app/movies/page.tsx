@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { fetchApi } from "@/lib/api";
 import VideoUploadModal from "@/components/VideoUploadModal";
+import R2UrlInlineButton from "@/components/R2UrlInlineButton";
 import MovieFormModal, { MovieFormState } from "@/components/MovieFormModal";
 import QuickCollectionModal from "@/components/QuickCollectionModal";
 import { normalizeOptionalDuration } from "@/lib/tmdbFormHelpers.mjs";
@@ -33,7 +34,7 @@ type Movie = {
   source_chat_id?: number | null;
   source_topic_id?: number | null;
   source_link?: string | null;
-  translations: { id: number; language: string; part_number?: number | null; telegram_file_id: string }[];
+  translations: { id: number; language: string; part_number?: number | null; telegram_file_id: string; external_stream_url?: string | null }[];
   source_type?: string;
   custom_source_name?: string | null;
   custom_source_logo?: string | null;
@@ -839,14 +840,23 @@ function MoviesPageContent() {
                               ✅ {t.language}
                               {t.part_number ? ` (${t.part_number}-qism)` : ""}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteTranslation(t.id)}
-                              className="text-text-secondary hover:text-red-400 ml-2 p-0.5 transition-colors"
-                              title="Videoni o'chirish"
-                            >
-                              ✕
-                            </button>
+                            <div className="flex items-center">
+                              <R2UrlInlineButton
+                                mediaType="movie"
+                                translationId={t.id}
+                                label={`${m.title} — ${t.language}`}
+                                currentUrl={t.external_stream_url}
+                                onSaved={() => loadMovies(true)}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTranslation(t.id)}
+                                className="text-text-secondary hover:text-red-400 ml-2 p-0.5 transition-colors"
+                                title="Videoni o'chirish"
+                              >
+                                ✕
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>

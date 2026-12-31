@@ -12,7 +12,10 @@ def clean_cache():
 async def test_invalidate_media_cache_clears_episode_cache():
     """Assert that invalidating series media cache also clears cache:episode:*."""
     mock_redis = AsyncMock()
-    mock_redis.keys.return_value = []
+    async def _empty_scan(*args, **kwargs):
+        if False:
+            yield None
+    mock_redis.scan_iter = MagicMock(side_effect=_empty_scan)
 
     with patch("app.core.job_manager.job_manager._redis", mock_redis), \
          patch("app.core.cache._redis_disabled", False):

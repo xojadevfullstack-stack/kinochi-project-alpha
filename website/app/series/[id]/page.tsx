@@ -76,9 +76,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   try {
     let series;
     try {
-      series = await fetchApi(`/series/${params.id}`);
+      series = await fetchApi(`/series/${params.id}`, { next: { revalidate: 60 } });
     } catch {
-      series = await fetchApi(`/series/code/${params.id}`);
+      series = await fetchApi(`/series/code/${params.id}`, { next: { revalidate: 60 } });
     }
     
     return {
@@ -108,10 +108,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function SeriesDetailsPage({ params }: Props) {
   const fetchSeriesData = async () => {
     try {
-      return await fetchApi(`/series/${params.id}`);
+      return await fetchApi(`/series/${params.id}`, { next: { revalidate: 60 } });
     } catch {
       try {
-        return await fetchApi(`/series/code/${params.id}`);
+        return await fetchApi(`/series/code/${params.id}`, { next: { revalidate: 60 } });
       } catch {
         return null;
       }
@@ -121,7 +121,7 @@ export default async function SeriesDetailsPage({ params }: Props) {
   const [series, publicConfig, prefetchedCredits] = await Promise.all([
     fetchSeriesData(),
     getPublicConfig(),
-    fetchApi(`/series/${params.id}/credits`).catch(() => null),
+    fetchApi(`/series/${params.id}/credits`, { next: { revalidate: 300 } }).catch(() => null),
   ]);
 
   if (!series) {
@@ -129,8 +129,8 @@ export default async function SeriesDetailsPage({ params }: Props) {
   }
 
   const [prefetchedSimilar, creditsFallback] = await Promise.all([
-    fetchApi(`/content-lookup/recommendations/series/${series.id}?limit=12`).catch(() => []),
-    prefetchedCredits ? Promise.resolve(prefetchedCredits) : fetchApi(`/series/${series.id}/credits`).catch(() => null),
+    fetchApi(`/content-lookup/recommendations/series/${series.id}?limit=12`, { next: { revalidate: 300 } }).catch(() => []),
+    prefetchedCredits ? Promise.resolve(prefetchedCredits) : fetchApi(`/series/${series.id}/credits`, { next: { revalidate: 300 } }).catch(() => null),
   ]);
   const creditsData: any = creditsFallback;
 
@@ -364,7 +364,14 @@ export default async function SeriesDetailsPage({ params }: Props) {
         </HeroTrailerBackdrop>
     </section>
 
-      {!streamEnabled && (
+      {!streamEnabled &&
+        !(series.seasons || []).some((s: any) =>
+          (s?.episodes || []).some((ep: any) =>
+            (ep?.translations || []).some(
+              (t: any) => typeof t?.external_stream_url === "string" && t.external_stream_url.trim().startsWith("https://")
+            )
+          )
+        ) && (
         <WebPlayerComingSoonNotice
           title={series.title}
           posterUrl={series.backdrop_url || series.poster_url || ""}

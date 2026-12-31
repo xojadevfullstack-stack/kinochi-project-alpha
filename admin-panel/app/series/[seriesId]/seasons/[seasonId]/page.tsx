@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import DraggableModal from "@/components/DraggableModal";
+import R2UrlInlineButton from "@/components/R2UrlInlineButton";
 import VideoUploadModal from "@/components/VideoUploadModal";
 import { fetchApi } from "@/lib/api";
 import { buildBatchEpisodeNumbers } from "@/lib/operatorHelpers.mjs";
@@ -16,7 +17,7 @@ type Episode = {
   duration: number | null;
   code: string;
   display_code: string;
-  translations: { id: number; language: string; telegram_file_id: string }[];
+  translations: { id: number; language: string; telegram_file_id: string; external_stream_url?: string | null }[];
   created_at: string;
 };
 
@@ -423,6 +424,13 @@ export default function EpisodesListPage() {
                                   <div className="flex items-center justify-between">
                                     <span>✅ {t.language}</span>
                                     <div className="flex items-center">
+                                      <R2UrlInlineButton
+                                        mediaType="episode"
+                                        translationId={t.id}
+                                        label={`${ep.episode_number}-qism — ${t.language}`}
+                                        currentUrl={t.external_stream_url}
+                                        onSaved={() => loadData()}
+                                      />
                                       <button
                                         type="button"
                                         onClick={() => {

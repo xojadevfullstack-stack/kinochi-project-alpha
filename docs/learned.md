@@ -1,3 +1,11 @@
+## Real Entity Join vs Unjoined Lookup Table (Ambiguity Self-Collision)
+- `series_sources` (`SourceModel`) kabi umumiy jadvalga kino topiclari ham yozilganda, `movies/by-source` faqat `SourceModel` ni tekshirsa kino o'z-o'zi bilan to'qnashib `409 ambiguous_topic` qaytaradi; to'qnashuvni faqat haqiqiy bog'langan `SeriesModel` bilan `JOIN` qilib tekshirish kerak.
+- Analogy: Qabulxonadagi umumiy kalitlar daftarida xona raqami borligiga qarab "bu xona serialniki" demaslik, balki kalit rostdan ham biror serialga (`SeriesModel`) berilganini tekshirish kerak.
+
+## Incomplete vs Missing Duplicate Signal (Ongoing Series Guard)
+- Dublikat tekshiruvchida `is_duplicate=False` + `is_incomplete=True` holati "bazada yo'q" degani emas, balki "bazada bor, lekin davom etayotgan/to'liq emas" degani; bu holatni o'tkazib yuborish yangi dublikat serial yaratadi va DB `max(episode_number)` chegarasi keyingi qismni bloklaydi.
+- Analogy: Qurilayotgan uyni "bitmagan ekan, demak uy yo'q" deb tushunib, yonidan ikkinchi bir xil uy qurish kabi — mavjud poydevorni tanib, qolgan qavatlarni shunga qo'shish kerak.
+
 ## Pointer-Draggable Desktop Pop-up vs Touch-Dismiss Mobile Sheet
 - Bitta modal komponentida (`DraggableModal`) desktopda (`md+`) sarlavha panelidan `pointer` eventlari bilan erkin sudrab siljitish, mobilda (`<md`) esa faqat tepa tutqich (pill) ga bog'langan pastga surib yopish (`touch` `>= 80px`) ichki skroll bilan to'qnashmasdan qulay UX beradi.
 - Analogy: Kompyuter stolida qog'ozni chetga surib qo'yish va telefonda esa pardani tepasidan ushlab pastga tushirib yopish kabi — har bir qurilma o'z tabiiy harakati bilan ishlaydi.
@@ -639,3 +647,10 @@
 ## Cross-Endpoint Numeric ID Type Guard
 - Tashqi qidiruv API (`tmdb_client.search`) raqamli ID bo'yicha ikkala endpointni (`movie` va `tv`) qaytarganda, modal o'z `expectedType` iga mos kelmaydigan yozuvni `/details/<wrong_type>/<id>` ga yubormasdan `checkTmdbTypeMismatch` bilan to'xtatib, foydalanuvchini to'g'ri bo'limga yo'naltirishi kerak.
 - Analogy: Kinozal eshigida chiptaning turini tekshirib, teatr chiptasi bilan kelgan odamga "404 tizim ishlamayapti" demasdan "Bu teatr chiptasi, qo'shni zalga kiring" deb aniq aytish.
+
+- Concept: **Redis `SCAN` & PostgreSQL `pg_trgm` GIN Index** — `SCAN` iteratsiya orqali Redis'ni qulflamasdan bo'laklab (`count=100`) tozalaydi (`KEYS` butun serverni bloklaydi); `pg_trgm` esa matnni 3-harfli bo'laklarga ajratib GIN indeks quradi va `ILIKE '%soz%'` qidiruvini butun jadvalni o'qishdan qutqaradi.
+
+## Boundary URL Sanitization / Fail-Fast Webhook Guard
+- Concept: **Boundary URL Sanitization + Fail-Fast Guard (`resolve_smm_public_api_base` + `_is_valid_public_video_url`)** — Tashqi webhook (`Make.com`) ga uzatiladigan `video_url` ni ham yaratishda normallashtirish, ham `POST` dan oldin placeholder/`<`/`>` belgilariga tekshirish bitta noto'g'ri env qiymatining butun tashqi scenario'ni `OFF` qilib yuborishini oldini oladi.
+- Analogy: Pochtaga jo'natishdan oldin konvertdagi manzilni tekshirib, "`<SHAHAR NOMI>`" kabi placeholder qolgan bo'lsa rasmiy manzil bilan almashtirish — xato manzilni kuryerga umuman bermaslik.
+- Concept: **Hybrid Storage (Cloudflare R2 + Telegram)** — Premyera va ko'p ko'riladigan kinolar tez va `$0` trafik bilan ochiladigan Cloudflare R2 da turadi (mehmonxonadagi tayyor TV), qolgan yuzlab eski kinolar esa bepul va limitsiz Telegram Storage arxivida saqlanadi (ombordagi arxiv).

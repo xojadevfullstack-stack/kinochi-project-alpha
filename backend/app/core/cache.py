@@ -114,9 +114,14 @@ async def delete_cache_pattern(pattern: str) -> None:
 
     try:
         if job_manager._redis:
-            keys = await job_manager._redis.keys(pattern)
-            if keys:
-                await job_manager._redis.delete(*keys)
+            batch: list[Any] = []
+            async for key in job_manager._redis.scan_iter(match=pattern, count=100):
+                batch.append(key)
+                if len(batch) >= 100:
+                    await job_manager._redis.delete(*batch)
+                    batch.clear()
+            if batch:
+                await job_manager._redis.delete(*batch)
     except RedisError as e:
         _trigger_redis_cooldown(e)
     except Exception as e:
@@ -159,9 +164,4 @@ async def invalidate_media_cache(media_type: str = "all") -> None:
         await delete_cache_pattern("cache:pages:*")
         await delete_cache_pattern("cache:featured:*")
     else:
-        await delete_cache_pattern("cache:movies:*")
-        await delete_cache_pattern("cache:series:*")
-        await delete_cache_pattern("cache:episode:*")
-        await delete_cache_pattern("cache:search:*")
-        await delete_cache_pattern("cache:collections:*")
         await delete_cache_pattern("cache:*")

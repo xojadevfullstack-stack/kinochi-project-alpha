@@ -19,6 +19,7 @@ class MovieTranslationModel(Base):
     
     telegram_file_id: Mapped[str | None] = mapped_column(String(255))
     storage_channel_message_id: Mapped[int | None] = mapped_column(Integer)
+    external_stream_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     
@@ -35,6 +36,7 @@ class EpisodeTranslationModel(Base):
     
     telegram_file_id: Mapped[str | None] = mapped_column(String(255))
     storage_channel_message_id: Mapped[int | None] = mapped_column(Integer)
+    external_stream_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     

@@ -2,17 +2,25 @@
  * Pure helper utilities for MTProto stream URL signing and browser playback fallback.
  */
 
-export function getStreamableTranslations(translations) {
+function _cleanExternalUrl(raw) {
+  const val = typeof raw === "string" ? raw.trim() : "";
+  return val.startsWith("https://") ? val : null;
+}
+
+export function getStreamableTranslations(translations, options = {}) {
   if (!Array.isArray(translations)) return [];
+  const allowVps = options?.allowVps !== false;
   return translations
-    .filter(
-      (t) =>
-        t &&
-        Number.isInteger(Number(t.id)) &&
-        Number(t.id) > 0 &&
+    .filter((t) => {
+      if (!t || !Number.isInteger(Number(t.id)) || Number(t.id) <= 0) return false;
+      const extUrl = _cleanExternalUrl(t.external_stream_url);
+      if (extUrl) return true;
+      return (
+        allowVps &&
         Number.isInteger(Number(t.storage_channel_message_id)) &&
         Number(t.storage_channel_message_id) > 0
-    )
+      );
+    })
     .sort((a, b) => {
       const pa = a.part_number != null ? Number(a.part_number) : Number.MAX_SAFE_INTEGER;
       const pb = b.part_number != null ? Number(b.part_number) : Number.MAX_SAFE_INTEGER;
@@ -20,21 +28,23 @@ export function getStreamableTranslations(translations) {
     })
     .map((t) => {
       const baseLang = String(t.language || "").trim() || "Asl / Dublyaj";
-      if (t.part_number != null) {
-        const partNum = Number(t.part_number);
-        const label = baseLang.toLowerCase().includes("qism") ? baseLang : `${partNum}-qism · ${baseLang}`;
-        return {
-          id: Number(t.id),
-          language: label,
-          part_number: partNum,
-          storage_channel_message_id: Number(t.storage_channel_message_id),
-        };
-      }
-      return {
+      const extUrl = _cleanExternalUrl(t.external_stream_url);
+      const msgId =
+        Number.isInteger(Number(t.storage_channel_message_id)) && Number(t.storage_channel_message_id) > 0
+          ? Number(t.storage_channel_message_id)
+          : null;
+      const label =
+        t.part_number != null && !baseLang.toLowerCase().includes("qism")
+          ? `${Number(t.part_number)}-qism · ${baseLang}`
+          : baseLang;
+      const item = {
         id: Number(t.id),
-        language: baseLang,
-        storage_channel_message_id: Number(t.storage_channel_message_id),
+        language: label,
+        storage_channel_message_id: msgId,
       };
+      if (t.part_number != null) item.part_number = Number(t.part_number);
+      if (extUrl) item.external_stream_url = extUrl;
+      return item;
     });
 }
 

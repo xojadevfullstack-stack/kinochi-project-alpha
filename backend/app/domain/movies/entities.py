@@ -64,6 +64,7 @@ class MovieTranslation(BaseModel):
     quality: str | None = None
     telegram_file_id: str | None = None
     storage_channel_message_id: int | None = None
+    external_stream_url: str | None = None
     created_at: datetime | None = None
     
     model_config = ConfigDict(from_attributes=True)

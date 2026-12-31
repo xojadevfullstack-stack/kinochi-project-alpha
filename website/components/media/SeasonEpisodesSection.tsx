@@ -131,7 +131,7 @@ export default function SeasonEpisodesSection({
             {episodes.map((episode) => {
               const episodeCode = episode.code || episode.display_code || String(episode.id);
               const episodeLink = `https://t.me/${targetBotUser}?start=ep_${episodeCode}`;
-              const streamable = isStreamActive ? getStreamableTranslations(episode.translations) : [];
+              const streamable = getStreamableTranslations(episode.translations, { allowVps: Boolean(isStreamActive) });
               const epTitle = `${series.title} (${episode.episode_number}-qism)`;
               const cardClasses =
                 "episode-card group relative flex flex-col justify-between p-1.5 sm:p-2.5 rounded-xl bg-slate-100/90 hover:bg-[#D20A13] dark:bg-white/[0.04] dark:hover:bg-[#E50914] border border-slate-200 dark:border-white/10 hover:border-[#D20A13] dark:hover:border-[#E50914] hover:shadow-lg hover:shadow-primary/20 transition-all duration-200 cursor-pointer overflow-hidden text-left";
@@ -222,7 +222,7 @@ export default function SeasonEpisodesSection({
           currentIdx >= 0 && isStreamActive
             ? episodes
                 .slice(currentIdx + 1)
-                .map((ep) => ({ ep, streamable: getStreamableTranslations(ep.translations) }))
+                .map((ep) => ({ ep, streamable: getStreamableTranslations(ep.translations, { allowVps: Boolean(isStreamActive) }) }))
                 .find((item) => item.streamable.length > 0)
             : undefined;
         const handleNextEpisode = nextStreamable
