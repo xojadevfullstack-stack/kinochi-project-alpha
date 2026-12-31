@@ -542,5 +542,123 @@ class TranslatorService:
             await set_cache(cache_key, candidates, ttl_seconds=2592000)
         return candidates
 
+    async def translate_titles_batch_to_uzbek(self, items: list[dict]) -> dict[str, str]:
+        """Translate a batch of TMDB movie/series titles into natural Uzbek (Latin) in one Gemini call."""
+        import asyncio
+        import json
+
+        if not items:
+            return {}
+
+        results: dict[str, str] = {}
+        pending: list[dict] = []
+        cache_keys: dict[str, str] = {}
+
+        for it in items:
+            key = str(it.get("key") or "")
+            title = str(it.get("title") or "").strip()
+            orig = str(it.get("original_title") or "").strip()
+            if not key or (not title and not orig):
+                continue
+            target = title or orig
+            ck = self._get_title_cache_key(target, orig)
+            cache_keys[key] = ck
+            cached = await get_cache(ck)
+            if isinstance(cached, str) and cached.strip():
+                results[key] = normalize_uzbek_title_orthography(
+                    clean_translated_title_output(cached, fallback=orig or title)
+                )
+            else:
+                pending.append({"key": key, "title": target, "orig": orig})
+
+        if not pending:
+            return results
+
+        # 1. Single batch Gemini JSON call for all uncached titles
+        if self.api_key:
+            from app.core.gemini_keys import is_key_model_cooled_down, mark_key_model_cooldown
+
+            payload_map = {
+                p["key"]: (
+                    {"title": p["title"], "orig": p["orig"]}
+                    if p["orig"] and p["orig"] != p["title"]
+                    else {"title": p["title"]}
+                )
+                for p in pending
+            }
+            prompt = (
+                "Quyidagi kino/serial nomlarini o'zbek tiliga (lotin alifbosida) tabiiy va "
+                "O'zbekistonda mashhur bo'lgan shaklda tarjima qil.\n"
+                "Misollar: 'Мстители' / 'The Avengers' -> 'Qasoskorlar', "
+                "'Игра в кальмара' / 'Squid Game' -> 'Kalmar o'yini', "
+                "'Человек-паук' / 'Spider-Man' -> 'O'rgimchak odam', "
+                "'Один дома' / 'Home Alone' -> 'Uyda yolg'iz', "
+                "'Форсаж' / 'Fast & Furious' -> 'Forsaj'. "
+                "Xos ism/brend nomlarini (Avatar, Naruto, Batman) lotincha asl holda qoldir. "
+                "Kirill harflari mutlaqo bo'lmasin. "
+                'FAQAT JSON obyekt qaytar: {"<key>": "<o\'zbekcha nom>", ...}. Izoh yozma.\n'
+                f"{json.dumps(payload_map, ensure_ascii=False)}"
+            )
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
+            }
+            for model in GEMINI_MODELS[:3]:
+                for api_key in self._resolve_keys()[:2]:
+                    if is_key_model_cooled_down(api_key, model):
+                        continue
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    try:
+                        async with httpx.AsyncClient(timeout=6.0) as client:
+                            resp = await client.post(url, json=payload)
+                        if resp.status_code == 200:
+                            raw = extract_gemini_text(resp.json()).strip().strip("`")
+                            if raw.lower().startswith("json"):
+                                raw = raw[4:].strip()
+                            parsed = json.loads(raw)
+                            if isinstance(parsed, dict):
+                                for p in pending:
+                                    k = p["key"]
+                                    val = str(parsed.get(k) or "").strip()
+                                    if not val:
+                                        continue
+                                    if any("\u0400" <= c <= "\u04FF" for c in val):
+                                        val = cyrillic_to_latin(val)
+                                    cleaned = normalize_uzbek_title_orthography(
+                                        clean_translated_title_output(val, fallback=p["orig"] or p["title"])
+                                    )
+                                    if cleaned:
+                                        results[k] = cleaned
+                                        await set_cache(cache_keys[k], cleaned, ttl_seconds=2592000)
+                                break
+                        elif resp.status_code in (401, 403, 404, 429, 503):
+                            mark_key_model_cooldown(api_key, model, resp.status_code)
+                    except Exception as e:
+                        logger.debug("Gemini batch title translate error (%s): %s", model, e)
+                if any(p["key"] in results for p in pending):
+                    break
+
+        # 2. Fast parallel GTX fallback for any titles still untranslated (short 5-min cache)
+        missing = [p for p in pending if p["key"] not in results]
+        if missing:
+            gtx_outs = await asyncio.gather(
+                *(
+                    self._translate_query_via_gtx(p["title"], "uz", source_lang=_detect_source_lang(p["title"]))
+                    for p in missing
+                ),
+                return_exceptions=True,
+            )
+            for p, raw in zip(missing, gtx_outs):
+                if isinstance(raw, str) and raw.strip():
+                    val = raw.strip().strip('\'"`* .').strip()
+                    if any("\u0400" <= c <= "\u04FF" for c in val):
+                        val = cyrillic_to_latin(val)
+                    cleaned = normalize_uzbek_title_orthography(val)
+                    if cleaned:
+                        results[p["key"]] = cleaned
+                        await set_cache(cache_keys[p["key"]], cleaned, ttl_seconds=300)
+
+        return results
+
 
 translator_service = TranslatorService()

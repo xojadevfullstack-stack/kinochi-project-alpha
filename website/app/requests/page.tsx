@@ -115,6 +115,8 @@ export default function RequestsPage() {
   const [pendingVoteIds, setPendingVoteIds] = useState<Set<number>>(new Set());
 
   const searchDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
 
   // Load voted IDs from localStorage
   useEffect(() => {
@@ -146,25 +148,39 @@ export default function RequestsPage() {
     fetchTopRequests();
   }, [fetchTopRequests]);
 
-  // Handle TMDB/Kinopoisk search
+  // Handle TMDB/Kinopoisk search (abort superseded requests so stale responses never win)
   const triggerSearch = async (queryText: string) => {
     const q = queryText.trim();
     if (q.length < 2) return;
 
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    const seq = ++searchSeqRef.current;
+
     setIsSearching(true);
     setSearchError(null);
     try {
-      const res = await fetch(`${API_URL}/content-requests/external-search?q=${encodeURIComponent(q)}&limit=18`);
+      const res = await fetch(
+        `${API_URL}/content-requests/external-search?q=${encodeURIComponent(q)}&limit=18`,
+        { signal: controller.signal }
+      );
       if (!res.ok) {
         throw new Error("Qidiruvda xatolik yuz berdi");
       }
       const data = await res.json();
+      if (seq !== searchSeqRef.current) return;
       setSearchResults(data.results || []);
     } catch (err: any) {
+      if (err?.name === "AbortError" || seq !== searchSeqRef.current) return;
       setSearchError(err.message || "Tashqi serverdan ma'lumot olishda xatolik");
       setSearchResults([]);
     } finally {
-      setIsSearching(false);
+      if (seq === searchSeqRef.current) {
+        setIsSearching(false);
+      }
     }
   };
 
@@ -177,11 +193,15 @@ export default function RequestsPage() {
   const handleSearchInputChange = (val: string) => {
     setSearchQuery(val);
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
-    if (val.trim().length >= 2) {
+    if (val.trim().length >= 3) {
       searchDebounceRef.current = setTimeout(() => {
         triggerSearch(val.trim());
-      }, 350);
+      }, 450);
     } else {
+      if (searchAbortRef.current) searchAbortRef.current.abort();
+      searchSeqRef.current += 1;
+      setIsSearching(false);
+      setSearchError(null);
       setSearchResults([]);
     }
   };

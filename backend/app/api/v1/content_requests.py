@@ -4,7 +4,10 @@ Allows users to search TMDB & Kinopoisk for movies/series not currently in the p
 and submit requests (buyurtmalar) for admins to add them.
 """
 import asyncio
+import datetime
 import logging
+import math
+import re
 from typing import Literal
 import httpx
 from fastapi import APIRouter, Depends, Query, Request, HTTPException, status
@@ -142,6 +145,16 @@ async def search_kinopoisk(query: str, limit: int = 5) -> list[dict]:
 
 # ── Endpoints ─────────────────────────────────────────────────────────
 
+_TRASH_TITLE_RE = re.compile(
+    r"(?:\b(?:porn|porno|xxx|hentai|erotic|erotica|sex\s+parody|porn\s+parody|"
+    r"step\s+daughter|stepsister|stepmom|naughty\s+america|brazzers|"
+    r"official\s+podcast|podcast|making\s+of|how\s+.+\s+was\s+made|"
+    r"behind\s+the\s+scenes|vip\s+challenge|table\s+read|blooper|bloopers|"
+    r"gag\s+reel|featurette|promo\s+special)\b|как\s+создавался|как\s+создавалась|фильм\s+о\s+фильме)",
+    re.IGNORECASE,
+)
+
+
 def _looks_uzbek_query(q: str) -> bool:
     """Detect Uzbek Latin apostrophes or Uzbek Cyrillic characters."""
     return any(ch in "ўқғҳЎҚҒҲ'’‘ʻʼ" for ch in q)
@@ -164,7 +177,57 @@ def _normalize_tmdb_item(item: dict, default_type: Literal["movie", "series"]) -
         "poster_url": item.get("poster_url"),
         "overview": item.get("overview"),
         "vote_average": item.get("vote_average"),
+        "vote_count": int(item.get("vote_count") or 0),
+        "popularity": float(item.get("popularity") or 0.0),
+        "adult": bool(item.get("adult", False)),
     }
+
+
+def _is_trash_external_item(item: dict, query_lower: str) -> bool:
+    """Drop adult content, podcasts/making-of fluff, and no-poster 0-vote ghost entries."""
+    if item.get("adult"):
+        return True
+    combined = f"{item.get('title') or ''} {item.get('original_title') or ''}".strip()
+    if combined and _TRASH_TITLE_RE.search(combined):
+        if not any(kw in query_lower for kw in ("podcast", "making", "behind", "parody", "xxx", "porn")):
+            return True
+    vote_avg = float(item.get("vote_average") or 0.0)
+    vote_cnt = int(item.get("vote_count") or 0)
+    if not item.get("poster_url") and vote_avg == 0.0 and vote_cnt == 0:
+        return True
+    return False
+
+
+def _score_external_item(item: dict, query_terms: list[str], current_year: int) -> float:
+    title_l = (item.get("title") or "").strip().lower()
+    orig_l = (item.get("original_title") or "").strip().lower()
+    score = 0.0
+    for term in query_terms:
+        tl = term.strip().lower()
+        if not tl:
+            continue
+        if title_l == tl or orig_l == tl:
+            score = max(score, 1000.0)
+        elif title_l == f"the {tl}" or orig_l == f"the {tl}":
+            score = max(score, 900.0)
+        elif title_l.startswith(tl) or orig_l.startswith(tl):
+            score = max(score, 400.0)
+        elif tl in title_l or tl in orig_l:
+            score = max(score, 150.0)
+    if item.get("poster_url"):
+        score += 40.0
+    vote_cnt = int(item.get("vote_count") or 0)
+    vote_avg = float(item.get("vote_average") or 0.0)
+    pop = float(item.get("popularity") or 0.0)
+    score += math.log1p(max(vote_cnt, 0)) * 18.0 + min(max(pop, 0.0), 200.0) * 0.4
+    if vote_cnt >= 5:
+        score += vote_avg * 2.0
+    elif vote_cnt == 0 and vote_avg == 0.0:
+        score -= 30.0
+    rel_year = item.get("release_year")
+    if isinstance(rel_year, int) and rel_year > current_year + 2 and vote_cnt == 0:
+        score -= 60.0
+    return score
 
 
 def _dedupe_append(target: list[dict], items: list[dict], seen: set[tuple[str, int | str]]) -> None:
@@ -186,7 +249,8 @@ async def external_search(
 ):
     """
     Search TMDB & Kinopoisk databases for movies/series.
-    Supports Uzbek queries by expanding via EN/RU translation when direct hits are scarce.
+    Supports Uzbek queries by expanding via EN/RU translation when direct hits are scarce,
+    filters adult/trash entries, ranks by relevance & popularity, and translates titles to Uzbek.
     Cross-checks with local database to see if already present in library,
     and returns vote/request status so users can request missing ones.
     """
@@ -194,7 +258,7 @@ async def external_search(
     if not clean_q:
         return ExternalSearchResponse(query=q, total=0, results=[])
 
-    cache_key = f"cache:ext_search:v3:{media_type}:{clean_q.lower()}:{limit}"
+    cache_key = f"cache:ext_search:v4:{media_type}:{clean_q.lower()}:{limit}"
     cached = await get_cache(cache_key)
     if cached:
         return cached
@@ -243,6 +307,7 @@ async def external_search(
     is_uz_query = _looks_uzbek_query(clean_q)
 
     # 1b. Expand Uzbek/Cyrillic/translit queries into EN/RU when direct hits are scarce or Uzbek
+    alt_queries: list[str] = []
     alt_movies: list[dict] = []
     alt_tv: list[dict] = []
     if not clean_q.isdigit() and (len(direct_movies) + len(direct_tv) < 5 or is_uz_query):
@@ -269,6 +334,19 @@ async def external_search(
     else:
         _dedupe_append(raw_results, _interleave(direct_movies, direct_tv), seen_raw)
         _dedupe_append(raw_results, _interleave(alt_movies, alt_tv), seen_raw)
+
+    # Drop adult, podcast/making-of fluff, and ghost no-poster 0-vote trash items
+    q_lower = clean_q.lower()
+    raw_results = [r for r in raw_results if not _is_trash_external_item(r, q_lower)]
+
+    # Rank by relevance & popularity when TMDB popularity/vote signals exist
+    if any((r.get("vote_count") or 0) > 0 or (r.get("popularity") or 0.0) > 0.0 for r in raw_results):
+        query_terms = [clean_q, *alt_queries[:2]]
+        current_year = datetime.datetime.now().year
+        raw_results.sort(
+            key=lambda r: _score_external_item(r, query_terms, current_year),
+            reverse=True,
+        )
 
     # 2. Kinopoisk Search if needed
     if len(raw_results) < 5:
@@ -336,15 +414,21 @@ async def external_search(
         in_lib = False
         lib_code = None
         lib_id = None
+        display_title = item.get("title") or "Nomsiz"
+        orig_title = item.get("original_title")
 
         if t_id and m_type == "movie" and t_id in local_movies_map:
             in_lib = True
             lib_code = local_movies_map[t_id].code
             lib_id = local_movies_map[t_id].id
+            if local_movies_map[t_id].title:
+                display_title = local_movies_map[t_id].title
         elif t_id and m_type == "series" and t_id in local_series_map:
             in_lib = True
             lib_code = f"s_{local_series_map[t_id].id}"
             lib_id = local_series_map[t_id].id
+            if local_series_map[t_id].title:
+                display_title = local_series_map[t_id].title
 
         req_count = 0
         is_req = False
@@ -356,8 +440,8 @@ async def external_search(
             ExternalSearchResultItem(
                 tmdb_id=t_id,
                 kinopoisk_id=item.get("kinopoisk_id"),
-                title=item.get("title") or "Nomsiz",
-                original_title=item.get("original_title"),
+                title=display_title,
+                original_title=orig_title,
                 media_type=m_type,
                 release_year=item.get("release_year"),
                 poster_url=item.get("poster_url"),
@@ -371,10 +455,37 @@ async def external_search(
             )
         )
 
+    trimmed_items = final_items[:limit]
+
+    # Batch-translate titles for items not already in our Uzbek DB
+    to_translate = [
+        {
+            "key": f"{it.media_type}:{it.tmdb_id or it.kinopoisk_id or idx}",
+            "title": it.title,
+            "original_title": it.original_title,
+        }
+        for idx, it in enumerate(trimmed_items)
+        if not it.in_library
+    ]
+    if to_translate:
+        try:
+            uz_map = await translator_service.translate_titles_batch_to_uzbek(to_translate)
+            for idx, it in enumerate(trimmed_items):
+                if it.in_library:
+                    continue
+                k = f"{it.media_type}:{it.tmdb_id or it.kinopoisk_id or idx}"
+                uz_title = uz_map.get(k)
+                if uz_title:
+                    if not it.original_title:
+                        it.original_title = it.title
+                    it.title = uz_title
+        except Exception as e:
+            logger.warning(f"Batch Uzbek title translation skipped for '{clean_q}': {e}")
+
     response = ExternalSearchResponse(
         query=clean_q,
-        total=len(final_items),
-        results=final_items[:limit],
+        total=len(trimmed_items),
+        results=trimmed_items,
     )
 
     # Cache for 2 minutes

@@ -132,3 +132,9 @@ test("TMDB and search poster overlays preserve white text and dark gradient in L
     );
   }
 });
+
+test("Requests page guards live search against stale race responses", () => {
+  const src = readRel("app/requests/page.tsx");
+  assert.match(src, /AbortController/, "app/requests/page.tsx must abort superseded search requests");
+  assert.match(src, /val\.trim\(\)\.length\s*>=\s*3/, "app/requests/page.tsx must require at least 3 chars for live search");
+});
